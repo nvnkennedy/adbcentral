@@ -2128,6 +2128,8 @@ class FileBrowser(QWidget):
 
         self.local_table = self._create_table(is_remote=False)
         self.local_table.cellDoubleClicked.connect(self._on_local_double_click)
+        self.local_table.cellClicked.connect(
+            lambda row, _col: self._on_parent_click(self.local_table, row))
         self.local_table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.local_table.customContextMenuRequested.connect(self._context_local)
         self.local_table.dropped.connect(self._on_local_dropped)
@@ -2197,6 +2199,8 @@ class FileBrowser(QWidget):
         if icons_in is not None:  # Windows: icons come in after their rows
             icons_in.connect(self._icons_came_in)
         self.remote_table.cellDoubleClicked.connect(self._on_remote_double_click)
+        self.remote_table.cellClicked.connect(
+            lambda row, _col: self._on_parent_click(self.remote_table, row))
         self.remote_table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.remote_table.customContextMenuRequested.connect(self._context_remote)
         self.remote_table.dropped.connect(self._on_remote_dropped)
@@ -2657,6 +2661,23 @@ class FileBrowser(QWidget):
         parent = os.path.dirname(self.local_cwd)
         self._populate(self.local_table, [], parent_row=bool(parent) and parent != self.local_cwd)
 
+    _parent_click_at = 0.0
+
+    def _on_parent_click(self, table, row: int) -> None:
+        """One click on the '..' row goes up: it looks like the Up button it is
+        (it took a double-click).  A double-click is still one step up, and a
+        click with Ctrl or Shift selects as before."""
+        if not table.is_parent_row(row) or QApplication.keyboardModifiers() != Qt.NoModifier:
+            return
+        now = time.monotonic()
+        if now - self._parent_click_at < QApplication.doubleClickInterval() / 1000.0:
+            return  # the second click of a double-click
+        self._parent_click_at = now
+        if table is self.local_table:
+            self._up_local()
+        else:
+            self._up_remote()
+
     def _on_local_double_click(self, row: int, _col: int):
         it = self.local_table.item(row, 0)
         if not it:
@@ -2669,7 +2690,7 @@ class FileBrowser(QWidget):
             self._local_open_row(row)  # the clicked row, not the first selected one
             return
         if name == "..":
-            self._up_local()
+            self._on_parent_click(self.local_table, row)
         elif not self._refuse_unsafe(self.local_table, [name], "Open"):
             self._navigate_local(os.path.join(self.local_cwd, name))
 
@@ -2779,7 +2800,7 @@ class FileBrowser(QWidget):
             self._remote_open_row(row)  # the clicked row, not the first selected one
             return
         if name == "..":
-            self._up_remote()
+            self._on_parent_click(self.remote_table, row)
         elif not self._refuse_unsafe(self.remote_table, [name], "Open"):
             self.remote_cwd = posixpath.join(self.remote_cwd, name)
             self.refresh_remote()
