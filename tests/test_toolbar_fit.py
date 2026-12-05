@@ -95,3 +95,61 @@ def test_a_separator_is_drawn_only_between_groups_on_one_row(bar, qapp):
         assert any(b.geometry().right() < g.left() for b in same_row)
         assert any(b.geometry().left() > g.right() for b in same_row)
     assert len(tops) >= 2
+
+
+def test_a_button_relabelled_while_it_shows_its_icon_keeps_its_new_label(bar, qapp):
+    """Logcat's Start becomes Stop, Device Control's Audio on becomes Audio
+    off: relabelled while the toolbar showed icons alone, the old label came
+    back when there was room again."""
+    full = _full_width(bar)
+    _fit(bar, full - 260, qapp)
+    start = bar.buttons[0]
+    assert start.text() == "" and start.toolTip() == "Pause"
+    start.setText("Resume")  # the app relabels it
+    _fit(bar, full - 260, qapp)
+    assert start.text() == "" and start.toolTip() == "Resume"  # still icons, the new name
+    _fit(bar, full + 40, qapp)
+    assert start.text() == "Resume" and start.toolTip() == ""
+
+
+def test_a_tooltip_the_app_set_meanwhile_stays(bar, qapp):
+    full = _full_width(bar)
+    _fit(bar, full - 260, qapp)
+    bar.buttons[1].setToolTip("Clear the log view")
+    _fit(bar, full + 40, qapp)
+    assert bar.buttons[1].text() == "Clear" and bar.buttons[1].toolTip() == "Clear the log view"
+
+
+def test_a_tool_button_shows_its_icon_alone_by_its_style_and_keeps_its_text(qapp):
+    """Device Control's Show controls / Hide controls is a tool button whose
+    text the app reads and changes: it is never emptied."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QToolButton
+
+    host = QWidget()
+    row = ToolbarFlowLayout(host, hspacing=6, vspacing=4)
+    row.setContentsMargins(0, 0, 0, 0)
+    tools = []
+    for name in ("Show controls", "Fit", "Record"):
+        button = QToolButton()
+        button.setText(name)
+        button.setIcon(icons.icon("refresh", "green"))
+        button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        row.addWidget(button)
+        tools.append(button)
+    full = sum(b.sizeHint().width() for b in tools) + 40
+    host.show()
+    try:
+        host.resize(full - 60, 40)
+        row.setGeometry(host.rect())
+        assert tools[0].toolButtonStyle() == Qt.ToolButtonIconOnly
+        assert tools[0].text() == "Show controls" and tools[0].toolTip() == "Show controls"
+        tools[0].setText("Hide controls")  # the app relabels it
+        row.setGeometry(host.rect())
+        assert tools[0].toolTip() == "Hide controls"
+        host.resize(full + 40, 40)
+        row.setGeometry(host.rect())
+        assert tools[0].toolButtonStyle() == Qt.ToolButtonTextBesideIcon
+        assert tools[0].text() == "Hide controls" and tools[0].toolTip() == ""
+    finally:
+        host.deleteLater()

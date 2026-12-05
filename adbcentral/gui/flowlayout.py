@@ -125,8 +125,17 @@ class ToolbarFlowLayout(FlowLayout):
         return item
 
     # ---- when the row does not fit: labels go first, then whole groups wrap --
+    # A tool button shows its icon alone by its style (its text stays: the
+    # app may read it, and relabel it any time).  A push button has no such
+    # style: its text is kept in "flowLabel" while it shows its icon alone,
+    # and a label the app gives it meanwhile becomes its label.
     @staticmethod
-    def _labelled(item):
+    def _is_tool(button) -> bool:
+        from PySide6.QtWidgets import QToolButton
+
+        return isinstance(button, QToolButton)
+
+    def _labelled(self, item):
         """The button of *item* that may show its icon alone, or None: one with
         an icon and a label (its label stays its tooltip)."""
         from PySide6.QtWidgets import QAbstractButton
@@ -134,41 +143,68 @@ class ToolbarFlowLayout(FlowLayout):
         widget = item.widget()
         if not isinstance(widget, QAbstractButton) or widget.icon().isNull():
             return None
+        if self._is_tool(widget):
+            if widget.property("flowStyle") is not None:
+                return widget  # showing its icon alone now
+            labelled = widget.text() and widget.toolButtonStyle() != Qt.ToolButtonIconOnly
+            return widget if labelled else None
         return widget if (widget.text() or widget.property("flowLabel")) else None
+
+    @staticmethod
+    def _compacted(button) -> bool:
+        if button.property("flowStyle") is not None:
+            return True
+        return bool(button.property("flowLabel"))
 
     def _widths(self, entries):
         """``{index: (full width, compact width)}`` of *entries*."""
         out = {}
         for index, item, hint in entries:
             button = self._labelled(item)
-            label = button.property("flowLabel") if button is not None else None
             if button is None:
                 out[index] = (hint.width(), hint.width())
-            elif label:  # shown as an icon now: its full width was kept
-                out[index] = (int(button.property("flowFullWidth") or hint.width()), hint.width())
-            else:
-                out[index] = (hint.width(), self._icon_width(button))
+                continue
+            if not self._is_tool(button) and button.property("flowLabel") and button.text():
+                # The app gave it a new label while it showed its icon alone
+                # ("Start" became "Stop"): that one is its label now, never
+                # the one kept before (it would come back stale).
+                button.setProperty("flowLabel", None)
+            out[index] = (self._measure(button, False), self._measure(button, True))
         return out
 
-    def _icon_width(self, button) -> int:
-        """The width *button* takes with its icon alone, as its style and the
-        theme draw it (a minimum width included): measured once per label."""
-        cache = self.__dict__.setdefault("_icon_widths", {})
-        key = (button.text(), button.font().key(), button.iconSize().toTuple(),
-               button.styleSheet(), button.style().name())
-        known = cache.get(id(button))
-        if known is not None and known[0] == key:
-            return known[1]
-        text = button.text()
+    def _measure(self, button, icon_alone: bool) -> int:
+        """The width *button* takes with its label or its icon alone, as its
+        style and the theme draw it (a minimum width included); measured once
+        per label and font."""
+        tool = self._is_tool(button)
+        label = button.text() if tool else (button.property("flowLabel") or button.text())
+        style = button.property("flowStyle")
+        if tool and style is None:
+            style = int(button.toolButtonStyle().value)
+        key = (id(button), icon_alone, label, style, button.font().key(),
+               button.iconSize().toTuple(), button.styleSheet(), button.style().name())
+        cache = self.__dict__.setdefault("_measured", {})
+        if key in cache:
+            return cache[key]
         was = getattr(self, "_relabelling", False)
         self._relabelling = True
         try:
-            button.setText("")
-            width = button.sizeHint().width()
-            button.setText(text)
+            if tool:
+                current = button.toolButtonStyle()
+                button.setToolButtonStyle(Qt.ToolButtonIconOnly if icon_alone
+                                          else Qt.ToolButtonStyle(style))
+                width = button.sizeHint().width()
+                button.setToolButtonStyle(current)
+            else:
+                current = button.text()
+                button.setText("" if icon_alone else label)
+                width = button.sizeHint().width()
+                button.setText(current)
         finally:
             self._relabelling = was
-        cache[id(button)] = (key, width)
+        if len(cache) > 512:
+            cache.clear()
+        cache[key] = width
         return width
 
     def _set_labels(self, entries, shown: bool) -> None:
@@ -177,26 +213,47 @@ class ToolbarFlowLayout(FlowLayout):
             return
         self._relabelling = True
         try:
-            for _index, item, hint in entries:
+            for _index, item, _hint in entries:
                 button = self._labelled(item)
                 if button is None:
                     continue
-                label = button.property("flowLabel")
-                if shown and label:
-                    button.setText(label)
-                    button.setProperty("flowLabel", None)
-                    if button.property("flowTipSet"):
-                        button.setToolTip("")
-                        button.setProperty("flowTipSet", None)
-                elif not shown and not label and button.text():
-                    button.setProperty("flowFullWidth", hint.width())
-                    button.setProperty("flowLabel", button.text())
-                    if not button.toolTip():
-                        button.setToolTip(button.text().replace("&", ""))
-                        button.setProperty("flowTipSet", True)
+                if shown and self._compacted(button):
+                    if self._is_tool(button):
+                        label = button.text()
+                        button.setToolButtonStyle(Qt.ToolButtonStyle(button.property("flowStyle")))
+                        button.setProperty("flowStyle", None)
+                    else:
+                        label = button.property("flowLabel")
+                        button.setText(label)
+                        button.setProperty("flowLabel", None)
+                    # the tooltip this layout gave it goes; one the app set
+                    # since (it differs from ours) stays
+                    if button.property("flowTip") is not None:
+                        if button.toolTip() == button.property("flowTip"):
+                            button.setToolTip("")
+                        button.setProperty("flowTip", None)
+                elif not shown and not self._compacted(button) and button.text():
+                    label = button.text().replace("&", "")
+                    ours = button.property("flowTip")
+                    if not button.toolTip() or (ours is not None and button.toolTip() == ours):
+                        button.setToolTip(label)
+                        button.setProperty("flowTip", label)
                     if not button.accessibleName():
-                        button.setAccessibleName(button.text().replace("&", ""))
-                    button.setText("")
+                        button.setAccessibleName(label)
+                    if self._is_tool(button):
+                        button.setProperty("flowStyle", int(button.toolButtonStyle().value))
+                        button.setToolButtonStyle(Qt.ToolButtonIconOnly)
+                    else:
+                        button.setProperty("flowLabel", button.text())
+                        button.setText("")
+                elif not shown and self._is_tool(button):
+                    # a tool button relabelled while it shows its icon alone:
+                    # the tooltip this layout gave it follows the new label
+                    ours = button.property("flowTip")
+                    label = button.text().replace("&", "")
+                    if ours is not None and button.toolTip() == ours and ours != label:
+                        button.setToolTip(label)
+                        button.setProperty("flowTip", label)
         finally:
             self._relabelling = False
 
