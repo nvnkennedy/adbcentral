@@ -243,6 +243,51 @@ def _answering_windows(work):
     return box.get("value")
 
 
+_K32 = []
+
+
+def _kernel32():
+    if _K32:
+        return _K32[0]
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    k32.WaitForSingleObject.restype = wintypes.DWORD
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    k32.CloseHandle.restype = wintypes.BOOL
+    _K32.append(k32)
+    return k32
+
+
+def _process_handle(pid: int):
+    """A handle that tells when process *pid* ends (Windows), or None."""
+    if os.name != "nt" or not pid:
+        return None
+    try:
+        return _kernel32().OpenProcess(0x00100000, False, int(pid)) or None  # SYNCHRONIZE
+    except Exception:
+        return None
+
+
+def _handle_signalled(handle) -> Optional[bool]:
+    try:
+        state = _kernel32().WaitForSingleObject(handle, 0)
+    except Exception:
+        return None
+    return {0: True, 0x102: False}.get(state)  # WAIT_OBJECT_0: ended; WAIT_TIMEOUT: runs
+
+
+def _close_handle(handle) -> None:
+    try:
+        _kernel32().CloseHandle(handle)
+    except Exception:
+        pass
+
+
 class Embedded(Client):
     """An ADB Central this program started (see :func:`launch`)."""
 
@@ -253,8 +298,37 @@ class Embedded(Client):
         self.window = window  # ADB Central's own window handle
         self.parent = parent
         self.process = process
+        # Opened now, while ADB Central runs, so a pid used again later
+        # cannot be taken for it.
+        self._handle = _process_handle(pid)
+
+    def _ended(self) -> Optional[bool]:
+        """Whether ADB Central's process has ended; None where that cannot be
+        told.  Asked of the process itself: a request to the API of an ADB
+        Central that has gone waits for Windows to refuse it (about 2 s)."""
+        if self.process is not None and self.process.pid == self.pid:
+            return self.process.poll() is not None
+        if self._handle:
+            return _handle_signalled(self._handle)
+        if os.name != "nt" and self.pid:
+            try:
+                os.kill(self.pid, 0)
+            except ProcessLookupError:
+                return True
+            except OSError:  # (there, but not this user's)
+                return False
+            try:  # ended but not collected yet (Linux): it has ended all the same
+                with open(f"/proc/{self.pid}/stat", "rb") as fh:
+                    if fh.read().rsplit(b")", 1)[-1].split()[0] == b"Z":
+                        return True
+            except (OSError, IndexError):
+                pass
+            return False
+        return None
 
     def running(self) -> bool:
+        if self._ended():
+            return False
         try:
             self.request("GET", "/info", timeout=3.0)
             return True
@@ -268,8 +342,16 @@ class Embedded(Client):
         except ADBCentralError:
             return
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and self.running():
-            time.sleep(0.2)
+        while time.monotonic() < deadline:
+            ended = self._ended()
+            if ended or (ended is None and not self.running()):
+                return
+            time.sleep(0.05 if ended is not None else 0.2)
+
+    def __del__(self):
+        handle, self._handle = getattr(self, "_handle", None), None
+        if handle:
+            _close_handle(handle)
 
     def __enter__(self):
         return self
