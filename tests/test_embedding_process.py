@@ -19,6 +19,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _env(home):
+    """The process's environment, with a profile of its own in *home*.  Its
+    settings neither ask GitHub for a newer version nor write the Desktop and
+    Start-menu shortcuts: Windows finds those folders without the profile, and
+    a test run pointed the developer's own shortcut at the copy under test."""
+    folder = os.path.join(str(home), ".adbcentral")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "settings.json"), "w", encoding="utf-8") as fh:
+        json.dump({"auto_update": False, "make_shortcut_first_run": False}, fh)
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", ADBCENTRAL_AUTO_FETCH="0",
                HOME=str(home), USERPROFILE=str(home))
     env["PYTHONPATH"] = os.pathsep.join(p for p in (ROOT, env.get("PYTHONPATH")) if p)
