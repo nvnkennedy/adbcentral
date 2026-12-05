@@ -7,7 +7,6 @@ PySide6-Essentials>=6.6  # GUI from source ( == the [gui] extra )
 pywinrm>=0.4.3   # remote 'serve' deploy ( == the [winrm] extra )
 keyring>=23.0    # the deploy password in the OS vault
 pyinstaller>=6.0 # bundled one-file GUI exe
-pillow>=9.0      # icon generation (scripts/make_icon.py)
 pytest>=7.0      # test suite
 ruff             # lint
 build

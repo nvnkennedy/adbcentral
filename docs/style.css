@@ -32,8 +32,8 @@ h1,h2,h3{line-height:1.2;letter-spacing:-.01em}
 
 /* hero */
 .hero{padding:84px 0 64px;text-align:center;
-  background:radial-gradient(900px 380px at 50% -10%,rgba(40,194,214,.16),transparent 70%)}
-.hero-logo{filter:drop-shadow(0 10px 30px rgba(40,194,214,.35));border-radius:22px}
+  background:radial-gradient(900px 380px at 50% -10%,rgba(61,220,132,.12),transparent 70%)}
+.hero-logo{filter:drop-shadow(0 10px 30px rgba(61,220,132,.30));border-radius:22px}
 .hero h1{font-size:3.4rem;margin:.35em 0 .1em;font-weight:800}
 .tagline{max-width:680px;margin:0 auto;color:var(--dim);font-size:1.18rem}
 .tagline strong{color:var(--text)}
@@ -128,7 +128,7 @@ h1,h2,h3{line-height:1.2;letter-spacing:-.01em}
 .tag.note{background:rgba(154,164,175,.14);color:var(--dim)}
 .badge-new{display:inline-block;font-size:.62rem;font-weight:800;letter-spacing:.06em;
   text-transform:uppercase;vertical-align:middle;margin-left:8px;padding:2px 7px;
-  border-radius:20px;background:rgba(40,194,214,.16);color:var(--accent2);
+  border-radius:20px;background:rgba(61,220,132,.12);color:var(--accent2);
   border:1px solid rgba(40,194,214,.4)}
 
 /* "what's new" band (home) */
