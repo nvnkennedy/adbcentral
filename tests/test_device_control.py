@@ -951,7 +951,12 @@ def test_the_display_picker_elides_only_a_name_that_does_not_fit(qapp):
         combo.setMaximumWidth(fits + chrome + 10)
         combo.resize(fits + chrome, combo.height())  # exactly wide enough
         assert combo.label_text() == "default display"
-        combo.resize(fits + chrome - 1, combo.height())  # one pixel short
+        # one pixel short of what the name really needs: on Linux fonts the
+        # rounded advance can be a pixel more than the name's true width
+        import math
+
+        needs = min(fits - 2, math.ceil(QFontMetricsF(combo.font()).horizontalAdvance(text)))
+        combo.resize(needs + 2 + chrome - 1, combo.height())
         assert combo.label_text().endswith("…")
         # Linux fonts: glyphs a fraction of a pixel wide, so the text can be a
         # little wider than its advance rounded to whole pixels - still shown
