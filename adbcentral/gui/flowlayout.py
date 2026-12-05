@@ -124,6 +124,177 @@ class ToolbarFlowLayout(FlowLayout):
                 self._split -= 1
         return item
 
+    # ---- when the row does not fit: labels go first, then whole groups wrap --
+    @staticmethod
+    def _labelled(item):
+        """The button of *item* that may show its icon alone, or None: one with
+        an icon and a label (its label stays its tooltip)."""
+        from PySide6.QtWidgets import QAbstractButton
+
+        widget = item.widget()
+        if not isinstance(widget, QAbstractButton) or widget.icon().isNull():
+            return None
+        return widget if (widget.text() or widget.property("flowLabel")) else None
+
+    def _widths(self, entries):
+        """``{index: (full width, compact width)}`` of *entries*."""
+        out = {}
+        for index, item, hint in entries:
+            button = self._labelled(item)
+            label = button.property("flowLabel") if button is not None else None
+            if button is None:
+                out[index] = (hint.width(), hint.width())
+            elif label:  # shown as an icon now: its full width was kept
+                out[index] = (int(button.property("flowFullWidth") or hint.width()), hint.width())
+            else:
+                out[index] = (hint.width(), self._icon_width(button))
+        return out
+
+    def _icon_width(self, button) -> int:
+        """The width *button* takes with its icon alone, as its style and the
+        theme draw it (a minimum width included): measured once per label."""
+        cache = self.__dict__.setdefault("_icon_widths", {})
+        key = (button.text(), button.font().key(), button.iconSize().toTuple(),
+               button.styleSheet(), button.style().name())
+        known = cache.get(id(button))
+        if known is not None and known[0] == key:
+            return known[1]
+        text = button.text()
+        was = getattr(self, "_relabelling", False)
+        self._relabelling = True
+        try:
+            button.setText("")
+            width = button.sizeHint().width()
+            button.setText(text)
+        finally:
+            self._relabelling = was
+        cache[id(button)] = (key, width)
+        return width
+
+    def _set_labels(self, entries, shown: bool) -> None:
+        """Show every label (*shown*) or every icon alone."""
+        if getattr(self, "_relabelling", False):
+            return
+        self._relabelling = True
+        try:
+            for _index, item, hint in entries:
+                button = self._labelled(item)
+                if button is None:
+                    continue
+                label = button.property("flowLabel")
+                if shown and label:
+                    button.setText(label)
+                    button.setProperty("flowLabel", None)
+                    if button.property("flowTipSet"):
+                        button.setToolTip("")
+                        button.setProperty("flowTipSet", None)
+                elif not shown and not label and button.text():
+                    button.setProperty("flowFullWidth", hint.width())
+                    button.setProperty("flowLabel", button.text())
+                    if not button.toolTip():
+                        button.setToolTip(button.text().replace("&", ""))
+                        button.setProperty("flowTipSet", True)
+                    if not button.accessibleName():
+                        button.setAccessibleName(button.text().replace("&", ""))
+                    button.setText("")
+        finally:
+            self._relabelling = False
+
+    @staticmethod
+    def _is_break(item) -> bool:
+        """A separator line or a spacing: where one group of buttons ends."""
+        if item.spacerItem() is not None:
+            return True
+        widget = item.widget()
+        return widget is not None and widget.objectName() == "barSeparator"
+
+    def _rows(self, entries, widths, width, gap):
+        """*entries* in as few rows as fit *width*, whole groups kept together
+        and the rows as even as they can be (no button alone on a row while a
+        group can be split more evenly)."""
+        # groups, each with the separator before it (drawn between two groups
+        # on one row, left out where a row ends)
+        groups, group, lead = [], [], None
+        for entry in entries:
+            if self._is_break(entry[1]):
+                if group:
+                    groups.append((lead, group))
+                    group = []
+                lead = entry
+            else:
+                if not group and not groups:
+                    lead = None
+                group.append(entry)
+        if group:
+            groups.append((lead, group))
+        # a group wider than the row is wrapped button by button
+        units = []
+        for lead, group in groups:
+            span = sum(widths[e[0]] for e in group) + gap * (len(group) - 1)
+            if span > width:
+                units.extend((lead if i == 0 else None, [e]) for i, e in enumerate(group))
+            else:
+                units.append((lead, group))
+
+        def members(chunk):
+            out = []
+            for number, (lead, items) in enumerate(chunk):
+                if number and lead is not None:
+                    out.append(lead)
+                out.extend(items)
+            return out
+
+        def span(chunk):
+            parts = members(chunk)
+            return sum(widths[e[0]] for e in parts) + gap * (len(parts) - 1)
+
+        # the fewest rows, then the most even split into that many (small n)
+        best = None
+        for count in range(1, len(units) + 1):
+            best = self._even_split(units, count, span, width)
+            if best is not None:
+                break
+        if best is None:
+            best = [[unit] for unit in units]
+        return [members(chunk) for chunk in best]
+
+    @staticmethod
+    def _even_split(units, count, span, width):
+        """*units* cut into *count* consecutive rows that each fit *width*,
+        the widest as narrow as it can be; None when they cannot fit."""
+        from functools import lru_cache
+
+        n = len(units)
+
+        @lru_cache(maxsize=None)
+        def best(start, rows):
+            if rows == 1:
+                s = span(units[start:])
+                return (s, (n,)) if s <= width else None
+            found = None
+            for end in range(start + 1, n - rows + 2):
+                s = span(units[start:end])
+                if s > width:
+                    break
+                rest = best(end, rows - 1)
+                if rest is None:
+                    continue
+                worst = max(s, rest[0])
+                if found is None or worst < found[0]:
+                    found = (worst, (end,) + rest[1])
+            return found
+
+        if count > n:
+            return None
+        result = best(0, count)
+        if result is None:
+            return None
+        cuts, start, rows = result[1], 0, []
+        for end in cuts:
+            rows.append(units[start:end])
+            start = end
+        return rows
+
     def _do_layout(self, rect, test_only):
         m = self.contentsMargins()
         area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
@@ -137,24 +308,28 @@ class ToolbarFlowLayout(FlowLayout):
         if not entries:
             return m.top() + m.bottom()
         gap = self._hspace
-        total = sum(hint.width() for _i, _item, hint in entries) + gap * (len(entries) - 1)
-        if total <= width:
+        sizes = self._widths(entries)
+
+        def total(column):
+            return sum(sizes[e[0]][column] for e in entries) + gap * (len(entries) - 1)
+
+        labels = total(0) <= width
+        if not test_only:
+            self._set_labels(entries, labels)
+            entries = [(i, item, item.sizeHint()) for i, item, _hint in entries]
+        widths = {i: sizes[i][0 if labels else 1] for i, _item, _hint in entries}
+        if labels or total(1) <= width:
             rows = [entries]
         else:
-            rows, row, used = [], [], 0
-            for entry in entries:
-                if entry[1].spacerItem() is not None and not row:
-                    continue  # no leading spacing on a wrapped row
-                w = entry[2].width()
-                if row and used + gap + w > width:
-                    rows.append(row)
-                    row, used = [], 0
-                    if entry[1].spacerItem() is not None:
-                        continue
-                used = used + gap + w if row else w
-                row.append(entry)
-            if row:
-                rows.append(row)
+            rows = self._rows(entries, widths, width, gap)
+            if not test_only:  # a separator where a row ends is not drawn:
+                # moved out of sight (the layout item keeps a widget inside
+                # the toolbar, at its top left; hiding it would take it out of
+                # the layout, and it could not come back)
+                placed = {e[0] for row in rows for e in row}
+                for i, item, hint in entries:
+                    if i not in placed and item.widget() is not None:
+                        item.widget().setGeometry(QRect(QPoint(-10000, -10000), hint))
         y = area.y()
         for number, row in enumerate(rows):
             line_h = max(hint.height() for _i, _item, hint in row)
