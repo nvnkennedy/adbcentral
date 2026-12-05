@@ -1163,9 +1163,12 @@ def test_a_settings_renderer_change_moves_running_screens_that_follow_it(qapp, n
     from adbcentral.gui.mirror_panel import MirrorPanel
     from PySide6.QtWidgets import QWidget
 
+    class _OtherDevice(_WallHandler):
+        serial = "ivi-2"  # (one display's screen runs in one panel at a time)
+
     root = QWidget()
     follows = MirrorPanel(_WallHandler(), {"name": "a"}, dispatcher=_NullDispatcher(), parent=root)
-    own = MirrorPanel(_WallHandler(), {"name": "b"}, dispatcher=_NullDispatcher(), parent=root)
+    own = MirrorPanel(_OtherDevice(), {"name": "b"}, dispatcher=_NullDispatcher(), parent=root)
     idle = MirrorPanel(_WallHandler(), {"name": "c"}, dispatcher=_NullDispatcher(), parent=root)
     try:
         own.set_screen_backend("scrcpy")

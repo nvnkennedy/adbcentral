@@ -1,11 +1,17 @@
-"""Every display of one device, side by side and controllable, in one tab.
+"""Device display screens side by side, as controllable tiles.
 
+:class:`DisplayWall` is the (IVI) Displays tab: every display of one device.
 Multi-display devices (an Android Automotive head unit's centre stack,
 instrument cluster and passenger screen) get one screen tile per display. Each
 tile is a full MirrorPanel locked to its display: embedded screen, typing,
 screenshot and recording, plus a row of basic controls (Back, Home, Recents,
 volume, power, screenshot) aimed at that display. Off Windows, where scrcpy's
 window cannot be embedded, a tile shows its display with ADB screencap frames.
+
+The tile (:class:`DisplayTile`) and the wall's machinery (:class:`TileWall`:
+Start all, Stop all, one tile filling the wall, a grid that scrolls) are
+shared with the Screens tab (screens_page), whose tiles belong to any
+connected device.
 
 Every display starts stopped, and only the user starts one: its own Start (or
 Separate window), or Start all. Showing or hiding the tab, a rescan and a
@@ -17,19 +23,25 @@ the user starts (and maybe stops) by hand meanwhile is left to them. A display
 that fails while it can't be seen is not retried (see
 MirrorPanel._retries_on_hold). The tiles share one video budget: the wall as a
 whole asks the device for about what one full Device Control screen does.
+
+One screen per display: a display whose screen runs in another page (Device
+Control, another Displays tab, the Screens tab) is not started a second time;
+its tile says where the screen runs, with a button to go there (see
+screen_registry).
 """
 
 from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import (QFrame, QGridLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QFrame, QGridLayout, QLabel, QPushButton, QScrollArea, QToolButton,
+                               QVBoxLayout, QWidget)
 from PySide6.QtGui import QShortcut
 
 from . import icons
+from . import screen_registry
 from .display_controls import DisplayControls
 from .flowlayout import ToolbarFlowLayout
 from .mirror_panel import (
@@ -56,28 +68,94 @@ def best_columns(count, width, height, aspect, header=0.0) -> int:
     return best
 
 
-class _DisplayTile(QFrame):
-    """One display: a title row with its controls, and a MirrorPanel locked to
-    that display."""
+def tiles_state(count, active, elsewhere=0, queued=0) -> str:
+    """What a wall's *count* tiles are doing, for its summary: "all
+    stopped", "1 running, 1 showing elsewhere, 2 more to start"…"""
+    many = count > 1
+    if not active and not elsewhere:
+        state = "all stopped" if many else "stopped"
+    elif active >= count:
+        state = "all running" if many else "running"
+    elif elsewhere >= count:
+        state = "all showing elsewhere" if many else "showing elsewhere"
+    else:
+        bits = [f"{active} running" if active else "",
+                f"{elsewhere} showing elsewhere" if elsewhere else ""]
+        state = ", ".join(bit for bit in bits if bit)
+    if queued:
+        state += f", {queued} more to start"
+    return state
 
-    def __init__(self, handler, session, display, automotive, dispatcher, on_focus, parent=None):
+
+def glyph(name, tone, size, icon=None) -> QToolButton:
+    """An icon that only shows (no clicks), drawn in the theme's colours at
+    paint time, so it follows a theme switch (a QLabel's pixmap does not)."""
+    shown = QToolButton()
+    shown.setObjectName("iconButton")
+    shown.setIcon(icon if icon is not None else icons.icon(name, tone))
+    shown.setIconSize(QSize(size, size))
+    shown.setFocusPolicy(Qt.NoFocus)
+    shown.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+    return shown
+
+
+class _ElsewhereNotice(QFrame):
+    """In place of a tile's screen while another page runs it: where it runs,
+    and a button that goes there."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("screenElsewhere")
+        self.setMinimumHeight(120)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 16, 16, 16)
+        v.setSpacing(10)
+        v.addStretch(1)
+        self.glyph = glyph("displays", "dim", 40)
+        v.addWidget(self.glyph, 0, Qt.AlignHCenter)
+        self.text = QLabel()
+        self.text.setObjectName("pageTitle")
+        self.text.setAlignment(Qt.AlignCenter)
+        self.text.setWordWrap(True)
+        v.addWidget(self.text)
+        self.hint = QLabel("A display's screen shows in one place at a time.")
+        self.hint.setObjectName("mutedHint")
+        self.hint.setAlignment(Qt.AlignCenter)
+        self.hint.setWordWrap(True)
+        v.addWidget(self.hint)
+        self.btn_go = QPushButton("Go there")
+        self.btn_go.setIcon(icons.icon("external", "accent"))
+        self.btn_go.setIconSize(QSize(16, 16))
+        self.btn_go.setCursor(Qt.PointingHandCursor)
+        self.btn_go.setToolTip("Show the page where this screen runs")
+        v.addWidget(self.btn_go, 0, Qt.AlignHCenter)
+        v.addStretch(1)
+
+
+class DisplayTile(QFrame):
+    """One display of a device: a MirrorPanel locked to that display, the
+    display's key row and a Maximize button.
+
+    The (IVI) Displays tab puts the keys in the title row, over the panel's
+    own toolbar. A subclass lays the same parts out its own way
+    (:meth:`_build_layout`, :meth:`_make_controls`): the Screens tab's tile
+    belongs to any device. *title* names the tile (default: the display).
+    """
+
+    def __init__(self, handler, session, display, automotive, dispatcher, on_focus, parent=None,
+                 *, title=None):
         super().__init__(parent)
         self.setObjectName("iviPreviewTile")
+        self.handler = handler
+        self.session = session
         self.display = dict(display)
         self.display_id = int(display.get("id", 0) or 0)
+        self._title = title
+        self._closed = False
 
-        v = QVBoxLayout(self)
-        v.setContentsMargins(1, 1, 1, 1)
-        v.setSpacing(0)
-        head_w = QWidget()
-        head_w.setMinimumWidth(1)  # a narrow tile wraps its header, never widens the tab
-        head = ToolbarFlowLayout(head_w, hspacing=8, vspacing=4)
-        head.setContentsMargins(12, 8, 8, 0)
-        self.title = QLabel(display_label(display))
+        self.title = QLabel(self.title_text())
         self.title.setObjectName("iviPreviewTitle")
-        head.addWidget(self.title)
-        head.addStretch()
-        # Maximize: this display alone fills the wall (DisplayWall._set_focus);
+        # Maximize: this display alone fills the wall (TileWall._set_focus);
         # Restore, or Esc, returns to the grid.
         self.btn_focus = QPushButton()
         self.btn_focus.setProperty("role", "ghost")
@@ -99,22 +177,53 @@ class _DisplayTile(QFrame):
             self.panel.set_screen_backend("screencap")
         # The panel's own dispatcher when the wall has none: presses are still
         # queued in order, off the UI thread.
-        self.controls = DisplayControls(
-            handler,
+        self.controls = self._make_controls()
+        self.controls.log.connect(self.panel.log)
+        # Shown instead of the screen while another page runs it.
+        self.elsewhere = _ElsewhereNotice(self)
+        self.elsewhere.hide()
+        self.elsewhere.btn_go.clicked.connect(lambda _checked=False: self.go_to_screen())
+        self.panel.screen_elsewhere.connect(lambda _holder: self.sync_elsewhere())
+        self._build_layout()
+
+    def _make_controls(self):
+        """The display's key row (with a Screenshot of this display)."""
+        return DisplayControls(
+            self.handler,
             self.display_id,
             self.panel._dispatcher,
             on_screenshot=lambda: self.panel._take_screenshot(),
         )
-        self.controls.log.connect(self.panel.log)
+
+    def _build_layout(self) -> None:
+        """Title row (title, keys, Maximize) over the panel."""
+        v = QVBoxLayout(self)
+        v.setContentsMargins(1, 1, 1, 1)
+        v.setSpacing(0)
+        head_w = QWidget()
+        head_w.setMinimumWidth(1)  # a narrow tile wraps its header, never widens the tab
+        head = ToolbarFlowLayout(head_w, hspacing=8, vspacing=4)
+        head.setContentsMargins(12, 8, 8, 0)
+        head.addWidget(self.title)
+        head.addStretch()
         head.addWidget(self.controls)
         head.addWidget(self.btn_focus)
         v.addWidget(head_w)
         v.addWidget(self.panel, 1)
+        v.addWidget(self.elsewhere, 1)
 
     @property
     def btn_max(self):
         """The tile's Maximize / Restore button (the same widget as btn_focus)."""
         return self.btn_focus
+
+    def title_text(self) -> str:
+        return self._title or display_label(self.display)
+
+    def set_title(self, title) -> None:
+        """Name the tile *title* (None: after its display)."""
+        self._title = title
+        self.title.setText(self.title_text())
 
     def sync_max_button(self, on=None) -> None:
         """Label the button for what a click does next, checked while maximized."""
@@ -137,12 +246,30 @@ class _DisplayTile(QFrame):
         return self.panel.display_aspect()
 
     def header_height(self) -> int:
-        """Height above this tile's video: its title row plus the panel's own
-        toolbar. 0 until the tile has been laid out at least once."""
+        """Height above (and below) this tile's video: its title row plus the
+        panel's own toolbar. 0 until the tile has been laid out at least once."""
+        if self.panel.isHidden():
+            return 0  # (another page runs its screen: nothing to measure)
         chrome = self.panel.chrome_height()
         if chrome <= 0 or self.panel.height() <= 0:
             return 0
         return max(0, self.height() - self.panel.height()) + chrome
+
+    def minimum_width(self) -> int:
+        """The narrowest this tile shows whole at: its title, its keys and
+        Maximize (each on a row of its own at worst), and the idle screen's
+        text and buttons (three tiles side by side in a 718 px area cut their
+        titles mid-word and their keys off)."""
+        head = self.title.parentWidget()
+        margins = head.layout().contentsMargins() if head is not None and head.layout() else None
+        side = (margins.left() + margins.right()) if margins is not None else 20
+        parts = [self.title.sizeHint().width(), self.btn_focus.sizeHint().width()]
+        if self.controls is not None:
+            parts.append(self.controls.sizeHint().width())
+        idle = getattr(self.panel, "empty_state", None)
+        screen = idle._content_size()[0] + 2 * idle._MARGIN if idle is not None else 0
+        frame = self.width() - self.contentsRect().width() if self.width() else 2
+        return max(max(parts) + side, screen, self.panel.minimumSizeHint().width()) + frame
 
     def update_display(self, display) -> None:
         """Take a fresh entry for this display from a rescan."""
@@ -150,17 +277,79 @@ class _DisplayTile(QFrame):
         if display == self.display:
             return
         self.display = display
-        self.title.setText(display_label(display))
+        self.title.setText(self.title_text())
         # A display that changed resolution must reshape its panel too, or the
         # tile keeps the old aspect and idle frame.
         self.panel.set_fixed_display(display)
 
+    # ---- one screen per display ----
+    def screen_key(self):
+        """``(device, display id)`` of this tile's screen (see screen_registry)."""
+        return screen_registry.screen_key(self.handler, self.display_id)
 
-class DisplayWall(QWidget):
-    """The (IVI) Displays tab: every display of the device at once."""
+    def runs_elsewhere(self):
+        """The panel of another page that runs this display's screen, else None."""
+        if self._closed:
+            return None
+        try:
+            return screen_registry.registry().holder(self.screen_key(), exclude=self.panel)
+        except RuntimeError:  # the panel is being destroyed
+            return None
+
+    def sync_elsewhere(self) -> None:
+        """Show where the screen runs instead of the screen, while another
+        page runs it (and this tile does not)."""
+        if self._closed:
+            return
+        try:
+            holder = None if self.panel.is_active() else self.runs_elsewhere()
+            if holder is not None:
+                place = screen_registry.place_name(holder, self)
+                self.elsewhere.text.setText(f"Showing in {place}")
+            self.elsewhere.setVisible(holder is not None)
+            self.panel.setVisible(holder is None)
+        except RuntimeError:  # being destroyed
+            pass
+
+    def go_to_screen(self) -> bool:
+        """Bring the page that runs this display's screen into view."""
+        holder = self.runs_elsewhere()
+        return screen_registry.reveal(holder) if holder is not None else False
+
+    def start_screen(self) -> bool:
+        """Start this display's screen; False when it runs in another page
+        (the tile says where) or already runs here."""
+        if self._closed or self.panel.is_active():
+            return False
+        if self.runs_elsewhere() is not None:
+            self.sync_elsewhere()
+            return False
+        self.panel.start()
+        return True
+
+    def close_tile(self) -> None:
+        """Close the screen; the tile no longer follows the registry."""
+        if self._closed:
+            return
+        self._closed = True
+        self.panel.close_panel()
+
+
+# (6.x name of the tile)
+_DisplayTile = DisplayTile
+
+
+class TileWall(QWidget):
+    """Screen tiles in a grid that scrolls: Start all, Stop all, one tile
+    filling the wall, and the column count that shows the screens largest
+    (or a fixed number of tiles per row).
+
+    A subclass makes the tiles (connecting each with :meth:`_wire_tile`),
+    keeps them in ``self._tiles`` in order, puts ``self.scroll`` in its
+    layout and words its summary in :meth:`_sync_buttons`.
+    """
 
     log = Signal(str)
-    rescan_requested = Signal()
 
     START_GAP_MS = 500  # after one screen is up, before starting the next
     # Move on if a screen never comes up. A panel gives its own scrcpy launch
@@ -173,60 +362,17 @@ class DisplayWall(QWidget):
     # (Every tile's scrcpy runs with scrcpy's own video defaults, as a screen
     # started by hand does: no bit rate is shared out between them.)
 
-    def __init__(self, handler, session, automotive=False, dispatcher=None, parent=None,
-                 sdk=None):
-        """*sdk* is the device's Android API level when it is known (see
-        :meth:`set_sdk`)."""
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.handler = handler
-        self.session = session
-        self.automotive = bool(automotive)
-        self._sdk = sdk
-        self._dispatcher = dispatcher
         self._tiles = []
         self._retiring = []  # removed tiles, kept alive until their panels are done
-        self._queue = []  # the displays Start all has still to start
-        self._waiting = None  # the display Start all waits on to come up
+        self._queue = []  # the tiles Start all has still to start
+        self._waiting = None  # the tile Start all waits on to come up
         self._focused = None
         self._closing = False
         self._columns = 0
         self._placed = []
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(8)
-
-        bar_w = QWidget()
-        bar_w.setObjectName("pageToolbar")
-        bar_w.setAttribute(Qt.WA_StyledBackground, True)
-        bar = ToolbarFlowLayout(bar_w, hspacing=8, vspacing=6)
-        bar.setContentsMargins(12, 8, 12, 8)
-        self.summary = QLabel("Looking for displays…")
-        self.summary.setObjectName("iviPreviewTitle")
-        self.summary.setToolTip(
-            "Every display starts stopped: start one with its own Start, or all "
-            "of them with Start all"
-        )
-        bar.addWidget(self.summary)
-        bar.addStretch()
-        self.btn_start_all = QPushButton("Start all")
-        self.btn_start_all.setProperty("role", "ok")
-        self.btn_start_all.setIcon(icons.icon("play", "on-accent"))
-        self.btn_start_all.setToolTip("Start every stopped display, one after another")
-        self.btn_start_all.clicked.connect(lambda _checked=False: self.start_all())
-        self.btn_stop_all = QPushButton("Stop all")
-        self.btn_stop_all.setProperty("role", "danger")
-        self.btn_stop_all.setIcon(icons.icon("stop", "on-danger"))
-        self.btn_stop_all.setToolTip("Stop every display's screen")
-        self.btn_stop_all.clicked.connect(lambda _checked=False: self.stop_all())
-        self.btn_rescan = QPushButton("Rescan")
-        self.btn_rescan.setProperty("role", "ghost")
-        self.btn_rescan.setIcon(icons.icon("refresh", "accent"))
-        self.btn_rescan.setToolTip("Look for displays again (after a display was added or removed)")
-        self.btn_rescan.clicked.connect(lambda _checked=False: self.rescan_requested.emit())
-        for button in (self.btn_start_all, self.btn_stop_all, self.btn_rescan):
-            bar.addWidget(button)
-        lay.addWidget(bar_w)
+        self._fixed_columns = 0  # tiles per row; 0: as many as show them largest
 
         self.body = QWidget()
         self.body.setObjectName("displayWallBody")
@@ -242,13 +388,11 @@ class DisplayWall(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setWidget(self.body)
-        lay.addWidget(self.scroll, 1)
 
-        self.empty = QLabel("Looking for this device's displays…")
+        self.empty = QLabel("")
         self.empty.setObjectName("emptyState")
         self.empty.setAlignment(Qt.AlignCenter)
         self.grid.addWidget(self.empty, 0, 0)
-        self._sync_buttons()
 
         self._next_timer = QTimer(self)
         self._next_timer.setSingleShot(True)
@@ -269,68 +413,22 @@ class DisplayWall(QWidget):
         self._esc_restore.setContext(Qt.WidgetWithChildrenShortcut)
         self._esc_restore.setEnabled(False)
         self._esc_restore.activated.connect(self.restore_grid)
+        # A screen started or stopped in another page: the tiles say where
+        # their screens run, and Start all / Stop all follow.
+        screen_registry.registry().changed.connect(self._on_screens_changed)
 
-    # ---- displays ----
-    def set_displays(self, displays) -> None:
-        """Show these displays. A new display arrives stopped, and a display
-        that is still there keeps its state: a scan never starts a screen."""
-        if self._closing:
-            return
-        wanted = [dict(d) for d in (displays or []) if isinstance(d, dict) and "id" in d]
-        wanted.sort(key=lambda d: int(d.get("id", 0) or 0))
-        if not wanted and self._tiles:
-            # ``list_displays`` legitimately answers with nothing (a head unit
-            # that is slow to reply, or an adb hiccup during a Rescan). Dropping
-            # every tile for that would kill three live screens, so keep them.
-            count = len(self._tiles)
-            self.summary.setText(
-                f"{count} display{'s' if count != 1 else ''} — the last scan found none"
-            )
-            self.log.emit(
-                "[WARNING] displays: that scan found none; keeping the displays already shown"
-            )
-            return
-        new_ids = [int(d["id"]) for d in wanted]
-        for tile in list(self._tiles):
-            if tile.display_id not in new_ids:
-                self._remove_tile(tile)
-        existing = {tile.display_id: tile for tile in self._tiles}
-        tiles = []
-        for display in wanted:
-            tile = existing.get(int(display["id"]))
-            if tile is None:
-                tile = _DisplayTile(
-                    self.handler,
-                    self.session,
-                    display,
-                    self.automotive,
-                    self._dispatcher,
-                    self._set_focus,
-                    self.body,
-                )
-                tile.panel.log.connect(self.log)
-                tile.panel.screen_ready.connect(lambda t=tile: self._on_tile_ready(t))
-                tile.panel.display_shape_changed.connect(self._schedule_layout)
-                # a session that ends on its own also changes Start all / Stop all,
-                # and a screen that ended or failed must not hold up the next one
-                tile.panel.video_active_changed.connect(
-                    lambda on, t=tile: self._on_tile_active_changed(t, on)
-                )
-                tile.panel.screen_failed.connect(lambda _message: self._idle_check.start(0))
-            else:
-                tile.update_display(display)
-            tiles.append(tile)
-        self._tiles = tiles
-        self._sync_key_displays()
-        self._set_tiles_paused(not self.isVisible())
-        count = len(tiles)
-        if not count:
-            self.summary.setText("No displays found")
-            self.empty.setText("No displays found — press Rescan to look again.")
-        self.empty.setVisible(not count)
-        self._sync_buttons()  # (it words the summary while there are tiles)
-        self._columns = 0
-        self._relayout()
+    # ---- tiles ----
+    def _wire_tile(self, tile) -> None:
+        """Follow a new tile's screen: Start all's chain, the buttons, the layout."""
+        tile.panel.log.connect(self.log)
+        tile.panel.screen_ready.connect(lambda t=tile: self._on_tile_ready(t))
+        tile.panel.display_shape_changed.connect(self._schedule_layout)
+        # a session that ends on its own also changes Start all / Stop all,
+        # and a screen that ended or failed must not hold up the next one
+        tile.panel.video_active_changed.connect(
+            lambda on, t=tile: self._on_tile_active_changed(t, on)
+        )
+        tile.panel.screen_failed.connect(lambda _message: self._idle_check.start(0))
 
     def _remove_tile(self, tile) -> None:
         """Take a tile off the wall and close its screen.
@@ -344,7 +442,7 @@ class DisplayWall(QWidget):
         stopped and pulled is saved.
         """
         if tile is self._focused:
-            self._focused = None  # the others show again (set_displays relayouts)
+            self._focused = None  # the others show again (the caller relayouts)
             self._esc_restore.setEnabled(False)
         if tile in self._queue:
             self._queue.remove(tile)
@@ -355,6 +453,9 @@ class DisplayWall(QWidget):
         self.grid.removeWidget(tile)
         tile.hide()
         self._retiring.append(tile)
+        close = getattr(tile, "close_tile", None)
+        if callable(close):
+            close()
         delete_when_released(tile, lambda t=tile: self._tile_retired(t))
 
     def _tile_retired(self, tile) -> None:
@@ -364,48 +465,28 @@ class DisplayWall(QWidget):
             self._retiring.remove(tile)
         tile.setParent(None)
 
-    def set_automotive(self, automotive) -> None:
-        self.automotive = bool(automotive)
-        for tile in self._tiles:
-            tile.panel.set_automotive_default(self.automotive)
-
-    def set_sdk(self, sdk) -> None:
-        """The device's Android API level, once its profile has it."""
-        self._sdk = sdk
-        self._sync_key_displays()
-
-    def _sync_key_displays(self) -> None:
-        """Tell every tile's key row and screen how many displays there are:
-        display 0's keys name it only among several (DisplayControls.set_device,
-        MirrorPanel.set_device)."""
-        for tile in self._tiles:
-            tile.controls.set_device(len(self._tiles), self._sdk)
-            tile.panel.set_device(len(self._tiles), self._sdk)
-
     def _sync_buttons(self) -> None:
-        """Start all / Stop all follow what the tiles are actually doing, so
-        neither stays enabled when it has nothing left to do, and the summary
-        says how many displays run: a wall that is all stopped is idle, not
-        broken."""
+        """Word the summary and enable Start all / Stop all (the subclass's)."""
+
+    def _on_screens_changed(self) -> None:
         if self._closing:
             return
-        tiles = self._tiles
-        count = len(tiles)
-        active = sum(1 for tile in tiles if tile.panel.is_active())
-        self.btn_start_all.setEnabled(active < count)
-        self.btn_stop_all.setEnabled(active > 0)
-        if not count:
-            return  # "Looking for displays…" or "No displays found" stays
-        if not active:
-            state = "all stopped" if count > 1 else "stopped"
-        elif active < count:
-            state = f"{active} running"
-        else:
-            state = "all running" if count > 1 else "running"
-        queued = len(self._queue)
-        if queued:
-            state += f", {queued} more to start"
-        self.summary.setText(f"{count} display{'s' if count != 1 else ''} — {state}")
+        try:
+            for tile in self._tiles:
+                tile.sync_elsewhere()
+            self._sync_buttons()
+        except RuntimeError:  # being destroyed
+            pass
+
+    def _startable(self, tile) -> bool:
+        """Start all may start *tile*: stopped, and not running in another page."""
+        return not tile.panel.is_active() and tile.runs_elsewhere() is None
+
+    def _start_tile(self, tile) -> None:
+        if tile.runs_elsewhere() is not None:
+            tile.sync_elsewhere()
+            return
+        tile.panel.start()
 
     # ---- starting and stopping ----
     def showEvent(self, event):
@@ -435,7 +516,7 @@ class DisplayWall(QWidget):
         showing yet, one after another. Nothing else starts a display."""
         if self._closing:
             return
-        self._queue = [tile for tile in self._tiles if not tile.panel.is_active()]
+        self._queue = [tile for tile in self._tiles if self._startable(tile)]
         if self._waiting is None:
             self._start_next()
         self._sync_buttons()
@@ -445,10 +526,10 @@ class DisplayWall(QWidget):
         self._waiting = None
         while self._queue and not self._closing:
             tile = self._queue.pop(0)
-            if tile not in self._tiles or tile.panel.is_active():
+            if tile not in self._tiles or not self._startable(tile):
                 continue
             self._waiting = tile
-            tile.panel.start()
+            self._start_tile(tile)
             self._next_timer.start(self.START_TIMEOUT_MS)
             self._idle_check.start(0)  # a start that was refused at once
             self._sync_buttons()
@@ -497,6 +578,20 @@ class DisplayWall(QWidget):
         self._sync_buttons()
 
     # ---- layout ----
+    def fixed_columns(self) -> int:
+        """Tiles per row: 0 while the wall picks the count itself."""
+        return self._fixed_columns
+
+    def set_fixed_columns(self, columns) -> None:
+        """Show *columns* tiles per row (1 or more), or 0 (Auto): as many as
+        show the screens largest."""
+        columns = max(0, int(columns or 0))
+        if columns == self._fixed_columns:
+            return
+        self._fixed_columns = columns
+        self._columns = 0
+        self._relayout()
+
     def maximized_tile(self):
         """The tile shown alone (Maximize), or None while the grid shows."""
         return self._focused
@@ -553,7 +648,8 @@ class DisplayWall(QWidget):
         self._schedule_layout()
 
     def _relayout(self) -> None:
-        """Place the shown tiles in the column count that shows them largest."""
+        """Place the shown tiles in the column count that shows them largest
+        (or the tiles per row asked for)."""
         if self._closing:
             return
         shown = [self._focused] if self._focused is not None else list(self._tiles)
@@ -561,11 +657,20 @@ class DisplayWall(QWidget):
             tile.setVisible(tile in shown)
         if not shown:
             return
-        aspect = sum(tile.aspect() for tile in shown) / len(shown)
-        room = self.scroll.viewport()  # what shows; the body may be taller
-        cols = best_columns(
-            len(shown), room.width(), room.height(), aspect, self._tile_header()
-        )
+        least = max(tile.minimum_width() for tile in shown)
+        for tile in self._tiles:
+            if tile.minimumWidth() != least:
+                tile.setMinimumWidth(least)  # (the wall scrolls sideways below it)
+        if self._fixed_columns and self._focused is None:
+            cols = min(self._fixed_columns, len(shown))  # (asked for: may scroll sideways)
+        else:
+            aspect = sum(tile.aspect() for tile in shown) / len(shown)
+            room = self.scroll.viewport()  # what shows; the body may be taller
+            cols = best_columns(
+                len(shown), room.width(), room.height(), aspect, self._tile_header()
+            )
+            gap = self.grid.horizontalSpacing()
+            cols = max(1, min(cols, (room.width() + gap) // (least + gap)))
         order = [id(tile) for tile in shown]
         if cols == self._columns and order == self._placed:
             return
@@ -588,6 +693,10 @@ class DisplayWall(QWidget):
         if self._closing:
             return
         self._closing = True
+        try:
+            screen_registry.registry().changed.disconnect(self._on_screens_changed)
+        except (RuntimeError, TypeError):
+            pass
         self._esc_restore.setEnabled(False)
         self._next_timer.stop()
         self._idle_check.stop()
@@ -596,7 +705,7 @@ class DisplayWall(QWidget):
         self._waiting = None
         for tile in self._tiles:
             try:
-                tile.panel.close_panel()
+                tile.close_tile()
             except Exception:
                 pass
 
@@ -610,3 +719,153 @@ class DisplayWall(QWidget):
             except RuntimeError:
                 pass
         return threads
+
+
+class DisplayWall(TileWall):
+    """The (IVI) Displays tab: every display of the device at once."""
+
+    rescan_requested = Signal()
+
+    def __init__(self, handler, session, automotive=False, dispatcher=None, parent=None,
+                 sdk=None):
+        """*sdk* is the device's Android API level when it is known (see
+        :meth:`set_sdk`)."""
+        super().__init__(parent)
+        self.handler = handler
+        self.session = session
+        self.automotive = bool(automotive)
+        self._sdk = sdk
+        self._dispatcher = dispatcher
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(8)
+
+        bar_w = QWidget()
+        bar_w.setObjectName("pageToolbar")
+        bar_w.setAttribute(Qt.WA_StyledBackground, True)
+        bar = ToolbarFlowLayout(bar_w, hspacing=8, vspacing=6)
+        bar.setContentsMargins(12, 8, 12, 8)
+        self.summary = QLabel("Looking for displays…")
+        self.summary.setObjectName("iviPreviewTitle")
+        self.summary.setToolTip(
+            "Every display starts stopped: start one with its own Start, or all "
+            "of them with Start all"
+        )
+        bar.addWidget(self.summary)
+        bar.addStretch()
+        self.btn_start_all = QPushButton("Start all")
+        self.btn_start_all.setProperty("role", "ok")
+        self.btn_start_all.setIcon(icons.icon("play", "on-accent"))
+        self.btn_start_all.setToolTip("Start every stopped display, one after another")
+        self.btn_start_all.clicked.connect(lambda _checked=False: self.start_all())
+        self.btn_stop_all = QPushButton("Stop all")
+        self.btn_stop_all.setProperty("role", "danger")
+        self.btn_stop_all.setIcon(icons.icon("stop", "on-danger"))
+        self.btn_stop_all.setToolTip("Stop every display's screen")
+        self.btn_stop_all.clicked.connect(lambda _checked=False: self.stop_all())
+        self.btn_rescan = QPushButton("Rescan")
+        self.btn_rescan.setProperty("role", "ghost")
+        self.btn_rescan.setIcon(icons.icon("refresh", "accent"))
+        self.btn_rescan.setToolTip("Look for displays again (after a display was added or removed)")
+        self.btn_rescan.clicked.connect(lambda _checked=False: self.rescan_requested.emit())
+        for button in (self.btn_start_all, self.btn_stop_all, self.btn_rescan):
+            bar.addWidget(button)
+        lay.addWidget(bar_w)
+        lay.addWidget(self.scroll, 1)
+
+        self.empty.setText("Looking for this device's displays…")
+        self._sync_buttons()
+
+    # ---- displays ----
+    def set_displays(self, displays) -> None:
+        """Show these displays. A new display arrives stopped, and a display
+        that is still there keeps its state: a scan never starts a screen."""
+        if self._closing:
+            return
+        wanted = [dict(d) for d in (displays or []) if isinstance(d, dict) and "id" in d]
+        wanted.sort(key=lambda d: int(d.get("id", 0) or 0))
+        if not wanted and self._tiles:
+            # ``list_displays`` legitimately answers with nothing (a head unit
+            # that is slow to reply, or an adb hiccup during a Rescan). Dropping
+            # every tile for that would kill three live screens, so keep them.
+            count = len(self._tiles)
+            self.summary.setText(
+                f"{count} display{'s' if count != 1 else ''} — the last scan found none"
+            )
+            self.log.emit(
+                "[WARNING] displays: that scan found none; keeping the displays already shown"
+            )
+            return
+        new_ids = [int(d["id"]) for d in wanted]
+        for tile in list(self._tiles):
+            if tile.display_id not in new_ids:
+                self._remove_tile(tile)
+        existing = {tile.display_id: tile for tile in self._tiles}
+        tiles = []
+        for display in wanted:
+            tile = existing.get(int(display["id"]))
+            if tile is None:
+                tile = DisplayTile(
+                    self.handler,
+                    self.session,
+                    display,
+                    self.automotive,
+                    self._dispatcher,
+                    self._set_focus,
+                    self.body,
+                )
+                self._wire_tile(tile)
+                tile.sync_elsewhere()
+            else:
+                tile.update_display(display)
+            tiles.append(tile)
+        self._tiles = tiles
+        self._sync_key_displays()
+        self._set_tiles_paused(not self.isVisible())
+        count = len(tiles)
+        if not count:
+            self.summary.setText("No displays found")
+            self.empty.setText("No displays found — press Rescan to look again.")
+        self.empty.setVisible(not count)
+        self._sync_buttons()  # (it words the summary while there are tiles)
+        self._columns = 0
+        self._relayout()
+
+    def set_automotive(self, automotive) -> None:
+        self.automotive = bool(automotive)
+        for tile in self._tiles:
+            tile.panel.set_automotive_default(self.automotive)
+
+    def set_sdk(self, sdk) -> None:
+        """The device's Android API level, once its profile has it."""
+        self._sdk = sdk
+        self._sync_key_displays()
+
+    def _sync_key_displays(self) -> None:
+        """Tell every tile's key row and screen how many displays there are:
+        display 0's keys name it only among several (DisplayControls.set_device,
+        MirrorPanel.set_device)."""
+        for tile in self._tiles:
+            tile.controls.set_device(len(self._tiles), self._sdk)
+            tile.panel.set_device(len(self._tiles), self._sdk)
+
+    def _sync_buttons(self) -> None:
+        """Start all / Stop all follow what the tiles are actually doing, so
+        neither stays enabled when it has nothing left to do, and the summary
+        says how many displays run: a wall that is all stopped is idle, not
+        broken."""
+        if self._closing:
+            return
+        tiles = self._tiles
+        count = len(tiles)
+        active = sum(1 for tile in tiles if tile.panel.is_active())
+        elsewhere = sum(
+            1 for tile in tiles if not tile.panel.is_active() and tile.runs_elsewhere() is not None
+        )
+        self.btn_start_all.setEnabled(active + elsewhere < count)
+        self.btn_stop_all.setEnabled(active > 0)
+        if not count:
+            return  # "Looking for displays…" or "No displays found" stays
+        state = tiles_state(count, active, elsewhere, len(self._queue))
+        self.summary.setText(f"{count} display{'s' if count != 1 else ''} — {state}")

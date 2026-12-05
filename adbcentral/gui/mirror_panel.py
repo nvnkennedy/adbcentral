@@ -29,6 +29,7 @@ from ..config import ScrcpyOptions
 from ..exceptions import ADBNotFoundError
 from ..results import OperationResult
 from ..scrcpy import AUDIO_FAILURES, scrcpy_failure
+from . import screen_registry
 from . import settings as settings_mod
 from .device_commands import DeviceCommandDispatcher, command_error, input_display
 from .fileutil import download_dir, saved_dialog
@@ -1824,6 +1825,9 @@ class MirrorPanel(QWidget):
     toolbar_changed = Signal()
     # "All displays" was chosen: the device tab shows every display at once.
     all_displays_requested = Signal()
+    # A start was not made because another page runs this display's screen
+    # (the panel that runs it; see screen_registry).
+    screen_elsewhere = Signal(object)
     # How often the running session is re-fitted to the container and its
     # process polled, and the slower rate used while the panel is off screen
     # (nothing is visible to correct there, but the session stays live).
@@ -1894,6 +1898,11 @@ class MirrorPanel(QWidget):
         self._shot = None
         self._shot_path = None
         self._closing = False  # guards deferred callbacks (retry timers)
+        # The (device, display id) whose screen this panel runs, in the
+        # registry every page shares: one screen per display (screen_registry),
+        # and the one a refused start found running elsewhere.
+        self._screen_key = None
+        self._elsewhere_key = None
         self._displays = []  # cached [{id,size,name}] from the last list
         self._displays_loaded = False
         # What decides whether keys for display 0 name it (set_device): the
@@ -2977,8 +2986,29 @@ class MirrorPanel(QWidget):
         done_row.addWidget(done)
         v.addLayout(done_row)
 
+        # Taller than a short screen's work area (1366 x 768: 730 px at 125 %,
+        # 576 to show it in): the settings scroll and Done stays in reach.
+        from PySide6.QtWidgets import QApplication, QFrame, QScrollArea
+
+        holder = QScrollArea(menu)
+        holder.setObjectName("screenOptionsScroll")
+        holder.setFrameShape(QFrame.NoFrame)
+        holder.setWidgetResizable(True)
+        holder.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        holder.setWidget(panel)
+
+        def fit():
+            handle = self.window().windowHandle()
+            screen = handle.screen() if handle is not None else QApplication.primaryScreen()
+            room = screen.availableGeometry().height() - 16
+            need = panel.sizeHint().height()
+            bar = holder.verticalScrollBar().sizeHint().width() if need > room else 0
+            holder.setFixedSize(panel.width() + bar, min(need, room))
+
+        fit()
+        menu.aboutToShow.connect(fit)
         wa = QWidgetAction(menu)
-        wa.setDefaultWidget(panel)
+        wa.setDefaultWidget(holder)
         menu.addAction(wa)
         return menu
 
@@ -3029,7 +3059,7 @@ class MirrorPanel(QWidget):
             )
         elif embed:
             button.setText("Start in this tab")
-            button.setToolTip("Start the selected display embedded in Device Control")
+            button.setToolTip("Start the selected display embedded in Remote Control")
         else:
             button.setText("Start separate window")
             button.setToolTip("Start the selected display in a native scrcpy window")
@@ -3578,6 +3608,7 @@ class MirrorPanel(QWidget):
             or self._retry_pending
             or self._install_spec is not None
         )
+        self._sync_screen_claim(active)
         self.btn_mirror.setVisible(not active)
         self.btn_mirror.setEnabled(not active)
         if hasattr(self, "btn_popout"):
@@ -4155,6 +4186,47 @@ class MirrorPanel(QWidget):
             or self._install_spec is not None
         )
 
+    def holds_screen(self) -> bool:
+        """True while this panel runs (or starts) a screen that no other page
+        may start too (see screen_registry); a closing panel holds none."""
+        return not self._closing and self.is_active()
+
+    def screen_key(self):
+        """``(device, display id)`` of the screen this panel runs, else None."""
+        return self._screen_key if self.holds_screen() else None
+
+    def _sync_screen_claim(self, active) -> None:
+        """Register the display of the screen that runs (or starts) here, and
+        free it once the screen has ended: any page may start it then."""
+        if active and not self._closing and self._screen_key is not None:
+            screen_registry.registry().hold(self._screen_key, self)
+        else:  # (stopped, closing, or the device's camera: no display)
+            screen_registry.registry().release(self)
+
+    def _show_screen_elsewhere(self, screen, holder) -> None:
+        """A start found its display's screen running in another page: say
+        where, with a link there, instead of starting a second scrcpy."""
+        self._elsewhere_key = screen
+        place = screen_registry.place_name(holder, self)
+        self.status.show()
+        self.status.setText(
+            f"This screen is showing in {place}. <a href='#screen-elsewhere'>Go there</a>"
+        )
+        self.log.emit(f"[INFO] Display {screen[1]} is showing in {place}; it was not started again.")
+        if self._screen_wanted():
+            # (the picker goes back to the display that shows here)
+            self._sync_display_selection(self._screen_display())
+        self.screen_elsewhere.emit(holder)
+
+    def show_screen_elsewhere(self) -> bool:
+        """Bring the page that runs the screen a start was refused for into
+        view (the status line's Go there). False when it runs nowhere now."""
+        holder = screen_registry.registry().holder(self._elsewhere_key, exclude=self)
+        if holder is None:
+            self.status.setText("That screen has stopped there: it can start here now.")
+            return False
+        return screen_registry.reveal(holder)
+
     def still_closing(self) -> bool:
         """After :meth:`close_panel`: True while this panel is still needed.
 
@@ -4661,6 +4733,13 @@ class MirrorPanel(QWidget):
         if camera:
             display_id = None
             embed = False
+        # One screen per display: another page that runs this display's
+        # screen keeps it, and this start says where (no second scrcpy).
+        screen = None if camera else screen_registry.screen_key(self.handler, display_id)
+        holder = screen_registry.registry().holder(screen, exclude=self)
+        if holder is not None:
+            self._show_screen_elsewhere(screen, holder)
+            return
         # The caller's own choice (None = "use the Options setting"). It is what
         # a queued or retried start repeats: the resolved option must not come
         # back as an explicit "separate window" request.
@@ -4715,6 +4794,10 @@ class MirrorPanel(QWidget):
             self._queued_start = requested
             self.stop()
             return
+        # This start goes ahead: the display is this panel's (registered as
+        # soon as the panel is active, see _refresh_buttons) until it stops.
+        self._screen_key = screen
+        self._elsewhere_key = None
         if use_screencap:
             self._start_screencap(display_id, requested)
             return
@@ -5425,6 +5508,8 @@ class MirrorPanel(QWidget):
             QTimer.singleShot(0, self._start_again)
         if href == "#use-screencap" and not self._closing:
             QTimer.singleShot(0, self._switch_to_screencap)
+        if href == "#screen-elsewhere" and not self._closing:
+            self.show_screen_elsewhere()
 
     def _open_scrcpy_log(self, err):
         """The modal log window itself. Never call this from a timer slot that
@@ -5884,6 +5969,8 @@ class MirrorPanel(QWidget):
         if self._closing:
             return
         self._closing = True
+        # (a closing panel holds no display: another page may start it now)
+        screen_registry.registry().release(self)
         self._cancel_retry()
         self._queued_start = None
         # The launch thread deletes itself when it finishes, so its wrapper may
