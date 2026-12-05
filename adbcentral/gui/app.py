@@ -516,31 +516,45 @@ def _close_for_host(window) -> None:
     QApplication.instance().quit()
 
 
-def _end_unused(app, window, code: int):
-    """A window that never showed (its API could not start, or its host
-    window was not there): closed as the window's own Close does, then the
-    process ends with *code* at once.  A worker thread still running when
-    Python tears down (adb starting, say, where adb is installed) made Qt
-    abort the process (0xC0000409) instead of exiting with the code the host
-    reads; nothing is left to save at this point."""
+def _exit_now(code: int):
+    """End the GUI process with *code*: the exit handlers run (settings,
+    temporary files, logging), then the process ends without Python's
+    finalization.  There PySide6 destroys every object still alive, and a
+    worker thread still running then (adb starting, where adb is installed;
+    an update check) made Qt abort the process (SIGABRT, 0xC0000409) instead
+    of ending with the code a host or a script reads."""
     try:
-        window.close()
-        app.processEvents()
-    except Exception:  # (the exit code says what went wrong)
-        pass
-    try:
-        from . import settings as settings_mod
+        import atexit
 
-        settings_mod.flush_pending()
+        # Not Qt's own clean-up: it destroys the application with every
+        # object still alive, and a QThread still running then aborts the
+        # process.  The OS frees all of it when the process ends.
+        from PySide6 import QtCore
+
+        qt_shutdown = getattr(QtCore, "__moduleShutdown", None)
+        if qt_shutdown is not None:
+            atexit.unregister(qt_shutdown)
+        atexit._run_exitfuncs()
     except Exception:
         pass
-    logging.shutdown()
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
         except Exception:
             pass
     os._exit(code)
+
+
+def _end_unused(app, window, code: int):
+    """A window that never showed (its API could not start, or its host
+    window was not there): closed as the window's own Close does, then the
+    process ends with *code* (see _exit_now); nothing is left to save."""
+    try:
+        window.close()
+        app.processEvents()
+    except Exception:  # (the exit code says what went wrong)
+        pass
+    _exit_now(code)
 
 
 def main(argv=None):
@@ -616,12 +630,13 @@ def main(argv=None):
                 logging.getLogger("adbcentral.gui").error(
                     "could not write the handshake file %s: %s", options.handshake, exc)
     try:
-        return app.exec()
+        code = app.exec()
     finally:
         if api is not None:
             api.stop()
         _stop_started_tools()
         _release_instance_lock()
+    _exit_now(code)
 
 
 if __name__ == "__main__":

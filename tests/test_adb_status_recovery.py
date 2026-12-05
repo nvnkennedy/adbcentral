@@ -125,6 +125,10 @@ def test_a_failed_start_is_retried_quietly(window):
 def test_retries_are_bounded(window):
     window._ADB_RETRY_MS = 0
     for _ in range(6):
+        # a retry while the last start still runs is skipped (in the app the
+        # retries are seconds apart): let each stand-in start finish first
+        for made in _Init.made:
+            assert made.wait(2000)
         window._on_adb_ready(False, "ADB server did not start: boom")
         QTest.qWait(30)
     assert len(_Init.made) == 1 + window._ADB_RETRIES

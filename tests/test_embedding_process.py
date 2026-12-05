@@ -42,6 +42,40 @@ def test_a_real_adbcentral_answers_its_api_and_closes(tmp_path, monkeypatch):
     assert tadb.process.wait(timeout=60) == 0 and not tadb.running()
 
 
+_BUSY_AT_EXIT = """
+import sys, time
+from PySide6.QtCore import QThread
+import adbcentral.gui.main_window as mw
+from adbcentral.gui.qtutil import park_thread
+
+class Busy(QThread):
+    def run(self):
+        time.sleep(30)
+
+made = mw.MainWindow.__init__
+def init(self, *args, **kwargs):
+    made(self, *args, **kwargs)
+    busy = Busy()
+    park_thread(busy)  # as a closing window keeps its running workers
+    busy.start()
+mw.MainWindow.__init__ = init
+import adbcentral.gui.app as app
+raise SystemExit(app.main(sys.argv[1:]))
+"""
+
+
+def test_quitting_with_a_worker_still_running_ends_with_exit_code_0(tmp_path, monkeypatch):
+    """Python's finalization ran PySide6's clean-up, which destroyed a QThread
+    still running (adb starting, an update check), and Qt aborted the process
+    (SIGABRT, 0xC0000409) instead of ending it with 0."""
+    for key, value in _env(tmp_path).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(embed, "command", lambda exe=None: [sys.executable, "-c", _BUSY_AT_EXIT])
+    tadb = embed.launch(None, timeout=120)
+    tadb.close(timeout=60)
+    assert tadb.process.wait(timeout=60) == 0
+
+
 @pytest.mark.skipif(os.name != "nt", reason="window handles are Windows'")
 def test_a_window_that_is_not_there_is_said_in_the_handshake(tmp_path):
     handshake = tmp_path / "handshake.json"
