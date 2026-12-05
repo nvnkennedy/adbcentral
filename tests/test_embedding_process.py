@@ -283,3 +283,26 @@ def test_a_dialog_gets_the_host_as_owner_and_adbcentral_keeps_its_notices():
     finally:
         u.DestroyWindow(box)
         u.DestroyWindow(host)
+
+
+def test_detaching_a_signal_with_nothing_connected_writes_nothing(qapp):
+    """Each worker detached before it was parked wrote "Failed to disconnect"
+    to the output, though nothing had gone wrong."""
+    import warnings
+
+    from PySide6.QtCore import QObject, Signal
+
+    from adbcentral.gui import app
+
+    class Job(QObject):
+        done = Signal()
+
+    job = Job()
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        job.done.disconnect()
+        assert any("Failed to disconnect" in str(w.message) for w in seen)  # PySide6 says it
+        seen.clear()
+        app._quiet_known_warnings()
+        job.done.disconnect()
+    assert not seen

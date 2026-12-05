@@ -562,9 +562,21 @@ def _end_unused(app, window, code: int):
     _exit_now(code)
 
 
+def _quiet_known_warnings() -> None:
+    """PySide6 warns (a RuntimeWarning on stderr) when a signal with nothing
+    connected is disconnected.  A worker's result signals are detached before
+    it is parked whether or not anything was connected, so every such detach
+    wrote a line that said nothing had gone wrong."""
+    import warnings
+
+    warnings.filterwarnings("ignore", message=r"libpyside: Failed to disconnect",
+                            category=RuntimeWarning)
+
+
 def main(argv=None):
     from . import embedding
 
+    _quiet_known_warnings()
     try:
         options = embedding.parse(sys.argv[1:] if argv is None else argv)
     except SystemExit as exc:  # a bad --embed-into, --api-port or --hide
