@@ -1208,7 +1208,7 @@ def test_a_burst_of_updates_does_not_resize_the_toast_each_time(qapp, host):
         toast.removeEventFilter(counter)
 
 
-def test_a_long_saved_path_wraps_and_stays_valid_markup(qapp, host, themed):
+def test_a_long_saved_name_is_shortened_and_its_path_stays_valid_markup(qapp, host, themed):
     from PySide6.QtCore import QRect, Qt
     from PySide6.QtWidgets import QLabel
 
@@ -1225,8 +1225,12 @@ def test_a_long_saved_path_wraps_and_stays_valid_markup(qapp, host, themed):
     try:
         body = next(label for label in note.findChildren(QLabel)
                     if label.objectName() == "notificationToastBody")
-        plain = fileutil._plain_text(body.text())
-        assert plain.replace(ZWSP, "") == name + "\n" + path
+        # The name on one line, shortened in the middle; the whole path
+        # (markup characters and all) in its tooltip.
+        plain = body.text()
+        head, _, tail = plain.partition("…")
+        assert tail and name.startswith(head) and name.endswith(tail)
+        assert fileutil._plain_text(body.toolTip()) == path
         flags = int(Qt.AlignLeft | Qt.TextWordWrap)
         needed = body.fontMetrics().boundingRect(QRect(0, 0, body.width(), _BIG), flags, plain)
         assert needed.width() <= body.width()

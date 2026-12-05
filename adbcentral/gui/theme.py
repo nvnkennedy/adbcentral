@@ -478,6 +478,49 @@ def _tone_rules(name: str) -> str:
     return "\n    ".join(rules)
 
 
+def _toast_rules(c: dict) -> str:
+    """The toasts (gui/fileutil.py): raised cards with a 10 px radius and a
+    soft edge; a round badge tinted by the level (``level`` property: info,
+    ok, warning, error); a bold title over a muted detail line; compact
+    buttons; a thin progress bar. The error toast is the same card washed
+    and edged in red."""
+    edge = _mix(c["border"], c["frame"], 0.45)
+    badges = {"info": c["accent_text"], "ok": c["ok_text"], "warning": c["warn_text"],
+              "error": c["danger_text"]}
+    rules = [
+        f"QFrame#activityToast, QFrame#notificationToast {{ background: {c['raised']};"
+        f" border: 1px solid {edge}; border-radius: 10px; }}",
+        f"QFrame#errorToast {{ background: {_mix(c['raised'], c['danger'], 0.1)};"
+        f" border: 1px solid {_mix(c['raised'], c['danger_text'], 0.6)}; border-radius: 10px; }}",
+        f"QToolButton#toastBadge {{ border: none; border-radius: 14px; padding: 0;"
+        f" background: {_mix(c['raised'], badges['info'], 0.2)}; }}",
+    ]
+    for level, colour in badges.items():
+        rules.append(f'QToolButton#toastBadge[level="{level}"] {{'
+                     f" background: {_mix(c['raised'], colour, 0.2)}; }}")
+    rules += [
+        "QToolButton#toastClose { background: transparent; border: none; border-radius: 6px;"
+        " padding: 0; }",
+        f"QToolButton#toastClose:hover {{ background: {c['button']}; }}",
+        f"QToolButton#toastClose:pressed {{ background: {c['sel']}; }}",
+        "QFrame#activityToast QPushButton, QFrame#notificationToast QPushButton,"
+        " QFrame#errorToast QPushButton { padding: 4px 10px; }",
+        f"QLabel#activityToastText, QLabel#notificationToastTitle {{ color: {c['text']};"
+        " font-weight: 600; font-size: 9.5pt; }",
+        f"QLabel#notificationToastBody {{ color: {c['text']}; font-size: 9pt; }}",
+        f"QLabel#activityToastDetail, QLabel#notificationToastDetail {{ color: {c['dim']};"
+        " font-size: 8.5pt; }",
+        f"QLabel#toastPercent {{ color: {c['dim']}; font-size: 8pt; }}",
+        f"QProgressBar#toastProgress {{ background: {_mix(c['raised'], c['frame'], 0.3)};"
+        " border: none; border-radius: 2px; }",
+        f"QProgressBar#toastProgress::chunk {{ background: {c['accent_text']};"
+        " border-radius: 2px; }",
+        f"QLabel#errorToastTitle {{ color: {c['text']}; font-size: 10.5pt; font-weight: 700; }}",
+        f"QLabel#errorToastText {{ color: {c['text']}; font-size: 9.5pt; }}",
+    ]
+    return "\n    ".join(rules)
+
+
 def _luminance(colour: str) -> float:
     channels = [int(colour.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)]
     linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
@@ -1141,13 +1184,6 @@ def stylesheet(name: str = "dark") -> str:
     }}
     QWidget#splitWorkspace {{ background: {c["panel"]}; }}
     QFrame#splitPane {{ background: {c["panel"]}; border: none; }}
-    QDialog#notificationToast {{
-        background: {c["raised"]}; border: 1px solid {c["accent_text"]}; border-radius: 10px;
-    }}
-    QLabel#notificationToastTitle {{ color: {c["text"]}; font-weight: 700; font-size: 9.5pt; }}
-    QLabel#notificationToastBody {{ color: {c["dim"]}; }}
-    QLabel#notificationToastBody a {{ color: {c["accent_text"]}; font-weight: 700;
-        text-decoration: none; }}
     QLabel#iviPreviewTitle {{ color: {c["text"]}; font-weight: 700; font-size: 10pt; }}
     QLabel#iviPreviewStatus {{ color: {c["dim"]}; font-size: 8.5pt; }}
     QLabel#settingsPageTitle {{ color: {c["accent_text"]}; font-size: 14pt; font-weight: 700; }}
@@ -1265,19 +1301,7 @@ def stylesheet(name: str = "dark") -> str:
        the native tab-bar base line (see apply_to_app), which Fusion still
        draws from the window colour; in split view they stay transparent. */
     QTabWidget#deviceTabs > QWidget#deviceActions {{ background: {c["win"]}; }}
-    QFrame#activityToast {{ background: {c["raised"]}; border: 1px solid {c["frame"]};
-        border-radius: 10px; }}
-    QFrame#activityToast QToolButton {{ background: transparent; border: none; }}
-    QLabel#activityToastText {{ color: {c["text"]}; font-size: 9.5pt; }}
-    QFrame#errorToast {{ background: {c["danger"]}; border: 1px solid {_mix(c["danger"], "#000000", 0.3)};
-        border-radius: 12px; }}
-    QFrame#errorToast QLabel {{ color: {c["on_danger"]}; background: transparent; }}
-    QFrame#errorToast QToolButton {{ background: transparent; border: none; }}
-    QLabel#errorToastTitle {{ font-size: 11.5pt; font-weight: 700; }}
-    QLabel#errorToastText {{ font-size: 10pt; }}
-    QFrame#errorToast QPushButton {{ background: {_mix(c["danger"], c["on_danger"], 0.2)};
-        color: {c["on_danger"]}; border: none; border-radius: 6px; padding: 5px 14px; font-weight: 600; }}
-    QFrame#errorToast QPushButton:hover {{ background: {_mix(c["danger"], c["on_danger"], 0.32)}; }}
+    {_toast_rules(c)}
     {_tone_rules(name)}
     QToolButton#shellSwitch {{ background: transparent; color: {c["dim"]}; border: 1px solid transparent;
         border-radius: 6px; padding: 3px 9px; font-weight: 600; }}
