@@ -246,8 +246,32 @@ class Completion(str):
         return option
 
 
-# The marks the Tab list puts before an option (a folder, a program).
-COMPLETION_MARKS = {"dir": "📁 ", "exec": "⚙ "}
+# The marks the Tab list puts before an option: a folder, a link, a program
+# that runs (one with no type of its own below), or a file by its type.
+COMPLETION_MARKS = {"dir": "📁 ", "link": "🔗 ", "exec": "🚀 ", "file": "📄 "}
+_TYPE_MARKS = {}
+for _mark, _types in (
+    ("📜 ", "sh bash zsh ksh"), ("🐍 ", "py pyc pyw"), ("📦 ", "apk aab apex xapk apks"),
+    ("🪟 ", "exe bat cmd ps1 msi com"), ("🧩 ", "so jar dex odex vdex oat ko"),
+    ("🖼 ", "png jpg jpeg gif webp bmp svg heic ico"), ("🎬 ", "mp4 mkv avi mov webm 3gp ts"),
+    ("🎵 ", "mp3 wav ogg m4a flac aac opus amr"), ("🗜 ", "zip tar gz tgz 7z rar xz bz2 zst img"),
+    ("🧾 ", "json xml yaml yml csv db sqlite toml"), ("📕 ", "pdf"),
+    ("📄 ", "txt log md rc prop conf cfg ini"),
+):
+    for _type in _types.split():
+        _TYPE_MARKS[_type] = _mark
+
+
+def completion_mark(option) -> str:
+    """The mark the Tab list shows before *option* (see COMPLETION_MARKS)."""
+    kind = getattr(option, "kind", "")
+    if kind in ("dir", "link"):
+        return COMPLETION_MARKS[kind]
+    if kind in ("exec", "file"):
+        name = getattr(option, "display", str(option)).strip("'\"")
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name.lstrip(".") else ""
+        return _TYPE_MARKS.get(ext) or COMPLETION_MARKS[kind]
+    return ""
 
 
 class AnsiConsole(QPlainTextEdit):
@@ -877,9 +901,9 @@ class AnsiConsole(QPlainTextEdit):
         for s in items:
             s_str = getattr(s, "display", str(s))
             clean = s_str.strip('"\'')
-            kind = getattr(s, "kind", "")
-            if kind in COMPLETION_MARKS:
-                display_items.append(COMPLETION_MARKS[kind] + s_str)
+            mark = completion_mark(s)
+            if mark:
+                display_items.append(mark + s_str)
             elif clean.endswith("\\") or clean.endswith("/"):
                 display_items.append(COMPLETION_MARKS["dir"] + s_str)
             else:

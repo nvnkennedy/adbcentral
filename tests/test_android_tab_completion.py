@@ -254,13 +254,19 @@ def test_programs_follow_the_commands_marked_as_programs(complete):
 def test_a_listed_program_is_marked_and_written_without_its_star(complete):
     line, options = complete("ls pd", "pdf_Handler*\npdf_notes.txt\npdfs/\n")
     assert [(str(o), o.kind) for o in options] == [
-        ("pdf_Handler", "exec"), ("pdf_notes.txt", ""), ("pdfs/", "dir")]
+        ("pdf_Handler", "exec"), ("pdf_notes.txt", "file"), ("pdfs/", "dir")]
 
 
-def test_the_tab_list_marks_folders_and_programs():
+def test_the_tab_list_marks_each_entry_by_its_type():
     from adbcentral.gui.console import AnsiConsole, Completion
 
-    shown = AnsiConsole._format_columns([Completion("pdfs/", kind="dir"),
-                                        Completion("./run", kind="exec"),
-                                        Completion("notes.txt")], width=200)
-    assert "📁 pdfs/" in shown and "⚙ ./run" in shown and " notes.txt" in shown
+    shown = AnsiConsole._format_columns([
+        Completion("pdfs/", kind="dir"), Completion("./run", kind="exec"),
+        Completion("build.sh", kind="exec"), Completion("tool.py", kind="file"),
+        Completion("app.apk", kind="file"), Completion("notes.txt", kind="file"),
+        Completion("odd.qqq", kind="file"), Completion("sdcard", kind="link"),
+        Completion("ping")], width=400)
+    for marked in ("📁 pdfs/", "🚀 ./run", "📜 build.sh", "🐍 tool.py", "📦 app.apk",
+                   "📄 notes.txt", "📄 odd.qqq", "🔗 sdcard"):
+        assert marked in shown
+    assert "ping" in shown and " ping" not in shown.replace("  ping", "")  # a command: no mark

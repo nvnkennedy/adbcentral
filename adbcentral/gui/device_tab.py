@@ -1214,7 +1214,7 @@ class _TerminalWidgetBase(QWidget):
         )
         if not isinstance(result, OperationResult) or not result.success:
             return None, []
-        entries, programs = [], set()
+        entries, programs, links = [], set(), set()
         for entry in result.value.text.split("\n"):
             entry = entry.rstrip("\r")
             if not entry.strip():
@@ -1222,7 +1222,10 @@ class _TerminalWidgetBase(QWidget):
             if entry.endswith("*"):
                 entry = entry[:-1]
                 programs.add(entry)
-            elif entry[-1:] in ("@", "|", "="):
+            elif entry.endswith("@"):
+                entry = entry[:-1]
+                links.add(entry)
+            elif entry[-1:] in ("|", "="):
                 entry = entry[:-1]
             entries.append(entry)
         if not entries:
@@ -1233,7 +1236,9 @@ class _TerminalWidgetBase(QWidget):
             return _word_for_line(entry, word.quote, closed=whole and not entry.endswith("/"))
 
         def kind(entry):
-            return "dir" if entry.endswith("/") else "exec" if entry in programs else ""
+            if entry.endswith("/"):
+                return "dir"
+            return "exec" if entry in programs else "link" if entry in links else "file"
 
         if len(entries) == 1:
             return head + written(entries[0]), []
