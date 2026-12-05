@@ -434,8 +434,11 @@ def test_a_scan_that_ends_after_a_newer_tracker_report_is_dropped(window):
     scan.failed.emit("adb devices timed out after 3s")  # or its stale failure
     assert _rows(window) == ["R58M123", "HU77"]
     assert window._status_adb.text() == "ADB ready"
-    # a scan started after that report is taken as usual
+    # a scan started after that report is taken as usual (one scan runs at a
+    # time: the stand-in scan's thread must have ended, or no new one starts)
+    assert scan.wait(2000)
     window._poll_devices()
+    assert _Poll.made[-1] is not scan
     _Poll.made[-1].result.emit([pixel])
     assert _rows(window) == ["R58M123"]
 
