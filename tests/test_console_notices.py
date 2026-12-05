@@ -533,5 +533,16 @@ def test_enter_with_text_selected_copies_it_and_runs_nothing(qapp):
             con.keyPressEvent(QKeyEvent(QEvent.KeyPress, 0, Qt.NoModifier, ch))
         con.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier, "\r"))
         assert sent and sent[-1].startswith(b"ls")  # (ls, in columns: ls -C)
+        # text selected, then a command typed: typing takes the selection away,
+        # and Enter runs the command
+        cursor = con.textCursor()
+        cursor.setPosition(0)
+        cursor.movePosition(QTextCursor.EndOfLine, QTextCursor.KeepAnchor)
+        con.setTextCursor(cursor)
+        for ch in "dir":
+            con.keyPressEvent(QKeyEvent(QEvent.KeyPress, 0, Qt.NoModifier, ch))
+        assert not con.textCursor().hasSelection()
+        con.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier, "\r"))
+        assert sent[-1] == b"dir\n"
     finally:
         con.deleteLater()

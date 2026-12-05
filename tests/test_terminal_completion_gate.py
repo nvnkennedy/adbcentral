@@ -42,7 +42,7 @@ def test_a_completion_query_waits_for_a_slot(qapp):
         assert handler.commands == []  # still waiting for the slot
         gate.release()
         worker.join(5)
-        assert len(handler.commands) == 1 and handler.commands[0].startswith("ls -d ")
+        assert len(handler.commands) == 1 and "for d in $PATH" in handler.commands[0]
         assert answers == [("logcat ", [])]
     finally:
         gate.close()
@@ -66,7 +66,7 @@ class _Listing(_Shell):
     # the report: "/da" offered dalvikvm and date, from the bin folders
     ("/da", "/data/\n/data_mirror/\n", ("/data", ["/data/", "/data_mirror/"])),
     ("/sd", "/sdcard/\n", ("/sdcard/", [])),
-    ("./ru", "./run.sh\n", ("./run.sh", [])),
+    ("./ru", "./run.sh\n", ("./run.sh ", [])),  # (a file: a space after it, as bash)
     ("sdcard/Do", "sdcard/Documents/\nsdcard/Download/\n",
      (None, ["sdcard/Documents/", "sdcard/Download/"])),
 ])
@@ -79,7 +79,7 @@ def test_a_first_word_with_a_slash_is_completed_as_a_path(qapp, line, listing, a
         assert widget._query_android_completion(line, "/") == answer
         assert len(handler.commands) == 1
         assert "/system/bin" not in handler.commands[0]
-        assert f"ls -dF '{line}'*" in handler.commands[0]
+        assert f"for f in '{line[line.rfind('/') + 1:]}'*" in handler.commands[0]
     finally:
         widget.deleteLater()
 
@@ -105,7 +105,7 @@ def test_a_first_word_without_a_slash_is_still_a_command(qapp):
     widget = _TerminalWidgetBase(handler)
     try:
         assert widget._query_android_completion("da", "/") == (None, ["dalvikvm", "date"])
-        assert handler.commands[0].startswith("ls -d /system/bin/")
+        assert "for d in $PATH" in handler.commands[0]  # the device's own PATH
     finally:
         widget.deleteLater()
 

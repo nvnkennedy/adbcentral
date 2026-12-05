@@ -250,6 +250,9 @@ def test_closing_the_app_is_not_held_by_a_long_server_task(busy_lock, monkeypatc
 
     monkeypatch.setattr(settings, "_FILE", str(tmp_path / "settings.json"))
     monkeypatch.setattr(settings, "_cache", None)
+    # (since 1.1.0 the server is kept for the next start unless this is off:
+    # the stop this test is about runs only then)
+    settings.update({"keep_adb_server": False})
     monkeypatch.setattr(local_terminal, "join_closers", lambda timeout: 0)
     monkeypatch.setattr(scrcpy, "stop_all", lambda *a, **k: 0)
     monkeypatch.setattr(tools, "is_adb_server_alive", lambda **kw: True)

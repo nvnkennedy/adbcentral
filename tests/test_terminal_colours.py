@@ -303,7 +303,7 @@ def test_the_saved_prompt_listing_logcat_and_words_have_their_colours(qapp, tmp_
             return found.pop()
 
         prompt = text.index("V2318:/ $ ls")
-        assert look(prompt, "V2318") == (_color(theme.TERM_PROMPT), False)
+        assert look(prompt, "V2318") == (_color(theme.TERM_PROMPT_COLORS["host"][0]), True)
         assert look(prompt, "ls") == (_color(theme.TERM_FG), False)  # typed: untouched
         assert look(prompt + 1, "acct") == _ansi(34)
         assert look(prompt + 1, "bin") == _ansi(32)
@@ -338,8 +338,8 @@ def test_the_html_is_compact_and_looks_like_the_terminal(qapp, tmp_path):
         body = text[text.index("<pre>"):]
         assert "\nSuccess" not in body  # a coloured word, in a span
         assert "\n09-29 16:42:56.210  5927  5927 I Finsky" in body  # a plain line: no span
-        # neighbours of one look share one span: "/ $" is one, not three
-        assert ">/ $</span>" in body
+        # neighbours of one look share one span: "V2318" is one, not five
+        assert ">V2318</span>" in body
     finally:
         _close(term)
 
@@ -395,7 +395,7 @@ def test_a_line_typed_or_only_looking_like_a_prompt_is_drawn_and_saved_alike(qap
             shown = _view_looks(term, number)
             assert [x for x in lines[number] if not x[0].isspace()] == \
                    [x for x in shown if not x[0].isspace()]
-        assert lines[0][0][1] == _color(theme.TERM_PROMPT)
+        assert lines[0][0][1] == _color(theme.TERM_PROMPT_COLORS["user"][0])
         assert lines[0][-1][1] == _color(theme.TERM_FG)  # "error" typed
         assert lines[1][0][1] == _color(theme.TERM_MEANING_COLORS["error"][0])
         assert {c for _ch, c, _b in lines[2]} == {_color(theme.TERM_FG)}
@@ -471,8 +471,9 @@ def test_ansi_text_uses_the_terminals_codes(qapp, tmp_path):
         _session(term)
         text = _save(term, tmp_path, "ansi").read_text(encoding="utf-8")
         assert "\x1b[1;34macct\x1b[0m" in text  # one of the 16 colours: its code
+        assert "\x1b[1;32mV2318\x1b[0m" in text  # the device's green: one of the 16
         red, green, blue = (int(theme.TERM_PROMPT[i:i + 2], 16) for i in (1, 3, 5))
-        assert f"\x1b[38;2;{red};{green};{blue}mV2318\x1b[0m" in text  # any other: true colour
+        assert f"\x1b[38;2;{red};{green};{blue}m/\x1b[0m" in text  # any other: true colour
         assert "\n09-29 16:42:56.210  5927  5927 I Finsky" in text  # a plain line as it is
     finally:
         _close(term)

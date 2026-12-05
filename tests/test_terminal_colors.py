@@ -300,11 +300,10 @@ def test_the_command_after_the_prompt_is_not_coloured(qapp):
         _render(term)
         term._submit_line("echo $ HOME")  # drawn after the prompt, echo hidden
         _render(term)
-        runs = _runs(term, 0)
-        mark = next(i for i, run in enumerate(runs) if run[0] == "$")
-        after = runs[mark + 1:]
-        assert "".join(run[0] for run in after) == " echo $ HOME"
-        assert {run[1:] for run in after} == {(_color(theme.TERM_FG), False)}
+        text = term.document().firstBlock().text()
+        after = text.index("$") + 1  # (the prompt's $ is in the text's colour: runs merge)
+        assert text[after:] == " echo $ HOME"
+        assert set(_chars(term, 0)[after:]) == {_plain()}
     finally:
         _close(term)
 
@@ -328,9 +327,11 @@ def test_a_prompt_with_an_emoji_in_its_path_is_coloured_to_its_end(qapp):
         term.mark_prompt()
         _render(term)
         default = _color(theme.TERM_FG)
+        # (the $ is in the text's colour, so " $ " is one run)
+        assert _prompt_look("mark") == (default, False)
         assert _runs(term, 0) == _prompt_colors(
             ("1|", "status"), ("host", "host"), (":", "colon"), ("/sdcard/📁", "path"),
-        ) + [(" ", default, False)] + _prompt_colors(("$", "mark")) + [(" ", default, False)]
+        ) + [(" $ ", default, False)]
     finally:
         _close(term)
 
@@ -362,23 +363,27 @@ def test_the_pipe_prompt_keeps_its_own_colours(qapp):
         _close(term)
 
 
-def test_every_prompt_is_drawn_in_one_quiet_colour(qapp):
+def test_every_prompt_is_drawn_as_linux_draws_it(qapp):
     """A device shell's own prompt, ADB Central's over a pipe and a local
-    shell's look alike: no rainbow, and red only for a failed command's exit
-    status and root's "#"."""
+    shell's look alike, as Linux draws them: who and where (the device, PS)
+    in bold green, the folder in blue, the $ or > in the text's colour, and
+    red only for a failed command's exit status and root's "#".  (All in one
+    blue, a listing under it was all blue; all in grey, too dull to read.)"""
     from adbcentral.gui.console import AnsiConsole
 
-    quiet = _color(theme.TERM_PROMPT), False
-    for part in ("user", "host", "path", "mark"):
-        assert _prompt_look(part) == quiet, part
+    green = _color(theme.ANSI_FG[32]), True
+    assert _prompt_look("user") == green and _prompt_look("host") == green
+    assert _prompt_look("path") == (_color(theme.TERM_PROMPT), False)
+    assert _prompt_look("mark") == _plain()
     red = _color(theme.ANSI_FG[91]), True
     assert _prompt_look("status") == red and _prompt_look("root") == red
     term = _console(pty=False)
     try:
         term.feed(AnsiConsole._style_local_prompts("PS C:\\Users\\dev> "))
         _render(term)
-        prompt = "PS C:\\Users\\dev>"
-        assert _shown(term, 0, prompt) == quiet
+        assert _shown(term, 0, "PS") == green
+        assert _shown(term, 0, "C:\\Users\\dev") == _prompt_look("path")
+        assert _shown(term, 0, ">") == _plain()
     finally:
         _close(term)
 
@@ -430,9 +435,8 @@ def test_a_local_shells_own_prompt_is_still_coloured(qapp, output, prompt, lines
     try:
         term.feed(output)
         _render(term)
-        quiet = _color(theme.TERM_PROMPT), False
         for n in lines:
-            assert _shown(term, n, prompt) == quiet, n
+            assert _shown(term, n, "C:\\w") == _prompt_look("path"), n  # the folder, in blue
         assert _shown(term, 1, "file.txt" if "file.txt" in output else "Microsoft") == _plain()
         if len(lines) == 2:
             assert _shown(term, 0, "dir") == _plain()  # the command after a prompt
@@ -446,7 +450,7 @@ def test_a_prompt_whose_mark_comes_in_the_next_read_is_coloured_too(qapp):
         term.feed("done\r\nPS C:\\w> ")
         term.feed(PS_MARK)
         _render(term)
-        assert _shown(term, 1, "PS C:\\w>") == (_color(theme.TERM_PROMPT), False)
+        assert _shown(term, 1, "C:\\w") == _prompt_look("path")
     finally:
         _close(term)
 
@@ -463,7 +467,7 @@ def test_a_prompt_whose_mark_is_cut_by_the_read_is_coloured_too(qapp, prompt, ma
         term.feed(mark[cut:] + "dir\r\n")
         _render(term)
         assert term.toPlainText() == "done\n" + prompt + "dir\n"
-        assert _shown(term, 1, prompt.strip()) == (_color(theme.TERM_PROMPT), False)
+        assert _shown(term, 1, "C:\\w") == _prompt_look("path")
         assert _shown(term, 1, "dir") == _plain()
         assert term._sb.full_text() == "done\n" + prompt + "dir\n"
     finally:
