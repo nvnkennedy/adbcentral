@@ -7,14 +7,48 @@ import time
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit,
-                               QListWidget, QListWidgetItem, QCheckBox, QLabel, QFrame,
-                               QFileDialog, QMessageBox, QToolButton)
+                               QListView, QListWidget, QListWidgetItem, QCheckBox, QLabel,
+                               QFrame, QFileDialog, QMessageBox, QToolButton, QButtonGroup,
+                               QStyledItemDelegate, QStyleOptionViewItem)
 
+from . import settings as settings_mod
 from .icons import icon
 from .qtutil import close_jobs, page_toolbar, run_job, unwrap
 
 # What `adb install` takes (APEX modules install the same way).
 _INSTALLABLE = (".apk", ".apex")
+
+# How the packages are laid out (the "apps_view" setting); the first is the
+# default.  List: one name per row.  Columns: the names run top to bottom,
+# then on into the next column, across the whole page.
+VIEWS = ("list", "columns")
+_ROW_H = 26  # px, one package row in either view
+_ICON = 16
+# Columns: as wide as the longest name shown, within these (px).  A longer
+# name is cut short with "…" and shows whole in its tooltip.
+_COLUMN_MIN, _COLUMN_MAX = 220, 360
+# Columns: room between a highlighted row and the next column.
+_COLUMN_GAP = 6
+# Set on the list itself: with the theme's padded rows (5 px 8 px, 44 px in
+# all) a page showed 13 names.
+_LIST_CSS = "QListWidget::item { padding: 0px 6px; border-radius: 4px; }"
+
+
+class _RowDelegate(QStyledItemDelegate):
+    """Package rows _ROW_H high; *gap* px of a row's right edge stay empty."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.gap = 0
+
+    def sizeHint(self, option, index):
+        return QSize(super().sizeHint(option, index).width(), _ROW_H)
+
+    def paint(self, painter, option, index):
+        if self.gap:
+            option = QStyleOptionViewItem(option)
+            option.rect = option.rect.adjusted(0, 0, -self.gap, 0)
+        super().paint(painter, option, index)
 
 
 def _glyph(name, tone, size=16):
@@ -123,6 +157,7 @@ class AppsPanel(QWidget):
         top.addWidget(self.filt, 1)
         top.addWidget(self.third)
         top.addWidget(self.btn_refresh)
+        top.addWidget(self._build_view_switch())
         top.addSpacing(8)
         for b in (self.btn_start, self.btn_stop, self.btn_clear, self.btn_uninstall):
             top.addWidget(b)
@@ -156,7 +191,14 @@ class AppsPanel(QWidget):
         self._pkg_icon = icon("apps", "orange")
         self.list = QListWidget()
         self.list.setContentsMargins(4, 4, 4, 4)
-        self.list.setIconSize(QSize(18, 18))
+        self.list.setStyleSheet(_LIST_CSS)
+        self.list.setIconSize(QSize(_ICON, _ICON))
+        self._delegate = _RowDelegate(self.list)
+        self.list.setItemDelegate(self._delegate)
+        self.list.setUniformItemSizes(True)
+        self.list.setFlow(QListView.TopToBottom)
+        # Columns: a taller or shorter page holds more or fewer rows a column.
+        self.list.setResizeMode(QListView.Adjust)
         self.list.currentItemChanged.connect(lambda *_: self._sync_actions())
         list_box = QVBoxLayout()
         list_box.setContentsMargins(6, 6, 6, 6)
@@ -168,7 +210,85 @@ class AppsPanel(QWidget):
 
         self._listed = False  # a package listing has arrived at least once
         self._loaded = False  # load lazily on first view (keeps connect fast)
+        self._packages_shown = False  # the rows are packages, not "Loading…"
+        self.set_view(settings_mod.get("apps_view"))
         self._sync_actions()
+
+    def _build_view_switch(self):
+        """List / Columns: two icon buttons, one of them pressed."""
+        switch = QWidget()
+        row = QHBoxLayout(switch)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
+        self._view = VIEWS[0]
+        self._view_group = QButtonGroup(self)
+        self._view_group.setExclusive(True)
+        self.view_buttons = {}
+        for view, label in (("list", "List"), ("columns", "Columns")):
+            b = QToolButton()
+            b.setObjectName("iconButton")
+            b.setCheckable(True)
+            b.setIcon(icon(view, "blue"))
+            b.setIconSize(QSize(16, 16))
+            b.setToolTip(label)
+            b.setAccessibleName(label)
+            b.clicked.connect(lambda _=False, v=view: self._choose_view(v))
+            self._view_group.addButton(b)
+            row.addWidget(b)
+            self.view_buttons[view] = b
+        return switch
+
+    def _choose_view(self, view):
+        """The user picked a view: shown, and kept for the next Apps page."""
+        self.set_view(view)
+        try:
+            settings_mod.set("apps_view", view)
+        except Exception as exc:
+            # The page shows it until it closes; only saving it failed.
+            self.trace.emit(f"[WARNING] Could not save the Apps view: {exc}")
+
+    def view(self) -> str:
+        """The view shown: "list" or "columns"."""
+        return self._view
+
+    def set_view(self, view) -> None:
+        """Show the packages as a List or in Columns (anything else: List).
+        The selected package stays selected and in sight."""
+        self._view = view if view in VIEWS else VIEWS[0]
+        button = self.view_buttons[self._view]
+        if not button.isChecked():
+            button.setChecked(True)
+        self._lay_out_list()
+        current = self.list.currentItem()
+        if current is not None:
+            self.list.scrollToItem(current)
+
+    def _lay_out_list(self):
+        """Lay the rows out for the view.  Columns only while the rows are
+        packages: a status row ("Loading…", an error) is one row across."""
+        lst = self.list
+        if self._view == "columns" and self._packages_shown and lst.count():
+            width = self._column_width()
+            self._delegate.gap = _COLUMN_GAP
+            lst.setWrapping(True)
+            lst.setGridSize(QSize(width, _ROW_H))
+        else:
+            self._delegate.gap = 0
+            lst.setWrapping(False)
+            lst.setGridSize(QSize())
+
+    def _column_width(self):
+        """The width of a column: room for the longest name shown, within
+        _COLUMN_MIN.._COLUMN_MAX."""
+        lst = self.list
+        lst.ensurePolished()
+        metrics = lst.fontMetrics()
+        longest = max(range(lst.count()),
+                      key=lambda row: metrics.horizontalAdvance(lst.item(row).text()))
+        option = QStyleOptionViewItem()
+        lst.initViewItemOption(option)
+        needed = lst.itemDelegate().sizeHint(option, lst.model().index(longest, 0)).width()
+        return max(_COLUMN_MIN, min(_COLUMN_MAX, needed + _COLUMN_GAP))
 
     def _build_empty_state(self):
         """Shown instead of the list when a listing (or the filter) has no rows."""
@@ -204,7 +324,9 @@ class AppsPanel(QWidget):
     def _status_row(self, text, name, tone):
         """A non-package row ("Loading…", errors); never selectable as a package."""
         self._show_list()
+        self._packages_shown = False
         self.list.addItem(QListWidgetItem(icon(name, tone), text))
+        self._lay_out_list()
 
     @staticmethod
     def _button(label, slot, role, tip, icon_name=None, tone=None):
@@ -382,7 +504,11 @@ class AppsPanel(QWidget):
         self.list.clear()
         for p in self._all:
             if not text or text in p.lower():
-                self.list.addItem(QListWidgetItem(self._pkg_icon, p))
+                item = QListWidgetItem(self._pkg_icon, p)
+                item.setToolTip(p)  # whole, where a column cuts it short
+                self.list.addItem(item)
+        self._packages_shown = True
+        self._lay_out_list()
         self._update_count()
         self._sync_actions()
         if not self._listed or self.list.count():

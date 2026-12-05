@@ -76,6 +76,13 @@ DEFAULTS = {
     "scrcpy_turn_screen_off": False,
     "scrcpy_stay_awake": False,
     "logcat_format": "threadtime",
+    # How the Apps page lays out the packages: "list" (one column) or
+    # "columns" (top to bottom, then across the page).
+    "apps_view": "list",
+    # The file type a log is saved as first (terminal, Logcat, the log panel):
+    # "txt", "log", "html" (with its colours), "ansi", "rtf" or "zip" (the
+    # .html in a .zip); the Save dialog offers all of them.
+    "save_format": "html",
     # How a device screen is shown: "scrcpy" (fast video) or "screencap"
     # (periodic `adb screencap` frames for builds where scrcpy doesn't work).
     "screen_backend": "scrcpy",
