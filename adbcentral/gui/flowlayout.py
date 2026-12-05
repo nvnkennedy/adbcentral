@@ -2,11 +2,18 @@
 when they don't fit. Crucially its minimum width is just ONE item wide, so a
 toolbar/button-row using it never forces the whole window to stay wide — which
 is what let Win+Left/Right snap to a real half-screen and kept the ribbon's Exit
-button on-screen."""
+button on-screen.
+
+Its minimum height is the rows it wraps into at the width it has, while it
+shows (1.1.0): before, it was one row whatever the width, so the window's
+minimum let a toolbar that had wrapped push what was under it off its page
+(Remote Control's screen in a host program's small area).  A hidden one
+(a page not on screen) asks for one row, as before: the width it was last
+given may not be the one it gets when it shows again."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import QLayout
 
 
@@ -16,6 +23,11 @@ class FlowLayout(QLayout):
         self._items = []
         self._hspace = hspacing
         self._vspace = vspacing
+        self._width = 0  # the width it was last laid out at (see minimumSize)
+        self._rows_height = {}  # a width -> the height of its rows there
+        self._heard_rows = 0  # the wrapped height its parents last heard of
+        self._watching = None  # the widget it lays out, once it has
+        self._look = None  # the timer of _recheck
         self.setContentsMargins(margin, margin, margin, margin)
 
     # --- QLayout plumbing ---
@@ -42,7 +54,62 @@ class FlowLayout(QLayout):
 
     def setGeometry(self, rect):
         super().setGeometry(rect)
+        self._width = rect.width()
         self._do_layout(rect, test_only=False)
+        widget = self.parentWidget()
+        if widget is not None and self._watching is not widget:
+            self._watching = widget
+            widget.installEventFilter(self)  # its Show and Hide (see _recheck)
+        self._recheck()
+
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt's name)
+        if watched is self._watching and event.type() in (QEvent.Show, QEvent.Hide):
+            self._recheck()
+        return False
+
+    def _recheck(self) -> None:
+        """Look again, once the event loop is back: another width, or shown
+        or hidden, may mean more (or fewer) rows (see _announce)."""
+        timer = self._look
+        if timer is None:
+            timer = self._look = QTimer(self)  # (goes with the layout)
+            timer.setSingleShot(True)
+            timer.setInterval(0)
+            timer.timeout.connect(self._announce)
+        timer.start()
+
+    def _announce(self) -> None:
+        """More (or fewer) rows than its parents last heard of: they ask for
+        the minimum again."""
+        rows = self._wrapped_height()
+        if rows == self._heard_rows:
+            return
+        self._heard_rows = rows
+        QLayout.invalidate(self)  # (keeps the rows measured)
+        # Its parents learn of it from here, up to one that shows: a hidden
+        # widget's layout is not laid out again until it shows.
+        widget = self.parentWidget()
+        while widget is not None:
+            widget.updateGeometry()
+            if widget.isVisible():
+                break
+            widget = widget.parentWidget()
+
+    def invalidate(self):
+        self._rows_height = {}
+        super().invalidate()
+
+    def _wrapped_height(self) -> int:
+        """The height of its rows at the width it has, while it shows; 0 otherwise."""
+        widget = self.parentWidget()
+        if self._width <= 0 or widget is None or not widget.isVisible():
+            return 0
+        height = self._rows_height.get(self._width)
+        if height is None:
+            if len(self._rows_height) > 16:
+                self._rows_height = {}
+            height = self._rows_height[self._width] = self.heightForWidth(self._width)
+        return height
 
     def sizeHint(self):
         return self.minimumSize()
@@ -53,6 +120,7 @@ class FlowLayout(QLayout):
             size = size.expandedTo(item.minimumSize())
         m = self.contentsMargins()
         size += QSize(m.left() + m.right(), m.top() + m.bottom())
+        size.setHeight(max(size.height(), self._wrapped_height()))
         return size
 
     # --- the wrapping logic ---

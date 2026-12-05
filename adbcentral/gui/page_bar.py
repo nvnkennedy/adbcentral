@@ -1,16 +1,19 @@
 """The open device's pages, down the left edge of its tab.
 
-Each device tab lists its pages (Terminal, Logcat, Files, Device Control,
-Apps, Phone, a head unit's IVI Displays, extra Files tabs) in this bar
+Each device tab lists its pages (Terminal, Logcat, File Transfer, Remote Control,
+Apps, Phone, a head unit's IVI Displays, extra Transfer tabs) in this bar
 instead of a row of tabs across the top: the device's icon and name at its
 head, one button per page, and the tab's own buttons (Split, More) at its
 foot.  The device tab says which pages there are (:meth:`PageBar.set_pages`)
 and which are open; the bar says which one was clicked.
 
 Standard view: an icon with the page's short name under it.  Compact view
-(View › Layout): icons only, names in tooltips, a narrower bar.  When the bar
-is taller than its room, its page list scrolls, so it never sets the window's
-minimum height.
+(View › Layout): icons only, names in tooltips, a narrower bar.  Standard
+shows the icons alone too where the bar has too little room for the names:
+narrower than Standard's width, or lower than its pages with their names
+(1.1.0: a host's small area cut the last pages off, with no way to them).
+When even the icons do not fit, the page list scrolls, with a slim scroll
+bar, so it never sets the window's minimum height.
 """
 
 from __future__ import annotations
@@ -23,12 +26,17 @@ from PySide6.QtWidgets import (QFrame, QLabel, QScrollArea, QSizePolicy, QToolBu
 
 # Short names for the bar (tooltips keep the page's full name).
 SHORT_NAMES = {
-    "Device Control": "Control",
+    "Remote Control": "Remote",
+    "File Transfer": "Transfer",
     "IVI Displays": "Displays",
 }
 
 STANDARD_WIDTH = 68
 COMPACT_WIDTH = 40
+# A page's (and a foot button's) height with its name under its icon, and
+# with its icon alone (see PageBar._style_button).
+STANDARD_BUTTON = 46
+ICON_BUTTON = 32
 
 
 def short_name(text: str) -> str:
@@ -68,7 +76,9 @@ class PageBar(QFrame):
         self.setObjectName("pageBar")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self._compact = False
-        self._narrow = False  # Standard, but too little room: icons only
+        self._narrow = False  # Standard, but too narrow: icons only
+        self._short = False  # Standard, but too low for the names: icons only
+        self._icon_png = ""  # the device's icon, as the head's HTML holds it
         self._buttons = []
         self._foot_buttons = []
         self._pages = []
@@ -93,8 +103,10 @@ class PageBar(QFrame):
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.NoFrame)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self._scroll.setMinimumHeight(36)
+        # a slim scroll bar (theme.py) where even the icons do not fit
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        # (its scroll bars' size is no minimum width: the bar's own is)
+        self._scroll.setMinimumSize(1, 36)
         holder = QWidget()
         holder.setObjectName("pageBarList")
         self._list = QVBoxLayout(holder)
@@ -109,6 +121,13 @@ class PageBar(QFrame):
         self._foot.setSpacing(2)
         column.addLayout(self._foot)
 
+        # measures the head as Standard shows it (see _standard_height)
+        self._measure = QLabel(self)
+        self._measure.setObjectName("pageBarHead")
+        self._measure.setWordWrap(True)
+        self._measure.setTextFormat(Qt.RichText)
+        self._measure.hide()
+
         self._device_icon = None
         self._device_name = ""
         self.set_compact(False)
@@ -118,7 +137,18 @@ class PageBar(QFrame):
         """The device's icon (a QIcon) and name at the head of the bar."""
         self._device_icon = icon
         self._device_name = name or ""
+        self._icon_png = ""
+        if icon is not None:
+            from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+
+            pix = icon.pixmap(QSize(40, 40))
+            data = QByteArray()
+            buffer = QBuffer(data)
+            buffer.open(QIODevice.WriteOnly)
+            pix.save(buffer, "PNG")
+            self._icon_png = bytes(data.toBase64()).decode("ascii")
         self._paint_head()
+        self._check_room()
 
     def add_footer(self, button: QToolButton, label: str) -> None:
         """One of the device tab's buttons at the foot of the bar."""
@@ -129,6 +159,7 @@ class PageBar(QFrame):
         self._foot_buttons.append(button)
         self._style_button(button)
         self._foot.addWidget(button, 0, Qt.AlignHCenter)
+        self._check_room()
 
     def set_pages(self, pages, current=()) -> None:
         """*pages*: ``(key, icon, name, tone)`` in order; *current*: the keys
@@ -157,6 +188,7 @@ class PageBar(QFrame):
             button.installEventFilter(self)
             self._list.insertWidget(at, button, 0, Qt.AlignHCenter)
             self._buttons.append(button)
+        self._check_room()
         self.set_current(current)
 
     def set_current(self, keys) -> None:
@@ -192,14 +224,17 @@ class PageBar(QFrame):
             self.setMinimumWidth(COMPACT_WIDTH)
             self.setMaximumWidth(STANDARD_WIDTH)
         self._narrow = not self._compact and self.width() < STANDARD_WIDTH and self.isVisible()
+        self._short = (not self._compact and self.isVisible()
+                       and self.height() < self._standard_height())
         self._restyle()
 
     def is_compact(self) -> bool:
         return self._compact
 
     def icons_only(self) -> bool:
-        """Compact, or Standard in too little room."""
-        return self._compact or self._narrow
+        """Compact, or Standard in too little room (too narrow, or too low
+        for the pages with their names)."""
+        return self._compact or self._narrow or self._short
 
     def sizeHint(self):  # noqa: N802 (Qt's name)
         hint = super().sizeHint()
@@ -210,10 +245,43 @@ class PageBar(QFrame):
 
     def resizeEvent(self, event):  # noqa: N802 (Qt's name)
         super().resizeEvent(event)
-        narrow = not self._compact and self.width() < STANDARD_WIDTH
-        if narrow != self._narrow:
-            self._narrow = narrow
+        self._check_room()
+
+    def _check_room(self) -> None:
+        """Icons alone while Standard's names do not fit (see icons_only)."""
+        if self._compact:
+            return
+        narrow = self.width() < STANDARD_WIDTH
+        short = self.height() < self._standard_height()
+        if (narrow, short) != (self._narrow, self._short):
+            self._narrow, self._short = narrow, short
             self._restyle()
+
+    def _standard_height(self) -> int:
+        """The height that shows every page with its name, the device's name
+        at the head and the foot's buttons with theirs (Standard).  It does
+        not depend on what shows now, so the bar never goes back and forth."""
+        column = self.layout()
+        margins = column.contentsMargins()
+        pages = len(self._buttons)
+        feet = sum(1 for button in self._foot_buttons if not button.isHidden())
+        listed = self._list.contentsMargins()
+        parts = [pages * STANDARD_BUTTON + max(0, pages - 1) * self._list.spacing()
+                 + listed.top() + listed.bottom()]
+        if feet:
+            parts.append(feet * STANDARD_BUTTON + (feet - 1) * self._foot.spacing())
+        html = self._head_html(icons_only=False)
+        head = 0
+        if html:
+            if self._measure.text() != html:
+                self._measure.setText(html)
+            self._measure.ensurePolished()
+            head = max(0, self._measure.heightForWidth(STANDARD_WIDTH))
+        parts.append(head)
+        if self._device_name or self._device_icon is not None:
+            parts.append(self._rule.minimumHeight())  # the rule under the head
+        return (margins.top() + margins.bottom() + sum(parts)
+                + column.spacing() * (len(parts) - 1))
 
     def _restyle(self) -> None:
         self.setProperty("compact", "true" if self.icons_only() else "false")
@@ -244,23 +312,22 @@ class PageBar(QFrame):
             button.setIconSize(QSize(20, 20))
             button.setFixedSize(STANDARD_WIDTH - 10, 46)
 
+    def _head_html(self, icons_only: bool) -> str:
+        """The head: the device's icon, and its name under it in Standard."""
+        name = self._device_name
+        icon_html = ""
+        if self._icon_png:
+            size = 18 if icons_only else 20
+            icon_html = (f'<img src="data:image/png;base64,{self._icon_png}" '
+                         f'width="{size}" height="{size}">')
+        if icons_only or not name:
+            return icon_html
+        return f'{icon_html}<br><span style="font-weight:700">{escape(name)}</span>'
+
     def _paint_head(self) -> None:
         name = self._device_name
         self.head.setToolTip(name)
         self._rule.setVisible(bool(name) or self._device_icon is not None)
-        icon_html = ""
-        if self._device_icon is not None:
-            from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-
-            pix = self._device_icon.pixmap(QSize(40, 40))
-            data = QByteArray()
-            buffer = QBuffer(data)
-            buffer.open(QIODevice.WriteOnly)
-            pix.save(buffer, "PNG")
-            b64 = bytes(data.toBase64()).decode("ascii")
-            size = 18 if self.icons_only() else 20
-            icon_html = f'<img src="data:image/png;base64,{b64}" width="{size}" height="{size}">'
-        if self.icons_only() or not name:
-            self.head.setText(icon_html)
-        else:
-            self.head.setText(f'{icon_html}<br><span style="font-weight:700">{escape(name)}</span>')
+        html = self._head_html(self.icons_only())
+        if self.head.text() != html:
+            self.head.setText(html)

@@ -326,7 +326,8 @@ def test_settings_tools_opens_the_window(qapp, monkeypatch):
 
     dialog = SettingsDialog()
     try:
-        assert dialog.btn_tools_window.text() == "adb & scrcpy (versions, updates)…"
+        # (shows "adb & scrcpy": a single "&" marks a shortcut and shows as none)
+        assert dialog.btn_tools_window.text() == "adb && scrcpy (versions, updates)…"
         assert "kept up to date" in dialog.scrcpy_path.placeholderText()
         assert "auto_update_tools" not in dialog.changed_settings()
     finally:

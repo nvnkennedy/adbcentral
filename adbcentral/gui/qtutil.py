@@ -2,14 +2,37 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import (QEvent, QEasingCurve, QPropertyAnimation, QRect, Qt, QThread, QTimer,
-                            Signal)
-from PySide6.QtWidgets import QFrame, QTabWidget
+from PySide6.QtCore import (QEvent, QEasingCurve, QPropertyAnimation, QRect, QSize, Qt, QThread,
+                            QTimer, Signal)
+from PySide6.QtWidgets import QFrame, QSizePolicy, QStackedWidget, QTabWidget
 
 # Threads parked here stay referenced until they finish, so their QThread C++
 # object is never destroyed mid-run (which hard-crashes Qt with
 # "QThread: Destroyed while thread is still running").
 _parked = set()
+
+
+def smart_minimum(widget) -> QSize:
+    """The least room *widget* takes in a layout, as Qt works it out
+    (qSmartMinSize): its minimum size where one is set, else its minimum size
+    hint (or its size hint, where its size policy does not let it shrink),
+    nothing where the policy says to ignore the hints."""
+    hint, least, policy = widget.sizeHint(), widget.minimumSizeHint(), widget.sizePolicy()
+    shrink = QSizePolicy.PolicyFlag.ShrinkFlag.value
+
+    def side(kind, hinted, least_v, set_v, most):
+        value = 0
+        if kind != QSizePolicy.Policy.Ignored:
+            value = least_v if kind.value & shrink else max(hinted, least_v)
+        if set_v > 0:
+            value = set_v
+        return max(0, min(value, most))
+
+    return QSize(
+        side(policy.horizontalPolicy(), hint.width(), least.width(), widget.minimumWidth(),
+             widget.maximumWidth()),
+        side(policy.verticalPolicy(), hint.height(), least.height(), widget.minimumHeight(),
+             widget.maximumHeight()))
 
 
 class AnimatedTabWidget(QTabWidget):
@@ -60,7 +83,55 @@ class AnimatedTabWidget(QTabWidget):
             lambda: self._start_indicator_animation(self._pending_indicator_index)
         )
         self.currentChanged.connect(self._animate_tab_indicator)
+        self._told_minimum = None  # the minimum the parent last heard of
+        self.currentChanged.connect(lambda _index: self._minimum_moved())
         self.tabBar().installEventFilter(self)
+
+    # The size hints.  A hidden tab row takes no room: the pages fill the
+    # whole widget then, but QTabWidget counts the row all the same (the
+    # device tab's pages, listed in its page bar, asked a window 35 px
+    # taller than they need).  With the row hidden the pages are chosen
+    # elsewhere, and the minimum height is the one of the page on screen
+    # (1.1.0): a page not on screen kept the window as tall as it once
+    # needed, and the minimum a host program is told now follows the page.
+    # The minimum width stays every page's: a page's own (Remote Control's,
+    # with its controls folded away) is not one it shows whole at.
+    def _pages_only(self) -> bool:
+        return (self.tabBar().isHidden() and self.cornerWidget(Qt.TopLeftCorner) is None
+                and self.cornerWidget(Qt.TopRightCorner) is None
+                and self.tabPosition() in (QTabWidget.North, QTabWidget.South))
+
+    def minimumSizeHint(self):  # noqa: N802 (Qt's name)
+        hint = super().minimumSizeHint()
+        if not self._pages_only():
+            return hint
+        row = self.tabBar().minimumSizeHint()
+        stack = self.findChild(QStackedWidget, "qt_tabwidget_stackedwidget",
+                               Qt.FindDirectChildrenOnly)
+        page = self.currentWidget()
+        if stack is None or page is None:
+            hint.setHeight(max(0, hint.height() - row.height()))
+            return hint
+        every = stack.minimumSizeHint()  # (every page's, and the stack's frame)
+        frame = 2 * stack.frameWidth()
+        hint.setHeight(max(0, hint.height() - row.height() - every.height()
+                           + smart_minimum(page).height() + frame))
+        return hint
+
+    def sizeHint(self):  # noqa: N802 (Qt's name)
+        hint = super().sizeHint()
+        if self._pages_only():
+            hint.setHeight(max(0, hint.height() - min(self.tabBar().sizeHint().height(), 200)))
+        return hint
+
+    def _minimum_moved(self) -> None:
+        """Tell the parent when the minimum changed (another page, or a page
+        that needs more or less room): the layout pass event() skips, and a
+        page change, would not have."""
+        least = self.minimumSizeHint()
+        if least != getattr(self, "_told_minimum", None):
+            self._told_minimum = least
+            self.updateGeometry()
 
     def _deferred(self, slot):
         """A zero-delay single-shot timer parented to (and deleted with) this widget."""
@@ -90,6 +161,7 @@ class AnimatedTabWidget(QTabWidget):
         if event.type() == QEvent.LayoutRequest:
             layout = self._strip_layout()
             if layout == self._last_strip_layout:
+                self._minimum_moved()
                 return True
             self._last_strip_layout = layout
         return super().event(event)
@@ -183,6 +255,23 @@ class AnimatedTabWidget(QTabWidget):
         self._indicator_animation.setEndValue(rect)
         self._tab_indicator.show()
         self._indicator_animation.start()
+
+
+def fit_on_screen(window, width: int, height: int) -> None:
+    """Resize the dialog *window* to *width* x *height*, or to as much of it as
+    the screen's work area has room for, its title bar and frame left over:
+    a dialog taller than 1366 x 768 at 125 % leaves had its buttons below the
+    screen's edge (1.1.0).  Its own minimum still holds."""
+    from PySide6.QtGui import QGuiApplication
+
+    parent = window.parentWidget()
+    handle = parent.window().windowHandle() if parent is not None else None
+    screen = handle.screen() if handle is not None else QGuiApplication.primaryScreen()
+    if screen is not None:
+        room = screen.availableGeometry()
+        width = min(width, room.width() - 40)
+        height = min(height, room.height() - 60)
+    window.resize(max(1, width), max(1, height))
 
 
 def icon_only(button) -> None:

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPu
 from .fileutil import (ask_save_path, copy_to_clipboard, save_output,
                        write_file_async, write_text_file)
 from .icons import icon
+from .qtutil import fit_on_screen
 from . import settings as settings_mod
 
 _RAW_SEPARATOR = "--- RAW DIAGNOSTICS ---"
@@ -169,7 +170,7 @@ def show_report_dialog(parent, title: str, text: str, stem: str, description: st
     summary, detail = split_report(text)
     dlg = QDialog(parent)
     dlg.setWindowTitle(title)
-    dlg.resize(820, 600)
+    fit_on_screen(dlg, 820, 600)
     root = QVBoxLayout(dlg)
     root.setContentsMargins(0, 0, 0, 0)
     root.setSpacing(0)

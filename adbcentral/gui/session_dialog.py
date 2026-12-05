@@ -10,8 +10,9 @@ Three connection modes — only the fields for the chosen mode are enabled:
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import (QDialog, QVBoxLayout, QFormLayout, QLineEdit, QSpinBox, QComboBox,
-                               QDialogButtonBox, QGroupBox, QHBoxLayout, QPushButton, QMessageBox)
+from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QFormLayout, QFrame, QLineEdit,
+                               QScrollArea, QSpinBox, QComboBox, QDialogButtonBox, QGroupBox,
+                               QHBoxLayout, QPushButton, QMessageBox, QWidget)
 
 from PySide6.QtCore import Qt
 
@@ -39,10 +40,22 @@ class SessionDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        lay = QVBoxLayout()
+        # The fields scroll above OK / Cancel where the screen is too short
+        # for all three cards (1.1.0: 1366 x 768 at 125 % left the buttons
+        # below the screen's edge); see _open_height.
+        body = QWidget()
+        body.setObjectName("dialogBody")
+        lay = QVBoxLayout(body)
         lay.setContentsMargins(16, 16, 16, 12)
         lay.setSpacing(12)
-        root.addLayout(lay, 1)
+        scroll = QScrollArea()
+        scroll.setObjectName("dialogScroll")
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(body)
+        self._body, self._scroll = body, scroll
+        root.addWidget(scroll, 1)
 
         form = _form_layout()
         self.name = QLineEdit()
@@ -112,6 +125,7 @@ class SessionDialog(QDialog):
         lay.addStretch(1)
 
         footer = _dialog_footer(root)
+        self._footer = footer.parentWidget()
         footer.addStretch(1)
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         btns.button(QDialogButtonBox.Ok).setProperty("role", "ok")
@@ -125,6 +139,21 @@ class SessionDialog(QDialog):
         if existing:
             self._load(existing)
         self._sync()
+        self.setMinimumWidth(body.minimumSizeHint().width()
+                             + scroll.verticalScrollBar().sizeHint().width())
+        self.resize(self.width(), self._open_height())
+
+    def _open_height(self) -> int:
+        """Tall enough for every field without scrolling, as before 1.1.0,
+        but never taller than the screen's work area (minus the title bar):
+        there the fields scroll and OK / Cancel stay on the screen."""
+        height = self._body.sizeHint().height() + self._footer.sizeHint().height()
+        parent = self.parentWidget()
+        handle = parent.window().windowHandle() if parent is not None else None
+        screen = handle.screen() if handle is not None else QApplication.primaryScreen()
+        if screen is not None:
+            height = min(height, screen.availableGeometry().height() - 60)
+        return max(height, self.minimumSizeHint().height())
 
     @staticmethod
     def _box_form(box):

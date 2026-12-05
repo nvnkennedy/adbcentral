@@ -26,7 +26,11 @@ from typing import Optional, Tuple
 TOKEN_ENV = "ADBCENTRAL_API_TOKEN"
 
 # Parts of the window a host may leave out (--hide, and the API's /v1/ui).
-HIDE_PARTS = ("menubar", "ribbon", "sidebar", "statusbar", "log", "toolbar", "tree")
+# "settings" (1.1.0) is ADB Central's own ways to its settings (Tools ›
+# Settings…, the Themes menu, View › Toggle dark / light theme) for a host
+# that shows them on its own page (settings_api); POST /v1/dialog still opens
+# the Settings dialog.
+HIDE_PARTS = ("menubar", "ribbon", "sidebar", "statusbar", "log", "toolbar", "tree", "settings")
 # 7.0.0 names the ribbon the toolbar and the sidebar the session tree: either
 # name works, for --hide, the control API and set_ui_parts.
 PART_ALIASES = {"toolbar": "ribbon", "tree": "sidebar"}
@@ -326,8 +330,19 @@ if Signal is not None:
         ``min_width_px`` / ``min_height_px`` in device pixels (what the host's
         area must measure, as GetClientRect counts it), and ``pixel_ratio``
         (device pixels per logical one; ADB Central's and the host's logical
-        pixels differ when their DPI scaling does)."""
+        pixels differ when their DPI scaling does).
+
+        It is the page's on screen (1.1.0): its height counts the rows its
+        toolbars wrap into at the width the window has now, so a narrower
+        area may ask for more height (another ``min_size`` event).  The
+        layout's own minimum counts too while Qt has yet to apply it."""
         size = window.minimumSize()
+        hint = getattr(window, "minimumSizeHint", None)
+        if hint is not None:
+            try:
+                size = size.expandedTo(hint())
+            except RuntimeError:  # the window is being destroyed
+                pass
         try:
             ratio = float(window.devicePixelRatioF() or 1.0)
         except RuntimeError:  # the window is being destroyed
