@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ADB Central — Android ADB + scrcpy toolkit</title>
+<meta name="description" content="One pip package for driving Android over ADB + scrcpy: a Python API, a full CLI, and a desktop GUI. Built for Android Automotive / IVI head units and regular phones.">
+<link rel="icon" href="favicon.ico">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top">
+      <img src="icon.png" alt="" width="30" height="30">
+      <span>ADB Central</span>
+    </a>
+    <nav class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="guide.html">Guide</a>
+      <a href="cli.html">CLI</a>
+      <a href="#remote">Remote</a>
+      <a data-gh="repo" href="#">GitHub</a>
+      <a data-gh="releases" href="#">Releases</a>
+      <a href="https://github.com/NVNKENNEDY/adbcentral/discussions">Discussions</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="wrap hero-inner">
+      <img class="hero-logo" src="icon.png" alt="ADB Central logo" width="104" height="104">
+      <h1>ADB Central</h1>
+      <p class="tagline">
+        Drive Android over <strong>ADB</strong> + <strong>scrcpy</strong> from one
+        pip package — a Python API, a full CLI, and a desktop GUI. Built for
+        Android&nbsp;Automotive&nbsp;/&nbsp;IVI head units and regular phones alike.
+      </p>
+      <div class="cta">
+        <a class="btn btn-primary" data-gh="exe" href="#">⤓ Download for Windows</a>
+        <a class="btn btn-ghost" href="#install">Install with pip</a>
+      </div>
+      <p class="cta-sub">
+        Windows app — no Python needed. Or install the release's wheel with pip for the
+        CLI, the Python API and the app (the Windows executable is included).
+      </p>
+    </div>
+  </section>
+
+  <!-- WHAT IT IS -->
+  <section class="band">
+    <div class="wrap">
+      <div class="lead">
+        ADB Central wraps <code>adb</code> and <code>scrcpy</code> so you don't have to
+        remember their flags. The same engine powers all three front-ends, so
+        anything you can click in the GUI you can script in Python or run as a
+        one-line command. Its tools install themselves, it works
+        against devices on <em>another machine's</em> adb server over RDP, and knows
+        the quirks of Android Automotive head units.
+      </div>
+    </div>
+  </section>
+
+  <!-- WHAT'S NEW -->
+  <section id="whatsnew" class="section alt">
+    <div class="wrap">
+      <h2>What's new</h2>
+      <div class="whatsnew">
+        <div class="wn">
+          <h3><span class="ver">v1.0.0</span> more room for the pages</h3>
+          <ul>
+            <li><b>One tab row</b>: Sessions, the device tabs, New ▾ (connect, save a
+            target, discover, pair), Quick connect and the work area (F11).</li>
+            <li><b>Each device's pages down the left of its tab</b>, under the device's
+            name, with Split and More at the bottom; Screen, Screenshot and Reboot at
+            the top right of the page.</li>
+            <li><b>View › Layout</b>: Standard (names under the icons) or Compact (icons
+            only, slimmer rows). A terminal at 1366 × 768 shows 33 rows × 144 columns.</li>
+            <li><b>The session tree</b> stands beside the start page and folds away while
+            a device is open; Sessions or Ctrl+B brings it back, its pin keeps it.</li>
+            <li><b>A head unit opens without its Phone page</b> (More › Phone page shows
+            it), and every terminal opens with a framed intro of the session.</li>
+          </ul>
+        </div>
+        <div class="wn">
+          <h3><span class="ver">v1.0.0</span> TurboADB is now ADB Central</h3>
+          <ul>
+            <li><b>A new name</b>: <code>pip install adbcentral</code>, <code>import
+            adbcentral</code>, <code>adbcentral</code> on the command line.</li>
+            <li><b>The GUI runs on PySide6</b> (Qt 6, LGPL v3); the Windows app ships it
+            and is about 37 MB.</li>
+            <li><b>A new icon</b>: one centre that every device connects to.</li>
+            <li><b>A program that held TurboADB</b> changes its names; the control API,
+            its events and the pages are the same.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="center muted" style="margin-top:22px">
+        Full history in the <a data-gh="changelog" href="#">changelog</a>.
+      </p>
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section id="features" class="section">
+    <div class="wrap">
+      <h2>Everything it does</h2>
+      <div class="grid">
+
+        <div class="card">
+          <div class="ic">🖥</div>
+          <h3>Interactive shell</h3>
+          <p>A real <code>adb shell</code> on a device terminal: history,
+          tab-completion, copy/paste, programs that ask for input, and a
+          <strong>Stop</strong> button that sends a real Ctrl+C to a runaway command
+          like <code>logcat</code> and keeps the shell — even over a remote adb
+          server.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">📜</div>
+          <h3>Live logcat</h3>
+          <p>Filter by level, tag, app, or live regex; <strong>highlight</strong> keywords
+          like <code>error|anr|crash</code> in-line; pause and clear. Under a flood the
+          view stays responsive and <strong>nothing is lost</strong> — every line is
+          archived to disk, so a save is the complete log.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">📁</div>
+          <h3>Files &amp; apps</h3>
+          <p>Browse the device filesystem and push/pull files. List, install (incl.
+          split APKs), uninstall, clear data, and start/stop packages.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">🎛</div>
+          <h3>Device controls</h3>
+          <p>One click for system keys, media, Wi-Fi / Bluetooth / airplane /
+          hotspot, screen on/off, brightness, app launchers, and an on-screen
+          keyboard. Every one is also a CLI command.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">📱</div>
+          <h3>Mirroring &amp; capture</h3>
+          <p>scrcpy in a window or embedded, started as you would start it by hand
+          (its own video and audio), and an <strong>ADB screencap</strong> renderer for builds where
+          scrcpy can't run. The <strong>IVI Displays</strong> tab shows every display
+          of a head unit side by side — centre stack, cluster, passenger — each with
+          its own controls and started only when you want it, or use the device
+          <strong>camera</strong>.
+          Screenshots and recording that work over RDP.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">📞</div>
+          <h3>Phone</h3>
+          <p>A dialler with a keypad, Call / End / Answer, a live call-state pill,
+          colour-coded recent calls with call back, and messages with a compose
+          box that opens a draft on the device — nothing rings by accident.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">⌨</div>
+          <h3>PowerShell &amp; CMD too</h3>
+          <p>Switch the terminal between the Android shell, PowerShell and Command
+          Prompt. The Windows shells have ADB Central's <code>adb</code> first on PATH
+          and the device serial set, and run Python, Git and your own tools like a
+          normal console.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">🚗</div>
+          <h3>Knows the device type</h3>
+          <p>Detects Android Automotive, an infotainment head unit, TV, watch,
+          tablet or phone from the device itself, shows it in the terminal's intro,
+          and forwards a car's screen sound as car playback.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">🎨</div>
+          <h3>Themes for every room</h3>
+          <p>Graphite and Porcelain by default, plus Ocean / Sky, Dusk / Lavender,
+          Evergreen / Meadow, Black / White, Slate / Mist, Night / Paper, Mocha /
+          Latte and High contrast in dark and light. One click between your dark
+          and light theme, a status bar coloured by state, and colour-coded icons
+          for every section.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">🌐</div>
+          <h3>Remote devices</h3>
+          <p>No need to plug the device into your own machine. Point ADB Central at
+          another PC's adb server and drive whatever is connected there — exactly
+          what you want for a lab unit reached over RDP.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">📡</div>
+          <h3>Serve &amp; deploy</h3>
+          <p>Share this PC's devices with one command, or push <code>serve</code>
+          onto remote Windows hosts <em>from your machine</em> over WinRM — one host
+          or a whole fleet, with a pre-flight test. One click to <strong>stop sharing
+          &amp; remove auto-start</strong> again.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">🔧</div>
+          <h3>Root &amp; mount</h3>
+          <p>root / unroot, remount, <code>mount -o remount,rw /</code>, and
+          disable/enable verity (with the required reboot handled) for engineering
+          builds.</p>
+        </div>
+
+        <div class="card">
+          <div class="ic">⬆</div>
+          <h3>Sets itself up &amp; self-updating</h3>
+          <p><code>adb</code> and <code>scrcpy</code> install themselves on first
+          run. <b>Tools → Check for updates / Upgrade</b> updates ADB Central from GitHub,
+          refreshes the tools, and restarts.</p>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- INSTALL -->
+  <section id="install" class="section alt">
+    <div class="wrap">
+      <h2>Install</h2>
+      <div class="cols">
+        <div>
+          <h3>Windows app (no Python)</h3>
+          <p>Download <code>ADBCentral-1.0.0-win64.exe</code> from the latest release
+          and double-click it. The first run installs <code>adb</code> and <code>scrcpy</code>
+          through winget. It adds a desktop shortcut.</p>
+          <a class="btn btn-primary" data-gh="exe" href="#">⤓ Download ADB Central for Windows</a>
+        </div>
+        <div>
+          <h3>With pip (CLI + API + GUI)</h3>
+          <div class="code">
+            <button class="copy" data-copy="pip install adbcentral">Copy</button>
+            <pre><code>pip install adbcentral</code></pre>
+          </div>
+          <p class="muted">Then run <code>adbcentral-gui</code>, or use
+          <code>adbcentral</code> on the command line, or
+          <code>import adbcentral</code> in Python. On Windows the package includes
+          the app's executable, so no PySide6 is needed; on Linux or macOS use
+          the <code>[gui]</code> extra for the GUI. Upgrade with
+          <code>adbcentral self-update</code>. ADB Central is on PyPI, and each GitHub
+          Release has the same wheel.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- USAGE -->
+  <section id="usage" class="section">
+    <div class="wrap">
+      <h2>Three ways to use it</h2>
+      <div class="cols3">
+        <div>
+          <h3>GUI</h3>
+          <div class="code"><pre><code>adbcentral-gui</code></pre></div>
+          <p class="muted">A desktop + Start-menu shortcut is created on first launch.</p>
+        </div>
+        <div>
+          <h3>CLI</h3>
+          <div class="code"><pre><code>adbcentral devices
+adbcentral -s SERIAL \
+  shell -- getprop ro.product.model
+adbcentral -s SERIAL screenshot shot.png</code></pre></div>
+          <p class="muted"><a href="cli.html">All 99 commands →</a></p>
+        </div>
+        <div>
+          <h3>Python</h3>
+          <div class="code"><pre><code>from adbcentral import ADBHandler, ADBConfig
+
+dev = ADBHandler(ADBConfig(serial="SERIAL"))
+dev.connect()
+dev.install("app.apk", grant_perms=True)</code></pre></div>
+        </div>
+      </div>
+      <div class="center" style="margin-top:30px">
+        <a class="btn btn-primary" href="guide.html">📖 Full usage guide — every feature, GUI · CLI · Python</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- REMOTE -->
+  <section id="remote" class="section alt">
+    <div class="wrap">
+      <h2>Remote &amp; lab setups</h2>
+      <div class="cols">
+        <div>
+          <h3>Drive a device on another PC</h3>
+          <div class="code"><pre><code>adbcentral devices --adb-host lab-pc-01
+adbcentral --adb-host lab-pc-01 -s DEVICE \
+  shell -- pm list packages</code></pre></div>
+          <p class="muted">The lab machine just needs to share its adb server.</p>
+        </div>
+        <div>
+          <h3>Share / deploy that sharing</h3>
+          <div class="code"><pre><code># on the host with the device:
+adbcentral serve --startup-task
+
+# or push it to remote hosts from here:
+adbcentral deploy-serve lab-pc-01 lab-pc-02 \
+  -u "DOMAIN\user"</code></pre></div>
+          <p class="muted">Deploy uses WinRM (NTLM); each target needs WinRM on and
+          admin rights.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA FOOTER -->
+  <section class="band closing">
+    <div class="wrap center">
+      <img src="icon.png" alt="" width="56" height="56">
+      <h2>Get ADB Central</h2>
+      <div class="cta">
+        <a class="btn btn-primary" data-gh="exe" href="#">⤓ Download for Windows</a>
+        <a class="btn btn-ghost" data-gh="repo" href="#">View on GitHub</a>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <span>ADB Central · GPL v3 · <a href="https://github.com/NVNKENNEDY/adbcentral/blob/main/adbcentral/licenses/THIRD-PARTY-NOTICES.md">notices</a></span>
+    <span>
+      <a data-gh="repo" href="#">GitHub</a> ·
+      <a data-gh="releases" href="#">Releases</a> ·
+      <a href="https://github.com/NVNKENNEDY/adbcentral/discussions">Discussions</a>
+    </span>
+  </div>
+</footer>
+
+<script>
+  // ──────────────────────────────────────────────────────────────────
+  //  EDIT THIS ONE LINE: set it to "your-github-username/adbcentral"
+  const REPO = "nvnkennedy/adbcentral";
+  // ──────────────────────────────────────────────────────────────────
+  const base = "https://github.com/" + REPO;
+  const urls = {
+    repo: base,
+    releases: base + "/releases",
+    changelog: base + "/blob/main/CHANGELOG.md",
+    exe: base + "/releases/latest",
+  };
+  document.querySelectorAll("[data-gh]").forEach(function (a) {
+    a.href = urls[a.getAttribute("data-gh")] || base;
+  });
+  document.querySelectorAll(".copy").forEach(function (b) {
+    b.addEventListener("click", function () {
+      navigator.clipboard.writeText(b.getAttribute("data-copy"));
+      const t = b.textContent; b.textContent = "Copied"; b.classList.add("ok");
+      setTimeout(function () { b.textContent = t; b.classList.remove("ok"); }, 1200);
+    });
+  });
+</script>
+</body>
+</html>

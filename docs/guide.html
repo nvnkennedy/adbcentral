@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ADB Central — Usage guide (GUI · CLI · Python)</title>
+<meta name="description" content="Detailed usage for every ADB Central feature, three ways: in the GUI, on the command line, and from Python.">
+<link rel="icon" href="favicon.ico">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html">
+      <img src="icon.png" alt="" width="30" height="30"><span>ADB Central</span>
+    </a>
+    <nav class="nav-links">
+      <a href="index.html#features">Features</a>
+      <a href="index.html#install">Install</a>
+      <a href="guide.html">Guide</a>
+      <a href="cli.html">CLI</a>
+      <a data-gh="repo" href="#">GitHub</a>
+      <a data-gh="releases" href="#">Releases</a>
+      <a href="https://github.com/NVNKENNEDY/adbcentral/discussions">Discussions</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="guide-hero">
+    <div class="wrap">
+      <h1>Usage guide</h1>
+      <p>Every feature, three ways — click it in the <b>GUI</b>, run it on the
+      <b>CLI</b>, or call it from <b>Python</b>. Target a device with
+      <code>-s SERIAL</code> (or an <code>ADBConfig</code>); add
+      <code>--adb-host HOST</code> for a device on another machine.</p>
+      <div class="guide-toc">
+        <a href="#connect">Connect</a><a href="#shell">Terminal</a>
+        <a href="#logcat">Logcat</a><a href="#files">Files</a>
+        <a href="#apps">Apps</a><a href="#controls">Controls</a>
+        <a href="#mirror">Mirroring</a><a href="#capture">Capture</a>
+        <a href="#phone">Telephony</a>
+        <a href="#root">Root &amp; mount</a><a href="#remote">Remote</a>
+        <a href="#serve">Serve</a><a href="#deploy">Deploy</a>
+        <a href="#extras">GUI extras</a><a href="#update">Update</a>
+        <a href="#embed">Embed</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:30px">
+    <div class="wrap">
+
+      <!-- CONNECT -->
+      <article class="feature" id="connect">
+        <h3>Target a device</h3>
+        <p class="desc">Everything operates on one device — local USB, a network
+        device, or one on another machine's adb server.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <ol class="steps">
+            <li>Click <b>New ▾ → Connect to a device…</b> (or <b>Connect a device</b> on
+            the start page).</li>
+            <li>Under <b>How is it connected?</b> pick <b>USB</b>, <b>Network</b>
+            (IP and port) or <b>Remote</b> (a device on another PC's adb server).</li>
+            <li>Hit <b>Connect</b> — a device tab opens; its pages (Terminal, Logcat,
+            Files, Device Control, Apps and Phone) are listed down its left edge
+            (a head unit opens without Phone, <b>More ▾ → Phone page</b> shows it).</li>
+          </ol>
+          <p class="muted">Attached devices also appear under <b>Connected</b> in the
+          session tree (<b>Sessions</b>) — double-click any to open it. For Wi-Fi use
+          <b>New ▾ → Discover Wi-Fi devices</b> or <b>Pair device</b> (Android 11+), or
+          switch a USB device with <b>More ▾ → Go wireless (USB → Wi-Fi)</b>.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral devices
+adbcentral -s 10BE330KG9000AF info
+adbcentral -s 10BE330KG9000AF wireless     # USB -> Wi-Fi adb
+adbcentral discover                         # find wireless-debugging devices
+adbcentral --adb-host lab-pc-01 -s DEVICE info</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>from adbcentral import ADBHandler, ADBConfig
+dev = ADBHandler(ADBConfig(serial="10BE330KG9000AF"))
+# remote: ADBConfig(adb_server_host="lab-pc-01", serial="DEVICE")
+dev.connect()</code></pre></div></div>
+      </article>
+
+      <!-- SHELL -->
+      <article class="feature" id="shell">
+        <h3>Terminal</h3>
+        <p class="desc">A real terminal with history, tab-completion, and a Stop
+        button that sends a real Ctrl+C to a runaway command like <code>logcat</code>
+        — plus PowerShell and Command Prompt on this PC.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <ol class="steps">
+            <li>Open a device → <b>Terminal</b> → type. The framed intro at the top
+            names the session: USB, Wi-Fi or remote, the device, its Android version
+            and CPU, and its serial.
+            The Android shell runs on a device terminal, so <code>ping</code> and
+            <code>logcat | grep</code> show their output as it comes and programs that
+            ask for input (<code>read</code>, <code>su</code>) work. Full-screen
+            programs (<code>top</code>, <code>vi</code>, <code>less</code>) redraw in
+            place and get every key. Colour is kept for what matters: the words
+            that say what happened (a red <b>Permission denied</b> or
+            <b>not found</b>, an amber <b>Warning</b>, a green <b>Success</b>) and
+            logcat's warning and error lines; the prompt is one quiet colour and
+            everything else stays plain.</li>
+            <li>Right-click for Copy / Paste / <b>Send key</b> / <b>Save full output to
+            file…</b>; <b>Stop</b> (Ctrl+C) stops whatever is running and keeps the
+            shell (<code>ping</code> prints its summary); a command that ignores it is
+            ended by reopening the shell in the same folder. <b>A−</b> /
+            <b>A+</b> resize every terminal together (12 pt by default).</li>
+            <li>Click <b>PowerShell</b> or <b>CMD</b> in the switcher for a Windows
+            shell with ADB Central's <code>adb</code> first on PATH and
+            <code>ANDROID_SERIAL</code> set — Python, Git and <code>where</code> work
+            like in a normal console, and <b>Stop</b> works like Ctrl+C in a console
+            window: the command stops and the shell keeps its folder and variables
+            (a program that answers Ctrl+C, such as a <code>python</code> prompt,
+            keeps running; a shell still waiting for an answer three seconds
+            later gets a fresh shell in the same folder).
+            Inside an <code>adb shell</code> typed there,
+            <b>Stop</b> stops only the device command and keeps you in adb shell;
+            if the command ignores it, Stop again reopens adb shell in the same
+            folder.</li>
+          </ol></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL shell -- getprop ro.build.version.release</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>import time
+r = dev.shell("getprop ro.product.model")
+print(r.stdout, r.ok)
+sess = dev.open_shell(); sess.send("ls /sdcard\n")
+time.sleep(0.5); print(sess.read())   # read() never waits: it returns what has arrived</code></pre></div></div>
+      </article>
+
+      <!-- LOGCAT -->
+      <article class="feature" id="logcat">
+        <h3>Logcat</h3>
+        <p class="desc">Filter by level / tag / app / live regex, highlight keywords,
+        pause, and save the complete log — nothing is dropped under a flood.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <ol class="steps">
+            <li>Open the <b>Logcat</b> tab, pick the level and how much history to
+            include (<b>Live from now</b>, <b>Last 1,000 + live</b>, …) and optionally
+            <b>Tag(s)</b> (comma-separated) or an <b>App</b> (package name or PID,
+            Android 7+).</li>
+            <li>Press <b>Start</b> (or the <b>Crashes</b> preset). Type a regex in
+            <b>Filter</b> to hide non-matching lines (it ignores case unless <b>Aa</b> is
+            on, and searches the whole capture), or in <b>Highlight</b> (e.g.
+            <code>error|anr|crash</code>) to mark matches in-line <em>without</em>
+            hiding the rest.</li>
+            <li><b>Save…</b> writes the complete log to a <code>.log</code> file.</li>
+          </ol></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL logcat --tag ActivityManager --match "ANR|FATAL" --save crash.log</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.logcat(tag="ActivityManager", match="ANR", on_line=print, save_to="crash.log")
+for line in dev.iter_lines(["logcat", "-v", "threadtime"]):
+    ...</code></pre></div></div>
+      </article>
+
+      <!-- FILES -->
+      <article class="feature" id="files">
+        <h3>Files (push / pull)</h3>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step"><b>Files</b> tab → <b>This PC</b> and <b>Device</b> side by
+          side → select files and press <b>Push</b> or <b>Pull</b>, or drag and drop
+          (also from Explorer). New folder, New file, Open, Edit (F4), Copy / Paste,
+          Rename (F2) and Delete work in both panes.</p>
+          <p class="step"><b>Double-click</b> (or <b>Enter</b>) opens a file in its app
+          on this PC: pictures in Photos, videos in Media Player, text in Notepad, or
+          any app you pick with <b>Open with…</b>. A device file opens as a copy, and
+          each time you save it there it goes back to the device (ADB Central asks first if
+          the device file changed meanwhile). Programs are never started; scripts and
+          files no app opens go to the built-in editor, which asks the same before
+          it saves over a device file that changed since you opened it.</p>
+          <p class="step">Drag beside the names to select a block, <b>Ctrl+A</b> for
+          all, <b>Enter</b> to open, <b>Backspace</b> to go up. <b>Delete</b> sends
+          local files to the Recycle Bin, <b>Shift+Delete</b> deletes for good. A PC
+          file or folder whose name ends in a dot or a space (made by WSL, Git Bash
+          or a Linux drive) is left alone, with a message saying why. If the
+          device refuses a change, ADB Central offers <b>adb root</b>,
+          <b>disable-verity</b> and <b>remount</b>, then tries again.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL push app.apk /data/local/tmp/
+adbcentral -s SERIAL pull /sdcard/Download/log.txt .</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.push("app.apk", "/data/local/tmp/")
+dev.pull("/sdcard/Download/log.txt", "log.txt")</code></pre></div></div>
+      </article>
+
+      <!-- APPS -->
+      <article class="feature" id="apps">
+        <h3>Apps</h3>
+        <p class="desc">List, install (single or split APKs), uninstall, clear
+        data, start / stop.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step"><b>Apps</b> tab → <b>Install APK(s)…</b>, or filter the list
+          (<b>Third-party only</b>) and pick a package for <b>Start</b>, <b>Stop</b>,
+          <b>Clear data</b> or <b>Uninstall</b>.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL packages --third-party
+adbcentral -s SERIAL install app.apk --grant
+adbcentral -s SERIAL uninstall com.example.app</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.list_packages(third_party=True)
+dev.install("app.apk", grant_perms=True)
+dev.install_multiple(["base.apk", "split_config.apk"])
+dev.uninstall("com.example.app")</code></pre></div></div>
+      </article>
+
+      <!-- CONTROLS -->
+      <article class="feature" id="controls">
+        <h3>Device controls</h3>
+        <p class="desc">Keys, media, connectivity, screen, app launchers, and an
+        on-screen keyboard — the <b>Device controls</b> panel, each also a command and
+        a call.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step"><b>Device Control</b> tab → the <b>Device controls</b> panel
+          beside the screen: <b>Navigation</b>, <b>Media &amp; volume</b>, <b>Quick
+          settings</b> (Wi-Fi, Bluetooth, Mobile data, Airplane mode, Hotspot),
+          <b>Screen &amp; power</b>, <b>Apps &amp; web</b> and <b>Keyboard</b>.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL key home
+adbcentral -s SERIAL media play-pause
+adbcentral -s SERIAL wifi on        # bluetooth | airplane | hotspot
+adbcentral -s SERIAL screen off
+adbcentral -s SERIAL open https://maps.google.com
+adbcentral -s SERIAL text "hello world"</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.keyevent("home"); dev.media("play-pause")
+dev.set_wifi(True); dev.set_hotspot(True); dev.screen_off()
+dev.open_url("https://maps.google.com"); dev.input_text("hello world")</code></pre></div></div>
+      </article>
+
+      <!-- MIRROR -->
+      <article class="feature" id="mirror">
+        <h3>Mirroring (scrcpy)</h3>
+        <p class="desc">In a window or embedded, also through a remote adb server.
+        scrcpy runs as it does when you start it by hand: its own video, renderer
+        and audio. Type on the screen, record it, manage every display, or mirror
+        the device's own camera.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <ol class="steps">
+            <li>Open the device's <b>Device Control</b> page (or use <b>Screen ▾</b> at
+            the top right of any page).</li>
+            <li>Pick a display, then <b>Start screen</b> (inside the tab) or <b>Separate
+            window</b>. Click the screen to type on it with your PC keyboard.</li>
+            <li><b>Audio</b> is on or off (the speaker button): a head unit's sound
+            comes as car playback (<code>--audio-source=playback --audio-dup
+            --require-audio</code>), any other device's as scrcpy forwards it by
+            default; a change restarts the running screen by itself.
+            <b>Options</b> also holds software rendering (only when ticked), the
+            keyboard mode, <b>Device camera</b> (Back / Front), <b>Manage
+            displays…</b> and <b>All displays</b>.</li>
+            <li><b>Record…</b> starts the screen again with scrcpy's own
+            <code>--record</code> (video and sound in one MP4); <b>Stop recording</b>
+            finishes the file and brings the screen back without it.
+            <b>Maximize view</b> and <b>Hide controls</b> give the screen more room
+            (<b>Show controls</b> works while maximized too).
+            The controls sit beside the screen or below it, whichever shows the
+            screen larger.</li>
+            <li>On cars (and any device with several displays) the <b>IVI Displays</b>
+            tab shows every display side by side, each with its own Start / Stop and
+            Back, Home, Recents, volume, power and screenshot buttons. Every display
+            starts stopped (opening the tab or a rescan never starts one): start the
+            ones you need, or <b>Start all</b> to start them one after another.
+            <b>Maximize</b> shows a single display (Esc restores); <b>Start all</b>,
+            <b>Stop all</b> and <b>Rescan</b> are at the top.</li>
+            <li>If scrcpy can't run on a build, <b>Settings → scrcpy → Screen
+            renderer → ADB screencap</b> shows the screen through <code>adb
+            screencap</code> — slower, but touch, drag, scroll and typing still
+            work.</li>
+          </ol>
+          <p class="muted">The display picker lists every display with its name and
+          size as soon as the device connects — ADB Central asks Android over adb, so
+          connecting never starts scrcpy on its own.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL scrcpy
+adbcentral -s SERIAL scrcpy --automotive-audio
+adbcentral -s SERIAL scrcpy --video-source camera --camera-facing front</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>from adbcentral import ScrcpyOptions
+sess = dev.mirror(ScrcpyOptions(max_size=1280, bit_rate="8M"))
+sess.wait()
+# device camera instead of the screen:
+dev.mirror(ScrcpyOptions(video_source="camera", camera_facing="front"))</code></pre></div></div>
+      </article>
+
+      <!-- CAPTURE -->
+      <article class="feature" id="capture">
+        <h3>Screenshots &amp; recording</h3>
+        <p class="desc">The CLI and Python recording use device-side
+        <code>screenrecord</code>, so they work over RDP without a video tunnel.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step"><b>Screenshot</b> at the top right of the page;
+          <b>Record…</b> in the Device Control screen toolbar: the screen starts again
+          with scrcpy's own <code>--record</code>, and <b>Stop recording</b> saves a
+          playable MP4 (with the ADB screencap renderer the device records instead).
+          Closing ADB Central while a recording runs or is still being saved waits for
+          it: a dialog names the file, and <b>Close without saving</b> is the way
+          out.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL screenshot shot.png
+adbcentral -s SERIAL record clip.mp4 --time-limit 20 --size 1280x720</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.screenshot("shot.png")
+dev.screen_record("clip.mp4", time_limit=20, size="1280x720")</code></pre></div></div>
+      </article>
+
+      <!-- PHONE -->
+      <article class="feature" id="phone">
+        <h3>Telephony</h3>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <ol class="steps">
+            <li>Open the device's <b>Phone</b> tab. The pill shows <b>Idle</b>,
+            <b>Ringing</b> or <b>In call</b>, and <b>Checking…</b> while the device
+            does not answer (it is rebooting or unplugged): the page loads again
+            once the device is back.</li>
+            <li>Type a number or use the keypad (hold <b>0</b> for +), then <b>Call</b>,
+            <b>End</b> or <b>Answer</b>. <b>Open in dialler</b> (or Enter) only opens
+            the device dialler pre-filled. While the pill shows <b>Idle</b>,
+            <b>End</b> sends nothing.</li>
+            <li>Switch between <b>Recent calls</b> and <b>Messages</b>. <b>Call back</b>
+            fills the dialler; <b>Compose in Messages</b> opens a draft on the device,
+            where you press Send.</li>
+          </ol>
+          <p class="muted">On a head unit without a phone the tab checks what the device
+          has and says so calmly: no telephony, no call history, and — when there's no
+          standard phone app — an <b>Open …</b> button for the device's own phone app
+          instead of a dialler that can't work.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL call 1800123456
+adbcentral -s SERIAL call-log --limit 20
+adbcentral -s SERIAL send-sms 1800123456 "on my way"</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.call("1800123456"); dev.end_call()
+for c in dev.call_log(20): print(c)
+dev.send_sms("1800123456", "on my way")</code></pre></div></div>
+      </article>
+
+      <!-- ROOT -->
+      <article class="feature" id="root">
+        <h3>Root &amp; mount</h3>
+        <p class="desc">For rooted / engineering builds.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step"><b>More ▾ → Root and mount</b> at the bottom of the
+          device's page list.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL root         # unroot to undo
+adbcentral -s SERIAL mount-rw
+adbcentral -s SERIAL disable-verity</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.root(); dev.remount(); dev.mount_rw(); dev.disable_verity()</code></pre></div></div>
+      </article>
+
+      <!-- REMOTE -->
+      <article class="feature" id="remote">
+        <h3>Remote devices</h3>
+        <p class="desc">Drive a device plugged into another machine over its adb
+        server — the host just has to be sharing (see Serve).</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step"><b>New ▾ → Connect to a device…</b> → <b>Remote</b>;
+          enter that PC's host, then <b>Scan devices there</b> and pick the device.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral devices --adb-host lab-pc-01
+adbcentral --adb-host lab-pc-01 -s DEVICE shell -- pm list packages</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev = ADBHandler(ADBConfig(adb_server_host="lab-pc-01", serial="DEVICE"))
+dev.connect()</code></pre></div></div>
+      </article>
+
+      <!-- SERVE -->
+      <article class="feature" id="serve">
+        <h3>Share devices (serve)</h3>
+        <p class="desc">Turn the machine a device is plugged into a host others can
+        reach.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step"><b>Device → Share this PC's devices over the network…</b> (also
+          in the ADB server chip's menu in the status bar; <b>Start once</b> or <b>Start
+          + run at login</b>; opening the firewall needs
+          Administrator, and sharing ends on a warning when the firewall may keep
+          other machines out). To undo it, <b>Device → Stop sharing &amp; remove
+          auto-start</b> — stops sharing and removes both the login launcher and the
+          SYSTEM startup task. Removing that task needs Administrator too: ADB Central
+          says so when it is still installed.</p>
+          <p class="muted">The shared adb server has no password: anyone who can reach
+          its port can control the devices. The firewall rules therefore apply on
+          Domain and Private networks only; on a network Windows calls Public nobody
+          can connect until you make it Private. Stopping sharing deletes the rules
+          again.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral serve --startup-task    # shared server + firewall, headless across reboots
+adbcentral serve --uninstall-startup   # stop auto-start again</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>from adbcentral.devices import (start_shared_server, install_serve_task,
+                              stop_shared_server, uninstall_serve_task)
+start_shared_server(); install_serve_task()
+# undo (uninstall_serve_task raises RuntimeError when the task could not be removed):
+uninstall_serve_task(); stop_shared_server()</code></pre></div></div>
+      </article>
+
+      <!-- DEPLOY -->
+      <article class="feature" id="deploy">
+        <h3>Deploy serve over WinRM</h3>
+        <p class="desc">Push <code>serve</code> onto remote Windows hosts from your
+        machine — one host or a fleet. Each target needs WinRM on and admin rights.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step"><b>Device → Deploy ‘serve’ to remote machines
+          (WinRM)…</b> → enter host(s) + admin credentials → <b>Test connection</b> →
+          <b>Deploy</b>.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral deploy-serve lab-pc-01 lab-pc-02 -u "DOMAIN\user"
+adbcentral deploy-serve lab-pc-01 -u "DOMAIN\user" --test</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>from adbcentral.remote_deploy import deploy_serve
+deploy_serve(["lab-pc-01", "lab-pc-02"], "DOMAIN\\user", "password", on_status=print)</code></pre></div></div>
+      </article>
+
+      <!-- GUI EXTRAS -->
+      <article class="feature" id="extras">
+        <h3>GUI extras</h3>
+        <p class="desc">Small conveniences that make long sessions nicer.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <ul class="steps">
+            <li><b>Themes</b> — Graphite / Porcelain by default, plus Black / White,
+            Slate / Mist, Night / Paper and Mocha / Latte, all soft on the eyes.
+            <b>View → Toggle dark / light theme</b> switches between your last dark and
+            last light theme; the <b>Themes</b> menu and <b>Settings → Themes</b> pick
+            any theme directly.</li>
+            <li><b>Layout</b> — <b>View → Layout</b>: Standard shows each page's name
+            under its icon, Compact shows icons only and slims every row.</li>
+            <li><b>Split view</b> — <b>Split</b> at the bottom of the page list (or
+            <b>Device → Split view</b>) shows Terminal, Device Control, Files and Logcat
+            side by side, stacked or in a grid.</li>
+            <li><b>Maximize view</b> and <b>Hide controls</b> in Device Control give
+            the screen the whole window; <b>F11</b> (or ⛶) leaves only the device tabs
+            and their pages; <b>Sessions</b> or Ctrl+B shows the session tree.</li>
+            <li><b>Notifications</b> — a small toast for every action and a red popup
+            with a sound and <b>Copy</b> for errors. <b>View → Toggle log panel</b> opens the
+            filterable log (Normal, Verbose, Warnings + Errors, Errors only).</li>
+            <li><b>Settings</b> — Appearance, Tools (adb / scrcpy paths), scrcpy
+            video and audio, Logcat, Themes and Startup.</li>
+            <li><b>Menu bar extras</b> — export / import saved targets (File) and
+            <b>Run a command on ALL devices…</b> (Device).</li>
+          </ul></div>
+      </article>
+
+      <!-- UPDATE -->
+      <article class="feature" id="update">
+        <h3>Keep things up to date</h3>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step"><b>Tools → Check for updates / Upgrade</b> updates ADB Central
+          from GitHub, refreshes adb/scrcpy, and restarts. The standalone Windows app and
+          a source checkout, which pip cannot update, are told when a newer version
+          is out and how to get it. <b>Tools → adb &amp; scrcpy (versions,
+          updates)…</b> shows and updates only the tools.</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral self-update      # ADB Central + adb/scrcpy
+adbcentral upgrade-tools    # only adb/scrcpy
+adbcentral doctor           # what's installed / missing</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>from adbcentral import upgrade_tools
+upgrade_tools()</code></pre></div></div>
+      </article>
+
+      <article class="feature" id="embed">
+        <h3>Inside your own program</h3>
+        <p class="desc">The whole ADB Central app can live inside a window of your own
+        program and be driven from it: PyQt5, PySide6, PyQt6, Qt C++, Tk, wxPython,
+        C# WinForms and WPF, Win32, Delphi or Electron. It runs as a process of its
+        own inside the area you give it, follows its size, keeps its dialogs in front
+        of your window, and closes with it. Your program drives it through a control
+        API (JSON over HTTP on 127.0.0.1, with a token):
+        <a href="https://github.com/NVNKENNEDY/adbcentral/blob/main/EMBEDDING.md">EMBEDDING.md</a> has every request and the code for each
+        framework.</p>
+        <div class="mode"><span class="tag py">PyQt5 / PySide6 / PyQt6</span>
+          <div class="code"><pre><code>from adbcentral.embed_qt import ADBCentralWidget
+
+view = ADBCentralWidget(hide=("menubar",))
+view.started.connect(lambda: view.client.open("SERIAL", page="files"))
+layout.addWidget(view)</code></pre></div></div>
+        <div class="mode"><span class="tag py">Tk, wxPython, any Python</span>
+          <div class="code"><pre><code>from adbcentral.embed import launch
+
+tadb = launch(parent=area_window_handle)   # frame.winfo_id(), panel.GetHandle()
+tadb.open("SERIAL", page="logcat")
+print(tadb.shell("SERIAL", "getprop ro.product.model"))</code></pre></div></div>
+        <div class="mode"><span class="tag cli">Any language</span>
+          <div class="code"><pre><code>ADBCentral-1.0.0-win64.exe --embed-into &lt;window handle&gt; --api-port 0 --handshake-file &lt;file&gt;
+GET  /v1/devices     POST /v1/open {"serial": "…", "page": "files"}
+POST /v1/device {"serial": "…", "method": "shell", "args": ["…"]}</code></pre></div></div>
+      </article>
+
+    </div>
+  </section>
+
+  <section class="band closing">
+    <div class="wrap center">
+      <h2>Ready to try it?</h2>
+      <div class="cta">
+        <a class="btn btn-primary" data-gh="exe" href="#">⤓ Download for Windows</a>
+        <a class="btn btn-ghost" href="index.html">Back to home</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <span>ADB Central · GPL v3</span>
+    <span><a data-gh="repo" href="#">GitHub</a> ·
+      <a data-gh="releases" href="#">Releases</a> ·
+      <a href="https://github.com/NVNKENNEDY/adbcentral/discussions">Discussions</a></span>
+  </div>
+</footer>
+
+<script>
+  const REPO = "nvnkennedy/adbcentral";   // EDIT: set to your-username/adbcentral
+  const base = "https://github.com/" + REPO;
+  const urls = { repo: base, releases: base + "/releases",
+    exe: base + "/releases/latest" };
+  document.querySelectorAll("[data-gh]").forEach(function (a) {
+    a.href = urls[a.getAttribute("data-gh")] || base;
+  });
+</script>
+</body>
+</html>

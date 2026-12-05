@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adbcentral"
+version = "1.0.0"
+description = "ADB Central — Android ADB + scrcpy device toolkit for automotive/embedded (Android Automotive OS / IVI) & general Android: Python API, CLI, and a full PySide6 (Qt 6) GUI."
+readme = "README.md"
+requires-python = ">=3.8"
+# Classic PEP 621 table form — works on every setuptools>=61 (the SPDX string
+# form `license = "GPL-3.0-only"` needs setuptools>=77, which isn't available on the
+# Python 3.8 our CI matrix builds on, so it broke the editable install there).
+license = { text = "GPL-3.0-only" }
+authors = [{ name = "Naveen Daniel Kennedy" }]
+keywords = ["adb", "scrcpy", "android", "automotive", "android-automotive",
+            "ivi", "logcat", "automation", "pyside6", "testing", "embedded"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    # Windows first (the bundled GUI exe, the scheduled-task/WinRM features),
+    # but the engine, the CLI and the GUI all have first-class POSIX paths.
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS :: MacOS X",
+    "Topic :: Software Development :: Testing",
+    "Topic :: System :: Hardware",
+    "Topic :: Utilities",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "Typing :: Typed",
+]
+# Batteries-included: the engine + CLI wrap adb/scrcpy and need no third-party
+# Python deps. PySide6 is OPTIONAL ([gui]); the wheel also bundles the Windows GUI
+# executable (adbcentral/bin/adbcentral-gui.exe, copied in by scripts/release.py), so
+# `adbcentral-gui` runs even where PySide6 has no wheel. Making PySide6 mandatory would
+# break `pip install` on Pythons without a PySide6 wheel, so it stays optional.
+dependencies = []
+
+[project.optional-dependencies]
+gui = ["PySide6-Essentials>=6.6", "keyring>=23.0"]   # Qt Core/Gui/Widgets/Svg; keyring: the deploy password in the OS vault
+winrm = ["pywinrm>=0.4.3"]            # remote 'serve' deploy over WinRM (NTLM)
+all = ["PySide6-Essentials>=6.6", "pywinrm>=0.4.3", "keyring>=23.0", "argcomplete>=3.0"]
+test = ["pytest>=7.0"]               # CI test suite (no device / adb needed)
+completion = ["argcomplete>=3.0"]    # optional shell tab-completion for the CLI
+
+[project.scripts]
+adbcentral = "adbcentral.cli:main"
+adbcentral-docs = "adbcentral.cli:open_docs"
+adbcentral-shortcut = "adbcentral.cli:create_shortcut"
+
+[project.gui-scripts]
+adbcentral-gui = "adbcentral.cli:launch_gui"
+
+[project.urls]
+Homepage = "https://nvnkennedy.github.io/adbcentral/"
+Documentation = "https://nvnkennedy.github.io/adbcentral/"
+Source = "https://github.com/NVNKENNEDY/adbcentral"
+Download = "https://github.com/NVNKENNEDY/adbcentral/releases/latest"
+Changelog = "https://github.com/NVNKENNEDY/adbcentral/blob/main/CHANGELOG.md"
+"Bug Tracker" = "https://github.com/NVNKENNEDY/adbcentral/issues"
+
+[tool.setuptools]
+packages = ["adbcentral", "adbcentral.gui"]
+# Assets and the bundled Windows executable are explicitly declared below as
+# package data; do not treat their directories as implicit Python packages.
+include-package-data = false
+
+[tool.setuptools.package-data]
+adbcentral = ["*.md", "py.typed", "assets/*.ico", "assets/*.png", "bin/*.exe", "licenses/*"]
+
+[tool.pytest.ini_options]
+addopts = "--ignore=tests/test_offline.py"
