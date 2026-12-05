@@ -87,9 +87,17 @@ def test_file_browser_buttons_carry_icons(qapp):
     try:
         # a pane's file buttons are icons since 7.0.0: their name is their accessible name
         labels = {b.text() or b.accessibleName(): b for b in browser.findChildren(QPushButton)}
-        for text in ("Home", "Up", "Refresh", "New folder", "New file", "Edit", "Copy",
-                     "Paste", "Rename", "Delete", "Push", "Pull", "/sdcard"):
+        for text in ("Up", "Refresh", "New folder", "New file", "Edit", "Copy",
+                     "Paste", "Rename", "Delete", "Push", "Pull"):
             assert not labels[text].icon().isNull(), text
+        # the folder shortcuts are a bookmark's menu since 1.1.0
+        for button, places in ((browser.btn_pc_folders, {"Home", "Desktop", "Downloads"}),
+                               (browser.btn_device_folders,
+                                {"/sdcard", "/data/local/tmp", "/"})):
+            assert not button.icon().isNull()
+            actions = button.menu().actions()
+            assert {a.text() for a in actions} == places
+            assert all(not a.icon().isNull() for a in actions)
         assert browser.btn_push.property("tone") == "blue"
         assert browser.btn_pull.property("tone") == "green"
     finally:

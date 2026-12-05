@@ -281,6 +281,25 @@ class SettingsDialog(QDialog):
                 "by itself. Applies to shells opened afterwards."
             ),
         )
+        from . import log_export
+
+        self.save_format = QComboBox()
+        for fmt in log_export.FORMATS:
+            self.save_format.addItem(f"{log_export.LABELS[fmt]} ({log_export.EXTENSIONS[fmt]})", fmt)
+        current = self.cfg.get("save_format") or log_export.DEFAULT_FORMAT
+        index = self.save_format.findData(current)
+        self.save_format.setCurrentIndex(
+            index if index >= 0 else self.save_format.findData(log_export.DEFAULT_FORMAT)
+        )
+        f.addRow("Save logs as", self.save_format)
+        f.addRow(
+            "",
+            _hint(
+                "The file type a save of the terminal, Logcat or the log offers first; the "
+                "save dialog still lists every type. Coloured HTML opens in any browser "
+                "looking like the terminal."
+            ),
+        )
         return w
 
     def _page_tools(self):
@@ -288,10 +307,12 @@ class SettingsDialog(QDialog):
         f = _form(w)
         # adb and scrcpy: which copies run, their releases, updates: the
         # "adb & scrcpy" window (gui/tools_window.py), the one place for it
-        self.btn_tools_window = QPushButton("adb & scrcpy (versions, updates)…")
+        # ("&&": a single "&" marks the next letter as a shortcut, and shows
+        # as no "&" at all)
+        self.btn_tools_window = QPushButton("adb && scrcpy (versions, updates)…")
         self.btn_tools_window.setIcon(icon("download", "blue"))
         self.btn_tools_window.clicked.connect(self._open_tools_window)
-        f.addRow("adb & scrcpy", self.btn_tools_window)
+        f.addRow("adb && scrcpy", self.btn_tools_window)
         f.addRow(
             "",
             _hint(
@@ -412,10 +433,12 @@ class SettingsDialog(QDialog):
         )
         self.autoupd.setChecked(self.cfg.get("auto_update", True))
         self.duplicate_device_action = QComboBox()
-        self.duplicate_device_action.addItem("Ask every time", "ask")
-        self.duplicate_device_action.addItem("Open an additional terminal session", "terminal")
-        self.duplicate_device_action.addItem("Focus the existing device tab", "focus")
-        current = self.cfg.get("duplicate_device_action", "ask")
+        self.duplicate_device_action.addItem("Another session without the screen", "full")
+        self.duplicate_device_action.addItem("Terminal only", "terminal")
+        self.duplicate_device_action.addItem("Go to the open tab", "focus")
+        current = self.cfg.get("duplicate_device_action", "full")
+        if current == "ask":  # (before 1.1.0 it asked each time)
+            current = "full"
         index = self.duplicate_device_action.findData(current)
         self.duplicate_device_action.setCurrentIndex(max(0, index))
         self.auto_save_targets = QCheckBox(
@@ -430,24 +453,37 @@ class SettingsDialog(QDialog):
             "Close ADB and scrcpy when ADB Central closes"
         )
         self.stop_adb_on_exit.setToolTip(
-            "On exit, close any scrcpy window ADB Central opened and stop the adb server "
-            "ADB Central started, so no adb daemon keeps running. A server it did not start "
-            "(Android Studio, a script, one already running) and one shared with other "
-            "machines (adbcentral serve) are left alone. Untick to leave separate scrcpy "
-            "windows and the adb server running."
+            "On exit, close any scrcpy window ADB Central opened, and the adb server "
+            "ADB Central started unless the option below keeps it for the next start. A "
+            "server it did not start (Android Studio, a script, one already running) and one "
+            "shared with other machines (adbcentral serve) are left alone. Untick to leave "
+            "separate scrcpy windows and the adb server running."
         )
         self.stop_adb_on_exit.setChecked(bool(self.cfg.get("stop_adb_on_exit", True)))
+        self.keep_adb_server = QCheckBox("Keep the adb server running for the next start")
+        self.keep_adb_server.setToolTip(
+            "Starting the adb server takes about 5 seconds (adb's own start and its USB scan). "
+            "Left running, the next start of ADB Central shows the devices with its window, "
+            "as after Android Studio. Untick to stop the server ADB Central started when it "
+            "closes."
+        )
+        self.keep_adb_server.setChecked(bool(self.cfg.get("keep_adb_server", True)))
+        # (it only means something while ADB Central closes what it started)
+        self.keep_adb_server.setEnabled(self.stop_adb_on_exit.isChecked())
+        self.stop_adb_on_exit.toggled.connect(self.keep_adb_server.setEnabled)
         v.addWidget(self.shortcut)
         v.addWidget(self.autoupd)
         v.addWidget(self.auto_save_targets)
         v.addWidget(self.stop_adb_on_exit)
+        v.addWidget(self.keep_adb_server)
         v.addSpacing(8)
         v.addWidget(QLabel("When the same device is opened again"))
         v.addWidget(self.duplicate_device_action)
         v.addWidget(
             _hint(
-                "An additional terminal session contains Android Shell, PowerShell and "
-                "Command Prompt only; it does not duplicate files, apps or mirroring."
+                "Another session has every page except Remote Control, so the device never "
+                "shows its screen twice; Terminal only has Android Shell, PowerShell and "
+                "Command Prompt."
             )
         )
         return w
@@ -514,6 +550,7 @@ class SettingsDialog(QDialog):
                 "term_font": self.font_combo.currentFont().family(),
                 "term_font_size": self.font_size.value(),
                 "android_shell_pty": self.android_pty.isChecked(),
+                "save_format": self.save_format.currentData(),
                 "adb_path": self.adb_path.text().strip(),
                 "adb_path_pinned": self.adb_path_pinned.isChecked(),
                 "scrcpy_path": self.scrcpy_path.text().strip(),
@@ -528,6 +565,7 @@ class SettingsDialog(QDialog):
                 "duplicate_device_action": self.duplicate_device_action.currentData(),
                 "auto_save_targets": self.auto_save_targets.isChecked(),
                 "stop_adb_on_exit": self.stop_adb_on_exit.isChecked(),
+                "keep_adb_server": self.keep_adb_server.isChecked(),
             }
         )
 

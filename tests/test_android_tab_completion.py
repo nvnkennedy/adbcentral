@@ -107,7 +107,8 @@ def test_a_name_with_a_space_is_escaped_on_the_line(complete):
 def test_a_typed_escape_is_searched_for_as_the_name_it_means(complete):
     answer = complete(r"cat /sdcard/My\ Fo", "/sdcard/My Folder/\n")
     assert answer == (r"cat /sdcard/My\ Folder/", [])
-    assert "ls -dF '/sdcard/My Fo'*" in complete.device.commands[0]
+    command = complete.device.commands[0]
+    assert "cd '/sdcard/' 2>/dev/null || exit 0; p='/sdcard/'; for f in 'My Fo'*" in command
 
 
 def test_an_open_quote_stays_open_for_a_folder(complete):
@@ -115,17 +116,18 @@ def test_an_open_quote_stays_open_for_a_folder(complete):
 
 
 def test_an_open_quote_closes_on_a_file(complete):
-    assert complete("cat '/sdcard/My", "/sdcard/My File.txt\n") == ("cat '/sdcard/My File.txt'", [])
+    # (and a space after it, as bash writes a completed file)
+    assert complete("cat '/sdcard/My", "/sdcard/My File.txt\n") == ("cat '/sdcard/My File.txt' ", [])
 
 
 def test_a_quote_in_a_name_cannot_break_out_of_the_listing_command(complete):
     complete(r"cat it\'s", "")
-    assert "ls -dF 'it'\\''s'*" in complete.device.commands[0]
+    assert "for f in 'it'\\''s'*" in complete.device.commands[0]
 
 
 def test_an_unescaped_apostrophe_opens_a_quote_as_it_does_in_a_shell(complete):
     complete("cat it's", "")
-    assert "ls -dF 'its'*" in complete.device.commands[0]
+    assert "for f in 'its'*" in complete.device.commands[0]
 
 
 def test_several_names_with_spaces(complete):
@@ -145,12 +147,12 @@ def test_several_names_with_spaces(complete):
 ])
 def test_after_a_separator_the_word_is_a_command(complete, line, completed):
     assert complete(line, "/system/bin/logcat\n") == (completed, [])
-    assert complete.device.commands[0].startswith("ls -d /system/bin/")
+    assert "for d in $PATH" in complete.device.commands[0]  # the device's own PATH
 
 
 def test_after_a_redirect_the_word_is_a_file(complete):
     assert complete("ls > /sd", "/sdcard/\n") == ("ls > /sdcard/", [])
-    assert "ls -dF '/sd'*" in complete.device.commands[0]
+    assert "cd '/' 2>/dev/null || exit 0; p='/'; for f in 'sd'*" in complete.device.commands[0]
 
 
 def test_a_path_as_first_word_is_a_path(complete):
@@ -163,12 +165,15 @@ def test_a_path_as_first_word_is_a_path(complete):
 def test_tab_after_a_space_lists_the_folder(complete):
     line, options = complete("ls ", "Download/\nnotes.txt\n", cwd="/sdcard")
     assert line is None and options == ["Download/", "notes.txt"]
-    assert complete.device.commands[0] == "cd '/sdcard' 2>/dev/null; ls -dF ''* 2>/dev/null"
+    from adbcentral.gui.device_tab import _marked_entries
+
+    assert complete.device.commands[0] == (
+        "cd '/sdcard' 2>/dev/null; p=''; " + _marked_entries("''*", "$p"))
     assert {o.start for o in options} == {3}
 
 
 def test_tab_after_a_space_with_one_entry_completes_it(complete):
-    assert complete("cat ", "only.txt\n") == ("cat only.txt", [])
+    assert complete("cat ", "only.txt\n") == ("cat only.txt ", [])
 
 
 def test_an_empty_line_still_asks_the_device_nothing(complete):
@@ -245,6 +250,54 @@ def test_a_program_in_the_folder_is_offered_as_dot_slash(complete):
     assert '[ -x "$f" ]' in complete.device.commands[0]
 
 
+def test_a_folder_in_the_folder_completes_as_a_first_word(complete):
+    """`cd /tmp`, `pdf` + Tab, where pdf_Handler is a folder: nothing came,
+    as only commands and programs were looked for.  Bash gives pdf_Handler/,
+    and the line stays open to go on into it."""
+    answer = complete("pdf", "pdf_Handler/\n", cwd="/tmp")
+    assert answer == ("pdf_Handler/", [])
+    command = complete.device.commands[0]
+    assert "cd '/tmp'" in command and '[ -d "$f" ]' in command and '"$f/"' in command
+
+
+def test_folders_commands_and_programs_are_listed_together(complete):
+    line, options = complete(
+        "pd", "/system/bin/pdfcheck\npdf_Handler/\npdf docs/\n./pdftool\n", cwd="/tmp")
+    assert [(o.display, o.kind) for o in options] == [
+        ("pdfcheck", ""), ("pdf docs/", "dir"), ("pdf_Handler/", "dir"), ("./pdftool", "exec")]
+    assert line == "pdf"  # what the command and the folders share
+    spaced = [o for o in options if o.display == "pdf docs/"][0]
+    assert str(spaced) == "pdf\\ docs/"  # one word on the line, left open
+
+
+def test_the_files_here_are_offered_on_a_first_word_too(complete):
+    """`re` + Tab listed read, readlink… but not requirements.txt beside them,
+    and `requi` + Tab found nothing."""
+    assert complete("requi", "requirements.txt\n", cwd="/tmp/pdf_Handler") == (
+        "requirements.txt ", [])
+    line, options = complete(
+        "re", "/system/bin/readlink\n/system/bin/reboot\nrequirements.txt\nreports/\n",
+        cwd="/tmp/pdf_Handler")
+    assert [(o.display, o.kind) for o in options] == [
+        ("read", ""), ("readlink", ""), ("readonly", ""), ("reboot", ""), ("return", ""),
+        ("reports/", "dir"), ("requirements.txt", "file")]
+    assert 'else printf' in complete.device.commands[0]  # (the files: the loop's last branch)
+
+
+def test_a_program_and_a_file_here_stop_where_they_part(complete):
+    """pdf + Tab wrote pdf_Handler.py where pdf_Handler.exe matched too."""
+    line, options = complete("pdf", "./pdf_Handler.exe\npdf_Handler.py\n", cwd="/tmp/pdf_Handler")
+    assert line == "pdf_Handler."
+    assert [(o.display, o.kind) for o in options] == [
+        ("./pdf_Handler.exe", "exec"), ("pdf_Handler.py", "file")]
+    assert complete("pdf_Handler.e", "./pdf_Handler.exe\n", cwd="/tmp/pdf_Handler") == (
+        "./pdf_Handler.exe ", [])
+
+
+def test_a_folder_with_a_space_completes_escaped_and_open(complete):
+    assert complete("my", "my docs/\n", cwd="/sdcard") == ("my\\ docs/", [])
+
+
 def test_programs_follow_the_commands_marked_as_programs(complete):
     line, options = complete("p", "/system/bin/ping\n./pdf_Handler\n", cwd="/data/local/tmp")
     assert str(options[-1]) == "./pdf_Handler" and options[-1].kind == "exec"
@@ -270,3 +323,111 @@ def test_the_tab_list_marks_each_entry_by_its_type():
                    "📄 notes.txt", "📄 odd.qqq", "🔗 sdcard"):
         assert marked in shown
     assert "ping" in shown and " ping" not in shown.replace("  ping", "")  # a command: no mark
+
+
+# ---- Tab as bash has it (the device's shell) --------------------------------------
+def _bash_console(qapp, answers):
+    """A console whose Tab asks *answers* (line -> (completed, options)),
+    with Tab as bash has it; ``shown()`` counts the lists drawn."""
+    from adbcentral.gui.console import AnsiConsole
+
+    console = AnsiConsole()
+    console._alive = True
+    console.set_completion_fn(lambda line: answers.get(line, (None, [])), bash=True)
+    lists = []
+    real = console._show_completion_list
+    console._show_completion_list = lambda opts: (lists.append(list(opts)), real(opts))
+    console.shown = lists
+    return console
+
+
+def test_bash_tab_completes_first_and_lists_on_the_second_press(qapp):
+    from adbcentral.gui.console import Completion
+
+    options = [Completion("./pdf_Handler.exe", "pdf_Handler.exe", 0, "exec"),
+               Completion("./pdf_Handler.py", "pdf_Handler.py", 0, "file")]
+    console = _bash_console(qapp, {"./pdf": ("./pdf_Handler.", options),
+                                    "./pdf_Handler.": ("./pdf_Handler.", options)})
+    try:
+        console._set_line("./pdf")
+        console._do_complete()  # the first Tab: as far as they agree, no list
+        assert console._line == "./pdf_Handler." and console.shown == []
+        console._do_complete()  # the second in a row: the list
+        assert len(console.shown) == 1 and console._line == "./pdf_Handler."
+        console._do_complete()  # and again: not drawn twice for the same line
+        assert len(console.shown) == 1
+    finally:
+        console.deleteLater()
+
+
+def test_bash_tab_after_a_finished_word_lists_once_on_the_second_press(qapp):
+    """`./pdf_Handler.exe ` + Tab listed the whole folder at once, and every
+    further Tab drew the list again."""
+    from adbcentral.gui.console import Completion
+
+    folder = [Completion(n, n, 18, "file") for n in ("README.md", "files/", "pdf_Handler.py")]
+    line = "./pdf_Handler.exe "
+    console = _bash_console(qapp, {line: (None, folder)})
+    try:
+        console._set_line(line)
+        console._do_complete()
+        assert console.shown == [] and console._line == line  # nothing yet, as bash
+        console._do_complete()
+        console._do_complete()
+        assert len(console.shown) == 1
+        console._set_line(line + "R")  # typed on: a first Tab again
+        console._do_complete()
+        assert len(console.shown) == 1
+    finally:
+        console.deleteLater()
+
+
+def test_bash_tab_pressed_while_the_device_answers_lists_once_it_has(qapp):
+    """A quick Tab Tab: the device answers the first; the second shows its list."""
+    from adbcentral.gui.console import Completion
+
+    options = [Completion("a1", "a1", 0), Completion("a2", "a2", 0)]
+    console = _bash_console(qapp, {})  # (an answer that comes later)
+    try:
+        console._set_line("a")
+        console._do_complete()
+        console._do_complete()  # pressed again before the answer
+        assert console.shown == []
+        assert console.apply_completion_result("a", None, options)
+        assert len(console.shown) == 1
+    finally:
+        console.deleteLater()
+
+
+def test_powershell_and_cmd_keep_their_own_tab(qapp):
+    """They go through the options, as PowerShell and CMD do; bash's Tab is
+    the Android shell's (see test_android_shell_pty)."""
+    from adbcentral.gui.device_tab import _LocalShellWidget
+
+    for kind in ("powershell", "cmd"):
+        widget = _LocalShellWidget(kind)
+        try:
+            assert widget.term._bash_tab is False
+        finally:
+            widget.close_panel()
+            widget.deleteLater()
+
+
+def test_ctrl_u_and_ctrl_k_clear_the_line_as_in_bash(qapp):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from adbcentral.gui.console import AnsiConsole
+
+    console = AnsiConsole()
+    try:
+        console._alive = True
+        console._send = lambda data: True  # (a shell to type to, as a terminal has)
+        console._set_line("ls /sdcard/Download")
+        console._cpos = 3
+        console.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_K, Qt.ControlModifier, "\x0b"))
+        assert console._line == "ls "
+        console.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_U, Qt.ControlModifier, "\x15"))
+        assert console._line == "" and console._cpos == 0
+    finally:
+        console.deleteLater()

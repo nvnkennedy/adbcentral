@@ -473,7 +473,7 @@ def test_hidden_device_tab_releases_max_view(app):
             yield_keyboard=lambda: calls.append("yield"),
         )
         tab.combo_view = QWidget()
-        tab.inner.addTab(tab.combo_view, "Device Control")
+        tab.inner.addTab(tab.combo_view, "Remote Control")
         tab.inner.setCurrentWidget(tab.combo_view)
         calls.clear()
         tab.set_workspace_active(True)

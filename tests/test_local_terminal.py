@@ -445,9 +445,18 @@ def test_completion_offers_runnable_current_directory_executables(qapp, tmp_path
     cmd = _LocalShellWidget("cmd")
     try:
         ps._shell_cwd = cmd._shell_cwd = str(tmp_path)
-        assert ps._local_complete("tadbto") == (".\\tadbtool.exe ", [])
+        # the program and the folder, as each shell offers them on a first word
+        line, options = ps._local_complete("tadbto")
+        assert line == ".\\tadbtool"
+        assert [(str(o), o.kind) for o in options] == [
+            (".\\tadbtoolbox\\", "dir"), (".\\tadbtool.exe", "exec")]
         assert ps._local_complete(".\\tadbtool.") == (".\\tadbtool.exe", [])
-        assert cmd._local_complete("tadbto") == ("tadbtool ", [])
+        assert ps._local_complete("tadbtool.") == (".\\tadbtool.exe ", [])
+        line, options = cmd._local_complete("tadbto")
+        assert line == "tadbtool"  # CMD writes a file by its whole name
+        assert [(str(o), o.kind) for o in options] == [
+            ("tadbtoolbox\\", "dir"), ("tadbtool.exe", "exec")]
+        assert cmd._local_complete("tadbtoolb") == ("tadbtoolbox\\", [])  # a folder goes on
         # _send still passes ordinary commands through untouched.
         sent = []
 

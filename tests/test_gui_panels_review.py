@@ -1583,7 +1583,8 @@ def test_panels_share_one_unwrap_icon_cache_and_page_toolbar(qapp):
         assert not hasattr(module, "_unwrap")
     for module in (file_browser, phone_panel):
         assert not hasattr(module, "_cached_icon")
-    for module in (apps_panel, file_browser, logcat_view):
+    # (the Files page has no page toolbar since 1.0.x: its panes' header rows)
+    for module in (apps_panel, logcat_view):
         assert module.page_toolbar is qtutil.page_toolbar
 
     assert qtutil.unwrap(OperationResult(True, "x", value=7)) == 7

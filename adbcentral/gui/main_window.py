@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sys
 import threading
 
 from PySide6.QtCore import Qt, QEvent, QPoint, QSize, QThread, Signal, QTimer
@@ -21,7 +22,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, Q
                                QListWidgetItem, QMenuBar, QDockWidget, QLabel, QLineEdit,
                                QMessageBox, QToolButton, QApplication, QMenu,
                                QSizePolicy, QProgressDialog, QInputDialog,
-                               QFrame, QTabBar)
+                               QFrame, QTabBar, QScrollArea)
 from PySide6.QtGui import QAction, QShortcut, QActionGroup
 
 from ..config import format_host_port, parse_host_port, user_path
@@ -34,7 +35,6 @@ from .sessions import SessionStore, session_identity
 from .session_dialog import SessionDialog
 from .settings_dialog import SettingsDialog
 from .status_bar import StatusBar, StatusChip
-from .device_tab import DeviceTab
 from . import settings as settings_mod
 from .adb_path import gui_adb_path
 from .qtutil import BRANCH_OPEN, INDENT, SECOND_LINE, exec_menu, make_two_line_delegate
@@ -42,6 +42,37 @@ from .qtutil import (AnimatedTabWidget, FunctionThread, disconnect_signals,
                      park_thread, thread_running)
 
 _log = logging.getLogger("adbcentral.gui")
+
+
+# ---- the device tab, loaded once the window is up ----
+# The device tab and its pages (Terminal, Logcat, Files, Device Control,
+# Apps, Phone) were half of what this module imported before the window could
+# show: they load just after it first paints (MainWindow._load_device_pages),
+# or with the first device tab if that comes sooner.
+def _device_tab_class():
+    """:class:`DeviceTab` (or the stand-in a test put here), imported the
+    first time it is needed."""
+    cls = globals().get("DeviceTab")
+    if cls is None:
+        from .device_tab import DeviceTab as cls
+        globals()["DeviceTab"] = cls
+    return cls
+
+
+def _is_device_tab(widget) -> bool:
+    """Whether *widget* is a device tab; there is none before the module that
+    makes them is loaded, and this never loads it."""
+    cls = globals().get("DeviceTab")
+    if cls is None:
+        module = sys.modules.get(__package__ + ".device_tab")
+        cls = getattr(module, "DeviceTab", None)
+    return cls is not None and isinstance(widget, cls)
+
+
+def __getattr__(name):  # (PEP 562) main_window.DeviceTab: loaded when asked for
+    if name == "DeviceTab":
+        return _device_tab_class()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # ---- the session tree's rows ----
 # A folder row of Saved targets holds its folder's name here; a target row
@@ -1063,7 +1094,8 @@ class MainWindow(QMainWindow):
         m_file.addAction(ico("✖", theme.DANGER), "Exit", self.close, "Ctrl+Q")
 
         m_view = mb.addMenu("&View")
-        m_view.addAction(ico("🌗"), "Toggle dark / light theme", self.toggle_theme)
+        self._theme_toggle_action = m_view.addAction(ico("🌗"), "Toggle dark / light theme",
+                                                     self.toggle_theme)
         m_view.addAction(ico("📋"), "Toggle log panel", self.toggle_log)
         m_view.addSeparator()
         self._layout_menu = m_view.addMenu(icons.icon("sliders", "blue"), "Layout")
@@ -1080,6 +1112,7 @@ class MainWindow(QMainWindow):
             self._layout_actions[key] = action
 
         m_theme = mb.addMenu("&Themes")
+        self._theme_menu = m_theme
         self._theme_menu_actions = self._add_theme_choices(m_theme)
 
         m_dev = mb.addMenu("&Device")
@@ -1098,17 +1131,19 @@ class MainWindow(QMainWindow):
                         self.broadcast_command)
         m_dev.addAction(ico("🛰"), "Share this PC's devices over the network…",
                         self.share_devices)
-        m_dev.addAction(icons.icon("x", "danger"), "Stop sharing & remove auto-start",
+        m_dev.addAction(icons.icon("x", "danger"), "Stop sharing && remove auto-start",
                         self.stop_sharing)
         m_dev.addAction(ico("📡"), "Deploy ‘serve’ to remote machines (WinRM)…",
                         self.deploy_serve_remote)
 
         m_tools = mb.addMenu("&Tools")
+        m_tools.addAction(icons.icon("displays", "teal"), "Screens", self.open_screens)
+        m_tools.addSeparator()
         m_tools.addAction(ico("⬆"), "Check for updates / Upgrade",
                           self.upgrade_tools_gui)
-        m_tools.addAction(icons.icon("download", "blue"), "adb & scrcpy (versions, updates)…",
+        m_tools.addAction(icons.icon("download", "blue"), "adb && scrcpy (versions, updates)…",
                           self.open_tools_window)
-        m_tools.addAction(ico("⚙"), "Settings…", self.show_settings)
+        self._settings_action = m_tools.addAction(ico("⚙"), "Settings…", self.show_settings)
 
         m_help = mb.addMenu("&Help")
         m_help.addAction(ico("❓"), "Documentation", self._open_docs, "F1")
@@ -1217,6 +1252,7 @@ class MainWindow(QMainWindow):
         dmenu.addAction(icons.icon("plug", "green"), "Connect to a device…", self.open_connect)
         dmenu.addAction(icons.icon("plus-circle", "blue"), "Save a target (without connecting)…",
                         self.new_session, "Ctrl+N")
+        dmenu.addAction(icons.icon("displays", "teal"), "Screens", self.open_screens)
         dmenu.addSeparator()
         dmenu.addAction(icons.icon("wifi", "teal"), "Discover Wi-Fi devices (Android 11+)…",
                         self.discover_wireless)
@@ -1259,17 +1295,17 @@ class MainWindow(QMainWindow):
                         "Deploy to remote machine(s) (RDP / WinRM)…", self.deploy_serve_remote)
         smenu.addAction(icons.icon("server", "purple"), "Share THIS PC's devices…",
                         self.share_devices)
-        smenu.addAction(icons.icon("x", "danger"), "Stop sharing & remove auto-start",
+        smenu.addAction(icons.icon("x", "danger"), "Stop sharing && remove auto-start",
                         self.stop_sharing)
         smenu.addSeparator()
         smenu.addAction(icons.icon("refresh", "amber"), "Restart local ADB server",
                         self.restart_adb_server)
-        smenu.addAction(icons.icon("download", "blue"), "adb & scrcpy (versions, updates)…",
+        smenu.addAction(icons.icon("download", "blue"), "adb && scrcpy (versions, updates)…",
                         self.open_tools_window)
         self._server_menu = smenu
         tmenu = QMenu(self)
         tmenu.addAction(icons.icon("refresh", "green"), "Check for updates…", self.upgrade_tools_gui)
-        tmenu.addAction(icons.icon("download", "blue"), "adb & scrcpy (versions, updates)…",
+        tmenu.addAction(icons.icon("download", "blue"), "adb && scrcpy (versions, updates)…",
                         self.open_tools_window)
         tmenu.addSeparator()
         tmenu.addAction(icons.icon("monitor", "teal"), "Create desktop and Start-menu shortcuts",
@@ -1316,6 +1352,23 @@ class MainWindow(QMainWindow):
             except (OSError, ValueError) as exc:
                 self._log(f"[WARNING] could not save the layout: {exc}")
 
+    def showEvent(self, event):  # noqa: N802 (Qt's name)
+        super().showEvent(event)
+        if not getattr(self, "_device_pages_queued", False):
+            self._device_pages_queued = True
+            # a moment after the window first paints (see _device_tab_class)
+            QTimer.singleShot(250, self._load_device_pages)
+
+    def _load_device_pages(self) -> None:
+        """Load the device tab and its pages now that the window is on screen,
+        so the first device opens without waiting for them."""
+        if getattr(self, "_closing", False):
+            return
+        try:
+            _device_tab_class()
+        except Exception:  # (the first device tab says what is wrong)
+            _log.exception("could not load the device pages")
+
     def resizeEvent(self, event):  # noqa: N802 (Qt's name)
         super().resizeEvent(event)
         if getattr(self, "_sessions_popup", None) is not None:
@@ -1326,7 +1379,9 @@ class MainWindow(QMainWindow):
         More ▸ Split view does the same)."""
         menu.clear()
         tab = self._current_tab()
-        if not isinstance(tab, DeviceTab) or not hasattr(tab, "_configure_split"):
+        if tab is None and getattr(self.tabs.currentWidget(), "is_split_tab", False):
+            tab = self.tabs.currentWidget()  # a split tab of several sessions' pages
+        if tab is None or not hasattr(tab, "_configure_split"):
             note = menu.addAction("Open a device first: its pages go side by side")
             note.setEnabled(False)
             return
@@ -1395,7 +1450,15 @@ class MainWindow(QMainWindow):
         tree = QWidget()
         tree.setObjectName("sessionTree")
         tree.setAttribute(Qt.WA_StyledBackground, True)
-        view_col.addWidget(tree, 1)
+        # The tree scrolls inside its column: a window lower than its branches
+        # (a host's small area) squeezed them, the saved targets' text cut off.
+        tree_scroll = QScrollArea()
+        tree_scroll.setObjectName("sessionTreeScroll")
+        tree_scroll.setFrameShape(QFrame.NoFrame)
+        tree_scroll.setWidgetResizable(True)
+        tree_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        tree_scroll.setWidget(tree)
+        view_col.addWidget(tree_scroll, 1)
         lay = QVBoxLayout(tree)
         lay.setContentsMargins(2, 4, 2, 4)
         lay.setSpacing(1)
@@ -1654,7 +1717,15 @@ class MainWindow(QMainWindow):
             kind = event.type()
             if watched is tabs.tabBar() and kind in (QEvent.Resize, QEvent.Show, QEvent.Hide):
                 QTimer.singleShot(0, self._sync_session_header)
-            elif watched is tabs and kind in (QEvent.Resize, QEvent.LayoutRequest):
+                if kind == QEvent.Resize:  # a taller tab row moves the start page down
+                    self._place_welcome()
+            elif watched is tabs and kind == QEvent.Resize:
+                # now, not on the next turn of the event loop: the first frame
+                # at the new size was painted with the start page at the old
+                # one (the card off to one side), for as long as anything
+                # else kept the loop busy
+                self._place_welcome()
+            elif watched is tabs and kind == QEvent.LayoutRequest:
                 QTimer.singleShot(0, self._place_welcome)
         return super().eventFilter(watched, event)
 
@@ -1664,20 +1735,29 @@ class MainWindow(QMainWindow):
         tabs = getattr(self, "tabs", None)
         if header is None or tabs is None:
             return
-        height = max(tabs.tabBar().height(), 24)
-        if header.maximumHeight() != height or header.minimumHeight() != height:
-            header.setFixedHeight(height)
+        try:
+            height = max(tabs.tabBar().height(), 24)
+            if header.maximumHeight() != height or header.minimumHeight() != height:
+                header.setFixedHeight(height)
+        except RuntimeError:
+            pass  # (queued before the window closed)
 
     def _place_welcome(self) -> None:
         tabs = getattr(self, "tabs", None)
         welcome = getattr(self, "welcome", None)
         if tabs is None or welcome is None:
             return
-        top = tabs.tabBar().geometry().bottom() + 1
-        welcome.setGeometry(0, top, tabs.width(), max(0, tabs.height() - top))
-        welcome.setVisible(tabs.count() == 0)
-        if welcome.isVisible():
-            welcome.raise_()
+        try:
+            top = tabs.tabBar().geometry().bottom() + 1
+            welcome.setGeometry(0, top, tabs.width(), max(0, tabs.height() - top))
+            host = welcome.widget()
+            if host is not None and host.layout() is not None:
+                host.layout().activate()  # the card centred before the next paint
+            welcome.setVisible(tabs.count() == 0)
+            if welcome.isVisible():
+                welcome.raise_()
+        except RuntimeError:
+            pass  # (queued before the window closed)
 
     def _on_main_tab_changed(self, index):
         """Max view belongs to the device tab on screen: restore the docks for
@@ -1686,7 +1766,7 @@ class MainWindow(QMainWindow):
         for tab in self._device_tabs():
             if tab is not current:
                 tab.set_workspace_active(False)
-        if isinstance(current, DeviceTab):
+        if _is_device_tab(current):
             current.set_workspace_active(True)
         self._update_status()
 
@@ -1707,6 +1787,17 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.BottomDockWidgetArea, dock)
         dock.hide()
         self._log_dock = dock
+
+    def toasts_muted(self) -> bool:
+        """Silent is ticked in the log while the log is on screen: no toasts
+        (the log shows it all).  "Silent" used to mute them always, so with
+        the log closed nothing was ever shown.  The Transfer page asks too."""
+        silent = bool(
+            getattr(getattr(self, "log_panel", None), "chk_silent", None)
+            and self.log_panel.chk_silent.isChecked()
+        )
+        dock_open = bool(getattr(self, "_log_dock", None) and self._log_dock.isVisible())
+        return dock_open and silent
 
     def _log(self, text: str):
         """Record *text* in the log panel and surface it outside the log.
@@ -1737,13 +1828,7 @@ class MainWindow(QMainWindow):
             bar.show_message(first, tone, timeout)  # in the colour of its kind
         else:  # a plain QStatusBar: the kind as a word in front
             bar.showMessage({"error": "Error: ", "warn": "Warning: "}.get(tone, "") + first, timeout)
-        silent = bool(
-            getattr(self.log_panel, "chk_silent", None) and self.log_panel.chk_silent.isChecked()
-        )
-        dock_open = bool(getattr(self, "_log_dock", None) and self._log_dock.isVisible())
-        # "Silent" only mutes popups while the log itself is on screen; it used
-        # to mute them always, so with the log closed nothing was ever shown.
-        if dock_open and silent:
+        if MainWindow.toasts_muted(self):  # (a stand-in window has the parts only)
             return
         from . import fileutil
 
@@ -1954,7 +2039,9 @@ class MainWindow(QMainWindow):
     def _start_device_tracker(self):
         if self._closing or thread_running(getattr(self, "_tracker", None)):
             return
-        self._tracker = _DeviceTracker(adb_path=gui_adb_path())
+        # (adb's socket only: no adb.exe to find, which looked along PATH on
+        # this thread while the window was being built)
+        self._tracker = _DeviceTracker()
         self._tracker.result.connect(self._on_tracked_devices)
         self._tracker.start()
 
@@ -2031,7 +2118,8 @@ class MainWindow(QMainWindow):
             # `adb devices` would auto-start a daemon in the kill→start gap (or
             # re-lock adb.exe mid-replace).  A socket probe can't start one.
             socket_only = True
-        self._poll = _DevicesPoll(adb_path=gui_adb_path(), socket_only=socket_only)
+        self._poll = _DevicesPoll(adb_path=None if socket_only else gui_adb_path(),
+                                  socket_only=socket_only)
         since = getattr(self, "_tracker_reports", 0)
         self._poll.result.connect(
             lambda devices, since=since: self._on_polled_devices(devices, since))
@@ -2636,6 +2724,9 @@ class MainWindow(QMainWindow):
                 # never prevent the user from opening Device Control later.
                 if (
                     not getattr(tab, "_terminal_only", False)
+                    # (another session without the screen is not the device's
+                    # workspace: with it alone open, the device opens in full)
+                    and not getattr(tab, "_screenless", False)
                     and getattr(tab, "session", None) is not None
                     and self._tab_identity(tab) == identity
                 ):
@@ -2655,30 +2746,49 @@ class MainWindow(QMainWindow):
     def _open_duplicate_device(self, session, name: str, existing_index: int) -> None:
         """Handle a second request for an open device without silently refusing
         the useful case: an independent trio of shell terminals."""
-        action = settings_mod.get("duplicate_device_action") or "ask"
-        if action == "ask":
-            answer = QMessageBox.question(
-                self,
-                "Device already open",
-                f"'{name}' already has a full Device Control tab.\n\n"
-                "Open an additional terminal session with Android Shell, "
-                "PowerShell and Command Prompt?\n\n"
-                "You can remember this choice in Settings → Startup.",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.Yes,
-            )
-            action = "terminal" if answer == QMessageBox.Yes else "focus"
+        # "full" (also the old "ask"): another session with every page but
+        # Device Control, opened without asking (a second screen would make
+        # the device encode its video twice, and some refuse a second one);
+        # "terminal": Android shell, PowerShell and Command Prompt only;
+        # "focus": go to the open tab.  Settings → Startup chooses.
+        action = settings_mod.get("duplicate_device_action") or "full"
+        if action not in ("terminal", "focus"):
+            self._add_device_tab(session, name, screenless=True)
+            self._log(f"[INFO] '{name}' is open already: another session, without its "
+                      "screen (the first session shows it).")
+            return
         if action == "terminal":
             self._add_device_tab(session, name, terminal_only=True)
             return
         self.tabs.setCurrentIndex(existing_index)
         self._update_center()
-        self._log(f"[INFO] '{name}' is already open; focused its Device Control tab.")
+        self._log(f"[INFO] '{name}' is already open; focused its Remote Control page.")
 
-    def _add_device_tab(self, session, name: str, *, terminal_only: bool = False) -> None:
+    def _add_device_tab(self, session, name: str, *, terminal_only: bool = False,
+                        screenless: bool = False) -> None:
         """Create either the full workspace or a deliberately slim terminal
-        session.  Both use independent interactive terminal processes."""
-        w = DeviceTab(session, terminal_only=terminal_only)
+        session.  Both use independent interactive terminal processes.
+        *screenless*: another session of an open device, every page but
+        Device Control (see DeviceTab), its tab named "<name> (2)"."""
+        if screenless:
+            w = _device_tab_class()(session, screenless=True)
+            identity = self._resolve_identity(self._session_identity(session))
+            # the lowest number free (closing "(2)" of three and opening
+            # again gave a second "(3)"); the device's first tab is 1
+            used = {getattr(self.tabs.widget(i), "_session_number", 1)
+                    for i in range(self.tabs.count())
+                    if not getattr(self.tabs.widget(i), "_terminal_only", False)
+                    and getattr(self.tabs.widget(i), "session", None) is not None
+                    and self._tab_identity(self.tabs.widget(i)) == identity}
+            number = 2
+            while number in used:
+                number += 1
+            w._session_number = number
+            suffix = f" ({number})"
+            name = f"{name}{suffix}"
+        else:
+            w = _device_tab_class()(session, terminal_only=terminal_only)
+            suffix = ""
         if hasattr(w, "set_compact"):
             w.set_compact(self.layout_mode() == "compact")
         w.log.connect(self._log)
@@ -2702,7 +2812,8 @@ class MainWindow(QMainWindow):
             label = f"{name} · Terminal"
             kind = "terminal"
         else:
-            w.title_changed.connect(lambda title, ww=w: self._set_tab_title(ww, title))
+            w.title_changed.connect(
+                lambda title, ww=w, s=suffix: self._set_tab_title(ww, f"{title}{s}"))
             label = name
             kind = _known_kinds().get(_kind_key(session)) or _serial_kind(session.get("serial"))
         # The tab's icon: what the device is, with a dot for its state
@@ -2843,6 +2954,7 @@ class MainWindow(QMainWindow):
             "sidebar": self._sessions_open(),
             "statusbar": not self.statusBar().isHidden(),
             "log": log is not None and not log.isHidden(),
+            "settings": self._settings_action.isVisible(),
         }
         # the 7.0.0 names of the same parts
         for alias, part in embedding.PART_ALIASES.items():
@@ -2852,9 +2964,11 @@ class MainWindow(QMainWindow):
     def set_ui_parts(self, **shown) -> dict:
         """Show or hide parts of the window: ``menubar``, ``ribbon`` (the
         toolbar; also ``toolbar``), ``sidebar`` (the session tree; also
-        ``tree``), ``statusbar`` and ``log``.  A program that holds
-        ADB Central in its own window may want the device pages alone
-        (``--hide``, or the control API).  Returns :meth:`ui_parts`."""
+        ``tree``), ``statusbar``, ``log`` and ``settings`` (Tools › Settings…,
+        the Themes menu and the theme toggle, for a host whose own page shows
+        the settings; ``show_settings`` still opens the dialog).  A program
+        that holds ADB Central in its own window may want the device pages
+        alone (``--hide``, or the control API).  Returns :meth:`ui_parts`."""
         unknown = [part for part in shown if part not in embedding.HIDE_PARTS]
         if unknown:
             raise ValueError(f"no part called {', '.join(unknown)}: the parts are "
@@ -2877,6 +2991,10 @@ class MainWindow(QMainWindow):
                 self.statusBar().setVisible(visible)
             elif part == "log" and getattr(self, "_log_dock", None) is not None:
                 self._log_dock.setVisible(visible)
+            elif part == "settings":
+                self._settings_action.setVisible(visible)
+                self._theme_toggle_action.setVisible(visible)
+                self._theme_menu.menuAction().setVisible(visible)
         return self.ui_parts()
 
     def _set_tab_title(self, widget, title):
@@ -2949,7 +3067,7 @@ class MainWindow(QMainWindow):
             return
         name = ""
         cur = self.tabs.currentWidget()
-        if isinstance(cur, DeviceTab) and getattr(cur, "handler", None):
+        if _is_device_tab(cur) and getattr(cur, "handler", None):
             i = self.tabs.indexOf(cur)
             name = self.tabs.tabText(i).replace("📱", "").strip()
         msg = name or f"{len(online)} devices"
@@ -2961,11 +3079,11 @@ class MainWindow(QMainWindow):
     def _device_tabs(self):
         """All currently open device tabs."""
         return [self.tabs.widget(i) for i in range(self.tabs.count())
-                if isinstance(self.tabs.widget(i), DeviceTab)]
+                if _is_device_tab(self.tabs.widget(i))]
 
     def _current_tab(self):
         w = self.tabs.currentWidget()
-        return w if isinstance(w, DeviceTab) else None
+        return w if _is_device_tab(w) else None
 
     def _subtab(self, name):
         tab = self._current_tab()
@@ -2976,6 +3094,19 @@ class MainWindow(QMainWindow):
 
     def _mirror_current(self):
         t = self._current_tab()
+        if t is not None and getattr(t, "_screenless", False):
+            # another session shows no screen: the device's first tab does
+            identity = self._tab_identity(t)
+            full = next((w for w in self._device_tabs()
+                         if not getattr(w, "_screenless", False)
+                         and not getattr(w, "_terminal_only", False)
+                         and self._tab_identity(w) == identity), None)
+            if full is None:
+                self._log(f"[INFO] {self.tabs.tabText(self.tabs.indexOf(t))} is a session "
+                          "without the screen; open the device again for it")
+                return
+            self.tabs.setCurrentWidget(full)
+            t = full
         if t:
             t.mirror()
         else:
@@ -3978,6 +4109,74 @@ class MainWindow(QMainWindow):
             self._log_tool_choice("adb", "for new device tabs")
             self._offer_adb_restart_for_new_binary()
 
+    def apply_settings_live(self, changes: dict, previous=None) -> list:
+        """Show settings that a program holding ADB Central changed through the
+        control API (settings_api.apply_settings), where the window can at
+        once: the theme, the terminals' font size, the layout, the tree's pin,
+        Silent and the Apps pages' view (these also as a preview, unsaved); a
+        saved screen renderer or audio choice reaches the open screens, and a
+        new adb or scrcpy path is named in the log.  No question is asked:
+        the change came from the host's own page.  Returns the keys shown."""
+        previous = previous or {}
+        shown = []
+        if "theme" in changes:
+            self._apply_theme(changes["theme"], persist=False, announce=False)
+            shown.append("theme")
+        if "term_font_size" in changes:
+            from .console import AnsiConsole
+
+            size = int(changes["term_font_size"])
+            for console in list(AnsiConsole._live):
+                try:
+                    console.set_font_size(size)
+                except RuntimeError:  # its C++ widget was already deleted
+                    AnsiConsole._live.discard(console)
+            shown.append("term_font_size")
+        if changes.get("layout") in getattr(self, "_layout_actions", {}):
+            self.set_layout_mode(changes["layout"], persist=False)
+            shown.append("layout")
+        if "tree_pinned" in changes:
+            pin = getattr(self, "_tree_pin", None)
+            if pin is not None:
+                pin.blockSignals(True)  # its own handler would save it again
+                pin.setChecked(bool(changes["tree_pinned"]))
+                pin.blockSignals(False)
+            if self._sessions_open():
+                self._set_sidebar_visible(True)  # docked when pinned, floating when not
+            shown.append("tree_pinned")
+        if "mute_popups_with_log" in changes:
+            box = getattr(getattr(self, "log_panel", None), "chk_silent", None)
+            if box is not None:
+                box.blockSignals(True)
+                box.setChecked(bool(changes["mute_popups_with_log"]))
+                box.blockSignals(False)
+            shown.append("mute_popups_with_log")
+        if "apps_view" in changes:
+            from .apps_panel import AppsPanel
+
+            for panel in self.findChildren(AppsPanel):
+                set_view = getattr(panel, "set_view", None)
+                if callable(set_view):
+                    set_view(changes["apps_view"])
+            shown.append("apps_view")
+        if "screen_backend" in changes or "scrcpy_audio" in changes:
+            from .mirror_panel import MirrorPanel
+
+            if "screen_backend" in changes:
+                MirrorPanel.apply_default_backend(self, previous.get("screen_backend") or "scrcpy")
+                shown.append("screen_backend")
+            if "scrcpy_audio" in changes:
+                MirrorPanel.apply_audio_setting(self, bool(changes["scrcpy_audio"]))
+                shown.append("scrcpy_audio")
+        if {"scrcpy_path", "scrcpy_path_pinned"} & set(changes):
+            self._log_tool_choice("scrcpy", "from the next screen start")
+        if {"adb_path", "adb_path_pinned"} & set(changes):
+            self._log_tool_choice("adb", "for new device tabs")
+            self._log_stale_adb_setting()
+            self._log("[INFO] The adb server keeps the adb it was started with until it is "
+                      "restarted (ADB server › Restart local ADB server).")
+        return shown
+
     def _log_tool_choice(self, tool: str, when: str) -> None:
         """Say which copy of *tool* runs after a Settings change, and why: the
         newest of the Settings copy and ADB Central's own, unless pinned."""
@@ -4308,6 +4507,35 @@ class MainWindow(QMainWindow):
             self._sidebar_auto_hidden = False
             if getattr(self, "_work_area_saved", None) is None:
                 self._set_sidebar_visible(True)
+
+    def open_screens(self):
+        """Tools › Screens / New › Screens: the screens of chosen connected
+        devices side by side (screens_page).  One Screens tab per window: asked
+        for again, the open one comes to the front."""
+        from .screens_page import ScreensPage
+
+        page = getattr(self, "_screens_page", None)
+        try:
+            index = self.tabs.indexOf(page) if page is not None else -1
+        except RuntimeError:  # closed and deleted
+            index = -1
+        if index < 0:
+            kinds = _known_kinds()
+            page = ScreensPage(kind_of=lambda serial: kinds.get(serial) or _serial_kind(serial))
+            page.log.connect(self._log)
+            page.trace.connect(self._log_trace)
+            page.open_session_requested.connect(self.open_live_device)
+            self.devices_changed.connect(page.set_devices)
+            page.set_devices(list(self._live_devices))
+            self._screens_page = page
+            index = self.tabs.addTab(page, "Screens")
+            self.tabs.setTabIcon(index, icons.icon("displays", "teal"))
+            tone = getattr(self.tabs, "set_tab_tone", None)
+            if tone is not None:
+                tone(page, "teal")
+        self.tabs.setCurrentIndex(index)
+        self._update_center()
+        return page
 
     def _open_docs(self):
         import webbrowser

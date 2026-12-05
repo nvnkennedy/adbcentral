@@ -99,3 +99,90 @@ def test_the_path_command_list_is_built_off_the_ui_thread(qapp, widget, tmp_path
     widget._start_probes(object())  # a stand-in session without an environment
     time.sleep(0.1)
     assert seen == []
+
+
+# ---- every kind of entry, every position, as each shell completes it ---------
+@pytest.fixture
+def shells(qapp, tmp_path, monkeypatch):
+    """A PowerShell and a CMD widget in a folder holding one of each kind:
+    a folder, a folder with a space, a program, a script, a plain file.  The
+    PATH is empty, so only the folder and the shells' own commands count."""
+    from adbcentral.gui.device_tab import _LocalShellWidget
+
+    (tmp_path / "pdf_Handler").mkdir()
+    (tmp_path / "pdf docs").mkdir()
+    (tmp_path / "pdftool.exe").write_bytes(b"")
+    (tmp_path / "pdfrun.bat").write_text("@echo off\n")
+    (tmp_path / "pdfnotes.txt").write_text("x")
+    env = {"PATH": "", "PATHEXT": ".COM;.EXE;.BAT;.CMD"}
+    made = {}
+    for kind in ("powershell", "cmd"):
+        widget = _LocalShellWidget(kind)
+        widget._shell_cwd = str(tmp_path)
+        made[kind] = widget
+    monkeypatch.setattr(_LocalShellWidget, "_PS_COMMANDS", frozenset(("Get-ChildItem", "pdfx")))
+    yield made, env
+    for widget in made.values():
+        widget.close_panel()
+        widget.deleteLater()
+
+
+@windows_only
+@pytest.mark.parametrize("shell, line, completed", [
+    # a folder as the first word: Tab goes on into it
+    ("powershell", "pdf_", ".\\pdf_Handler\\"),
+    ("cmd", "pdf_", "pdf_Handler\\"),
+    # after a separator the word is a command again
+    ("powershell", "ls; pdf_", "ls; .\\pdf_Handler\\"),
+    ("powershell", "ls | pdf_", "ls | .\\pdf_Handler\\"),
+    ("cmd", "dir & pdf_", "dir & pdf_Handler\\"),
+    ("cmd", "dir&&pdf_", "dir&&pdf_Handler\\"),
+    # a program, a script and a plain file by their whole names
+    ("powershell", "pdft", ".\\pdftool.exe "),
+    ("cmd", "pdfr", "pdfrun.bat "),
+    ("cmd", "pdfn", "pdfnotes.txt "),
+    # an argument is a path; after cd only folders
+    ("powershell", "Get-Content pdfn", "Get-Content pdfnotes.txt"),
+    ("cmd", "cd pdf_", "cd pdf_Handler\\"),
+    ("cmd", "cd pdft", None),
+    # PowerShell's own quotes hold the space
+    ("powershell", "cd 'pdf d", 'cd "pdf docs"'),
+])
+def test_each_kind_completes_as_the_shell_completes_it(shells, shell, line, completed):
+    widgets, env = shells
+    got, _options = widgets[shell]._local_complete(line, env=env)
+    assert got == completed
+
+
+@windows_only
+def test_a_first_word_lists_folders_programs_and_files_marked(shells):
+    widgets, env = shells
+    line, options = widgets["cmd"]._local_complete("pdf", env=env)
+    assert line is None or line.lower().startswith("pdf")
+    assert {(o.display, o.kind) for o in options} == {
+        ("pdf docs\\", "dir"), ("pdf_Handler\\", "dir"), ("pdftool.exe", "exec"),
+        ("pdfrun.bat", "exec"), ("pdfnotes.txt", "file")}
+    _line, options = widgets["powershell"]._local_complete("pdf", env=env)
+    shown = {o.display for o in options}
+    assert "pdfx" in shown  # PowerShell's own command, as PowerShell listed it
+    assert ".\\pdf_Handler\\" in {str(o) for o in options}
+
+
+# ---- PowerShell's and CMD's spacing ---------------------------------------------
+def test_powershell_tables_lose_their_padding_and_blank_lines_come_one_at_a_time():
+    from adbcentral.gui.device_tab import _tidy_shell_output
+
+    raw = (b"\r\n\r\n    Directory: C:\\x\r\n\r\n\r\n"
+           b"Mode                 LastWriteTime         Length Name" + b" " * 113 + b"\r\n"
+           b"d-----        05-12-2026     21:39                AppData" + b" " * 113 + b"\r\n"
+           b"\r\n\r\n")
+    out, run = _tidy_shell_output(raw, 1)  # (after a command: its line ended)
+    assert out == (b"\r\n    Directory: C:\\x\r\n\r\n"
+                   b"Mode                 LastWriteTime         Length Name\r\n"
+                   b"d-----        05-12-2026     21:39                AppData\r\n\r\n")
+    assert run == 3  # (every break in a row counts, the dropped one too)
+    # across chunks: the blank lines count on
+    more, run = _tidy_shell_output(b"\r\n\r\nPS C:\\x> ", run)
+    assert more == b"PS C:\\x> " and run == 0
+    # a prompt's own space, and text without a line break, stay as they are
+    assert _tidy_shell_output(b"C:\\x> ", 0) == (b"C:\\x> ", 0)

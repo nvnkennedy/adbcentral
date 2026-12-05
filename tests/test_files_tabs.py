@@ -48,7 +48,7 @@ def _middle_click(tab, widget):
 def test_a_second_files_tab_opens_next_to_the_first(tab):
     page = tab.open_files_tab("/sdcard/DCIM")
     assert isinstance(page, FileBrowser)
-    assert _labels(tab) == ["Terminal", "Logcat", "Files", "Files 2", "Device Control",
+    assert _labels(tab) == ["Terminal", "Logcat", "File Transfer", "Transfer 2", "Remote Control",
                             "Apps", "Phone"]
     assert tab.inner.currentWidget() is page
     assert page.remote_cwd == "/sdcard/DCIM"
@@ -71,7 +71,7 @@ def test_each_files_tab_is_independent(tab):
     third = tab.open_files_tab()
     assert second is not third
     assert second.transfers is not third.transfers  # its own queue and history
-    assert _labels(tab)[2:5] == ["Files", "Files 2", "Files 3"]
+    assert _labels(tab)[2:5] == ["File Transfer", "Transfer 2", "Transfer 3"]
 
 
 def test_extra_files_tabs_can_open_more_tabs_too(tab):
@@ -85,8 +85,8 @@ def test_numbers_are_reused_after_a_tab_closes(tab):
     tab.open_files_tab()
     assert tab.close_files_tab(second)
     again = tab.open_files_tab()
-    assert tab._subtab_meta[again][1] == "Files 2"
-    assert _labels(tab)[2:5] == ["Files", "Files 3", "Files 2"]
+    assert tab._subtab_meta[again][1] == "Transfer 2"
+    assert _labels(tab)[2:5] == ["File Transfer", "Transfer 3", "Transfer 2"]
 
 
 def test_there_is_a_ceiling_on_files_tabs(tab, monkeypatch):
@@ -96,7 +96,7 @@ def test_there_is_a_ceiling_on_files_tabs(tab, monkeypatch):
     for _ in range(tab.MAX_FILES_TABS - 1):
         assert tab.open_files_tab() is not None
     assert tab.open_files_tab() is None
-    assert told and f"{tab.MAX_FILES_TABS} Files tabs" in told[0]
+    assert told and f"{tab.MAX_FILES_TABS} Transfer tabs" in told[0]
 
 
 def test_extra_files_tabs_get_the_files_icon_and_a_close_button(tab):
@@ -128,22 +128,22 @@ def test_nothing_opens_before_connecting_or_on_a_terminal_only_tab(qapp):
 def test_the_close_button_closes_the_tab_and_its_workers(tab):
     page = tab.open_files_tab()
     _close_button(tab, page).click()
-    assert "Files 2" not in _labels(tab)
+    assert "Transfer 2" not in _labels(tab)
     assert page._closing  # its workers and transfers were stopped
     assert "files-2" not in tab._extra_files and "files-2" not in tab._subtabs
 
 
 def test_the_first_files_tab_cannot_be_closed(tab):
     assert tab.close_files_tab(tab._lazy_pages["files"]) is False
-    assert "Files" in _labels(tab)
+    assert "File Transfer" in _labels(tab)
 
 
 def test_middle_click_closes_only_extra_files_tabs(tab):
     page = tab.open_files_tab()
     assert _middle_click(tab, tab._lazy_pages["files"]) is False
-    assert "Files" in _labels(tab)
+    assert "File Transfer" in _labels(tab)
     assert _middle_click(tab, page) is True
-    assert "Files 2" not in _labels(tab)
+    assert "Transfer 2" not in _labels(tab)
 
 
 def test_closing_a_tab_that_is_copying_asks_first(tab, monkeypatch):
@@ -158,7 +158,7 @@ def test_closing_a_tab_that_is_copying_asks_first(tab, monkeypatch):
 
     monkeypatch.setattr(dt.QMessageBox, "question", staticmethod(question))
     assert tab.close_files_tab(page) is False  # "No": it stays open
-    assert "Files 2" in _labels(tab) and not page._closing
+    assert "Transfer 2" in _labels(tab) and not page._closing
     assert "still copying (1 transfer running or queued)" in asked[0]
     assert tab.close_files_tab(page) is True  # "Yes": closed, transfers cancelled
     assert page._closing
@@ -188,9 +188,9 @@ def _menu_labels(tab, widget, monkeypatch):
 
 def test_files_tabs_have_a_right_click_menu(tab, monkeypatch):
     page = tab.open_files_tab()
-    assert _menu_labels(tab, tab._lazy_pages["files"], monkeypatch) == ["New Files tab here"]
-    assert _menu_labels(tab, page, monkeypatch) == ["New Files tab here",
-                                                     "Close this Files tab"]
+    assert _menu_labels(tab, tab._lazy_pages["files"], monkeypatch) == ["New Transfer tab here"]
+    assert _menu_labels(tab, page, monkeypatch) == ["New Transfer tab here",
+                                                     "Close this Transfer tab"]
 
 
 def test_other_tabs_get_no_menu(tab, monkeypatch):
@@ -217,10 +217,10 @@ def test_two_files_tabs_can_share_a_split_view(tab, qapp):
     from PySide6.QtWidgets import QLabel
 
     title = tab._split_panes["files-2"].findChild(QLabel, "splitPaneTitle").text()
-    assert "Files 2" in title
+    assert "Transfer 2" in title
     tab._leave_split()
     # the strip comes back in order, the close button with it
-    assert _labels(tab)[2:4] == ["Files", "Files 2"]
+    assert _labels(tab)[2:4] == ["File Transfer", "Transfer 2"]
     assert _close_button(tab, page) is not None
 
 
@@ -245,7 +245,7 @@ def test_closing_a_files_tab_that_is_in_a_split(tab):
     page = tab.open_files_tab()
     tab._activate_split(["files", "files-2"], Qt.Horizontal)
     assert tab.close_files_tab(page)
-    assert not tab._split_keys and "Files 2" not in _labels(tab)
+    assert not tab._split_keys and "Transfer 2" not in _labels(tab)
 
 
 def test_show_subtab_focuses_an_extra_files_pane_in_a_split(tab):
@@ -295,7 +295,69 @@ def test_the_device_actions_sit_in_a_pane_header_not_a_row_of_their_own(tab, qap
     assert tab._split_layout.indexOf(tab._device_actions) < 0
     tab._leave_split()
     assert tab._device_actions.parentWidget() is tab._content_stack  # back beside the tabs
+    # and shown: a widget given a new parent is hidden, and they stayed so
+    assert not tab._device_actions.isHidden()
     from PySide6.QtWidgets import QToolButton
 
     assert any(b.toolButtonStyle() != Qt.ToolButtonIconOnly
                for b in tab._device_actions.findChildren(QToolButton) if not b.icon().isNull())
+
+
+@pytest.mark.parametrize("size", [(1468, 760), (788, 793)])
+def test_the_device_actions_never_cover_the_files_device_header(tab, qapp, size):
+    """Files has no page toolbar since 1.1.0: Screen, Screenshot and Reboot
+    float over its device pane's header.  Only the header's first row makes
+    room for them (a right margin on the whole header squeezed it into five
+    rows in a half window); where not even the title fits beside them, the
+    header starts under them."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QWidget
+
+    tab.resize(*size)
+    tab.inner.setCurrentWidget(tab._subtabs["files"])
+    for _ in range(3):
+        tab._place_device_actions()
+        _pump(qapp, lambda: False, 0.05)
+    page = tab._subtabs["files"]
+    page = getattr(page, "page", None) or page
+    stack, actions = tab._content_stack, tab._device_actions
+    assert actions.isVisible() and actions.parentWidget() is stack
+    covered = actions.geometry()
+    head = page.remote_path.parentWidget()
+    shown = [w for w in head.findChildren(QWidget) if w.parentWidget() is head and w.isVisible()]
+    assert page.remote_path in shown
+    rows = set()
+    for widget in shown:
+        box = QRect(widget.mapTo(stack, QPoint(0, 0)), widget.size())
+        assert not box.intersects(covered), (widget.objectName() or widget.accessibleName(), box)
+        rows.add(box.center().y())
+    assert len(rows) <= 4  # not a column of single icons
+    # the rows under the first get the header's whole width
+    if size[0] < 1000:
+        assert page.remote_path.width() > head.width() - covered.width()
+
+
+def test_the_room_for_the_actions_is_given_back_in_a_split(tab, qapp):
+    """The Files header kept the room made for the floating actions inside a
+    split pane, where they sit in the pane's header: its first row stayed
+    short (or blank)."""
+    from PySide6.QtCore import Qt
+
+    tab.resize(788, 793)
+    tab.inner.setCurrentWidget(tab._subtabs["files"])
+    for _ in range(3):
+        tab._place_device_actions()
+        _pump(qapp, lambda: False, 0.05)
+    page = tab._subtabs["files"]
+    page = getattr(page, "page", None) or page
+    header = page.remote_path.parentWidget().layout()
+    assert header.first_row_inset() > 0  # floating over it: room made
+    tab._activate_split(["shell", "files"], Qt.Horizontal)
+    _pump(qapp, lambda: False, 0.1)
+    assert header.first_row_inset() == 0  # in a pane: given back
+    tab._leave_split()
+    tab.inner.setCurrentWidget(tab._subtabs["files"])  # back on Files: room again
+    for _ in range(3):
+        tab._place_device_actions()
+        _pump(qapp, lambda: False, 0.05)
+    assert header.first_row_inset() > 0 and not tab._device_actions.isHidden()

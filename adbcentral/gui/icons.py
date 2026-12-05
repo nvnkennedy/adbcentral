@@ -278,6 +278,12 @@ ICONS: Dict[str, str] = {
     "tab": '<path d="M3 12h13"/><path d="m12 8 4 4-4 4"/><path d="M20.5 6v12"/>',
     # ---- files, clipboard and output ----
     "copy": '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    # Copy all: the copy pages, the front one full of lines
+    "copy-all": (
+        '<rect x="9" y="9" width="12" height="12" rx="2"/>'
+        '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'
+        '<path d="M12 13h6M12 16h6M12 19h4"/>'
+    ),
     "paste": '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/>',
     "save": (
         '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>'

@@ -618,7 +618,7 @@ def test_lazy_pages_are_built_on_first_show_and_attributes_resolve(qapp, monkeyp
         assert set(pages) == {"logcat", "files", "apps", "phone"}
         assert all(holder.page is None for holder in pages.values())
         labels = [tab.inner.tabText(i) for i in range(tab.inner.count())]
-        assert labels == ["Terminal", "Logcat", "Files", "Device Control", "Apps", "Phone"]
+        assert labels == ["Terminal", "Logcat", "File Transfer", "Remote Control", "Apps", "Phone"]
 
         tab.show()
         tab.show_subtab("files")

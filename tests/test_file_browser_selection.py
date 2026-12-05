@@ -163,7 +163,9 @@ def test_ctrl_a_works_after_clicking_a_pane_button(browser, qapp):
     """Up, Refresh and the pane buttons no longer take the keyboard away."""
     table = browser.remote_table
     table.setFocus()
-    refresh = [b for b in browser.findChildren(fb.QPushButton) if b.text() == "Refresh"][1]
+    # an icon since 1.0.x: its name is its accessible name
+    refresh = [b for b in browser.findChildren(fb.QPushButton)
+               if (b.text() or b.accessibleName()) == "Refresh"][1]
     QTest.mouseClick(refresh, Qt.LeftButton)
     qapp.processEvents()
     # the click left the keyboard on the table, so the pane shortcuts still apply

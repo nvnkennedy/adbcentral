@@ -495,9 +495,9 @@ def test_quick_jumps_open_the_folders_where_the_system_keeps_them(qapp, monkeypa
     try:
         jumps = []
         monkeypatch.setattr(browser, "_jump_local", jumps.append)
-        for label in ("Desktop", "Downloads"):
-            [button] = [b for b in browser.findChildren(fb.QPushButton) if b.text() == label]
-            button.click()
+        for label in ("Desktop", "Downloads"):  # 1.0.x: in the PC pane's folders menu
+            [item] = [a for a in browser.btn_pc_folders.menu().actions() if a.text() == label]
+            item.trigger()
         assert jumps == [str(desktop), str(downloads)]
     finally:
         browser.close_panel()

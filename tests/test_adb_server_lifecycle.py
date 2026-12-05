@@ -584,17 +584,23 @@ def test_the_gui_prewarm_runs_once_per_process(monkeypatch):
     from adbcentral import cli
     from adbcentral.gui import adb_path
 
+    calls = []
+    monkeypatch.setattr(tools, "ensure_adb_server",
+                        lambda path, timeout: calls.append((path, timeout)) or True)
     monkeypatch.setattr(adb_path, "_prewarm_thread", None)
     monkeypatch.setattr(adb_path, "gui_adb_path", lambda: None)
     adb_path.prewarm_adb_server()  # no adb of the GUI's own yet: nothing starts
-    assert adb_path._prewarm_thread is None
+    adb_path._prewarm_thread.join(5)
+    assert calls == []
 
-    calls = []
-    monkeypatch.setattr(adb_path, "gui_adb_path", lambda: "adb.exe")
-    monkeypatch.setattr(tools, "ensure_adb_server",
-                        lambda path, timeout: calls.append((path, timeout)) or True)
+    # the adb is looked for on the thread (along PATH: it held up the window)
+    seen = []
+    monkeypatch.setattr(adb_path, "_prewarm_thread", None)
+    monkeypatch.setattr(adb_path, "gui_adb_path",
+                        lambda: seen.append(threading.current_thread()) or "adb.exe")
     cli._prewarm_gui_adb_server()  # the console script, before PyQt
     adb_path.prewarm_adb_server()  # gui.app.main
     adb_path.prewarm_adb_server()
     adb_path._prewarm_thread.join(5)
     assert calls == [("adb.exe", adb_path.PREWARM_TIMEOUT_S)]
+    assert seen == [adb_path._prewarm_thread]

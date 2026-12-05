@@ -515,3 +515,41 @@ def test_cards_stack_without_overlapping_inside_the_work_area(qapp, host, themed
         error.hide()
         activity.hide()
         qapp.processEvents()
+
+
+# ---- a batch's progress toast: its own work -------------------------------------
+def test_a_dismissed_batch_stays_away_for_its_next_files(qapp, host, themed):
+    """Closed during a 20-file pull, the toast came back with the next file
+    (its message names the file)."""
+    from adbcentral.gui import fileutil
+
+    toast = fileutil.activity_toast(host, "Pulling a.txt", progress=5, key="batch-1")
+    toast.cancel.parent()  # (built)
+    toast.hide()
+    toast.dismissed = "batch-1"  # what the × does while a progress shows
+    fileutil.activity_toast(host, "Pulling b.txt", progress=10, key="batch-1")
+    assert toast.isHidden()
+    fileutil.activity_toast(host, "Pulled 20 files")  # the outcome shows again
+    assert not toast.isHidden()
+
+
+def test_another_batch_never_moves_this_bar_and_the_end_takes_it_away(qapp, host, themed):
+    from adbcentral.gui import fileutil
+
+    toast = fileutil.activity_toast(host, "Pushing clip.mp4", progress=10, key="batch-A")
+    assert fileutil.activity_progress(host, 80, key="batch-B") is None  # not its toast
+    assert toast.bar.value() == 10
+    assert fileutil.activity_progress(host, 40, key="batch-A") is toast
+    assert toast.bar.value() == 40
+    fileutil.end_activity(host, "batch-B")  # another batch's end: this one stays
+    assert not toast.isHidden()
+    fileutil.end_activity(host, "batch-A")
+    assert toast.isHidden()
+
+
+def test_toasts_are_muted_where_the_window_says_so(qapp, host):
+    from adbcentral.gui import fileutil
+
+    assert fileutil.toasts_muted(host) is False
+    host.toasts_muted = lambda: True
+    assert fileutil.toasts_muted(host) is True

@@ -102,7 +102,20 @@ def exit_world(monkeypatch, tmp_path, settings_file):
     return state
 
 
-def test_closing_the_app_closes_scrcpy_and_the_adb_server(exit_world):
+def test_closing_the_app_closes_scrcpy_and_keeps_the_adb_server_for_the_next_start(exit_world):
+    """Starting the adb server takes about 5 s: stopped on every exit, every
+    start waited that long for its devices (since 1.1.0 it stays)."""
+    from adbcentral.gui import settings as settings_mod
+
+    assert settings_mod.DEFAULTS["keep_adb_server"] is True
+    exit_world["run"]()
+    assert exit_world["scrcpy"] == 1 and exit_world["stopped"] == 0
+
+
+def test_closing_the_app_can_stop_the_adb_server_it_started(exit_world):
+    from adbcentral.gui import settings as settings_mod
+
+    settings_mod.set("keep_adb_server", False)
     exit_world["run"]()
     assert exit_world["scrcpy"] == 1 and exit_world["stopped"] == 1
     # stopped with the adb that started it

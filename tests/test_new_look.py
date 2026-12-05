@@ -47,10 +47,11 @@ def _stand_in_tab_class():
         kind_changed = Signal(str)
         state_changed = Signal(str)
 
-        def __init__(self, session, parent=None, *, terminal_only=False):
+        def __init__(self, session, parent=None, *, terminal_only=False, screenless=False):
             super().__init__(parent)
             self.session = session
             self._terminal_only = terminal_only
+            self._screenless = screenless
             self.handler = None
 
         def start_connect(self):
@@ -137,7 +138,7 @@ def test_new_has_what_connect_and_new_target_had(window):
     assert window._dev_btn.text() == "New ▾"
     assert window._dev_btn.popupMode() == QToolButton.InstantPopup
     assert [a.text() for a in window._dev_btn.menu().actions() if a.text()] == [
-        "Connect to a device…", "Save a target (without connecting)…",
+        "Connect to a device…", "Save a target (without connecting)…", "Screens",
         "Discover Wi-Fi devices (Android 11+)…", "Pair device (Android 11+)…",
         "Restart ADB server"]
     assert window.quick.placeholderText() == "Quick connect…"
@@ -245,7 +246,7 @@ def test_a_narrow_area_keeps_the_minimum_the_page_list_shows_icons(qapp):
 
     bar = page_bar.PageBar()
     bar.set_pages([("shell", QIcon(), "Terminal", "green"),
-                   ("controls", QIcon(), "Device Control", "blue")], "shell")
+                   ("controls", QIcon(), "Remote Control", "blue")], "shell")
     assert bar.minimumSizeHint().width() == page_bar.COMPACT_WIDTH
     assert bar.sizeHint().width() == page_bar.STANDARD_WIDTH and not bar.icons_only()
 
@@ -416,8 +417,8 @@ def test_split_view_gives_device_control_the_width_it_needs(qapp):
         pages = {key: QWidget() for key in ("shell", "logcat", "files", "controls")}
         tab.handler = object()
         tab._subtabs = dict(pages)
-        for key, label in (("shell", "Terminal"), ("logcat", "Logcat"), ("files", "Files"),
-                           ("controls", "Device Control")):
+        for key, label in (("shell", "Terminal"), ("logcat", "Logcat"), ("files", "File Transfer"),
+                           ("controls", "Remote Control")):
             tab._add_subtab(pages[key], "", label)
         tab._control_view = types.SimpleNamespace(needed_width=lambda: 760)
         tab._activate_split(["shell", "controls"], Qt.Horizontal)
@@ -444,3 +445,49 @@ def test_split_view_gives_device_control_the_width_it_needs(qapp):
     finally:
         tab.close_session()
         tab.close()
+
+
+def test_the_start_page_follows_every_resize_before_anything_paints(window, qapp):
+    """The start page is placed over the tab widget by hand.  It followed a
+    resize on the next turn of the event loop, so the first frame at the new
+    size showed it at the old one (the card off to one side, for as long as
+    the loop stayed busy).  It follows in the resize itself now: no event is
+    processed between the resize and the check."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QWidget
+
+    welcome, tabs = window.welcome, window.tabs
+    card = welcome.findChild(QWidget, "welcomeCard")
+    for size in ((1240, 800), (1536, 793), (1366, 700), (1920, 1017)):
+        window.resize(*size)
+        window.layout().activate()  # the resize itself, no event loop turn
+        assert welcome.width() == tabs.width(), size
+        assert welcome.geometry().top() == tabs.tabBar().geometry().bottom() + 1
+        middle = card.mapTo(welcome, QPoint(card.width() // 2, 0)).x()
+        # (a scroll bar the old size needed goes on the next turn: half its width)
+        slack = welcome.verticalScrollBar().sizeHint().width() // 2 + 1
+        assert abs(middle - welcome.viewport().width() // 2) <= slack, size
+        qapp.processEvents()
+        middle = card.mapTo(welcome, QPoint(card.width() // 2, 0)).x()
+        assert abs(middle - welcome.viewport().width() // 2) <= 1, size
+    window._toggle_devices(False)  # the tree goes: the page area gets wider
+    window.layout().activate()
+    assert welcome.width() == tabs.width() and not window._sidebar_dock.isVisible()
+
+
+def test_another_session_takes_the_lowest_free_number(window, qapp):
+    """1 + the sessions open: closing "(2)" of three and opening again gave a
+    second "(3)"."""
+    session = {"name": "Pixel", "type": "usb", "serial": "S1"}
+    window._add_device_tab(dict(session), "Pixel")
+    for _ in range(2):
+        window._add_device_tab(dict(session), "Pixel", screenless=True)
+    qapp.processEvents()
+    titles = [window.tabs.tabText(i) for i in range(window.tabs.count())]
+    assert titles == ["Pixel", "Pixel (2)", "Pixel (3)"]
+    window._close_tab(1)
+    qapp.processEvents()
+    window._add_device_tab(dict(session), "Pixel", screenless=True)
+    qapp.processEvents()
+    titles = [window.tabs.tabText(i) for i in range(window.tabs.count())]
+    assert sorted(titles) == ["Pixel", "Pixel (2)", "Pixel (3)"]

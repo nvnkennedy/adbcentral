@@ -1439,8 +1439,8 @@ def test_nested_adb_shell_completes_android_paths(qapp):
     class FakeHandler:
         def shell(self, command, **_kwargs):
             assert "cd '/'" in command
-            assert "'/t'*" in command
-            result = CommandResult(command, 0, "tmp/\n", "", 0.0)
+            assert "p='/'; for f in 't'*" in command
+            result = CommandResult(command, 0, "/tmp/\n", "", 0.0)
             return OperationResult(True, "shell", value=result)
 
     widget = _LocalShellWidget("cmd", serial="V2318", handler=FakeHandler())
@@ -1449,7 +1449,7 @@ def test_nested_adb_shell_completes_android_paths(qapp):
         # The UI-facing provider returns immediately; the worker owns the
         # potentially slow ADB query. Validate its pure query separately.
         completed, options = widget._query_adb_shell_complete("cd /t")
-        assert completed == "cd tmp/"
+        assert completed == "cd /tmp/"
         assert options == []
     finally:
         widget.close_panel()

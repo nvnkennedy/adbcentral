@@ -734,7 +734,7 @@ def _section_tabs(qapp):
     shot.setText("Screenshot")
     row.addWidget(shot)
     tabs.setCornerWidget(corner, Qt.TopRightCorner)
-    for label in ("Terminal", "Logcat", "Files", "Apps"):
+    for label in ("Terminal", "Logcat", "File Transfer", "Apps"):
         tabs.addTab(QWidget(), label)
     tabs.resize(1000, 120)  # wide enough that no header scrolls under the corner
     tabs.show()
@@ -799,8 +799,8 @@ def _overflowing_tabs(qapp):
 
     main = tab_widget("mainTabs", ["IVI head unit", "Pixel 7", "emulator-5554", "R-Car H3"], True)
     page = main.widget(0)
-    inner = tab_widget("deviceTabs", ["Terminal", "Logcat", "Files", "Device Control", "Apps",
-                                      "Phone", "Files 2"])
+    inner = tab_widget("deviceTabs", ["Terminal", "Logcat", "File Transfer", "Remote Control", "Apps",
+                                      "Phone", "Transfer 2"])
     QVBoxLayout(page).addWidget(inner)
     main.resize(360, 160)
     main.show()
@@ -924,7 +924,7 @@ def test_first_and_last_section_tabs_stay_whole_beside_the_scroll_buttons(app_th
     theme.apply_to_app(app_theme, "dark")
     tabs, _corner = _section_tabs(app_theme)
     try:
-        for label in ("Device Control", "Phone", "Files 2"):
+        for label in ("Remote Control", "Phone", "Transfer 2"):
             tabs.addTab(type(tabs.widget(0))(), label)
         bar = tabs.tabBar()
         for width in (1116, 900, 700):

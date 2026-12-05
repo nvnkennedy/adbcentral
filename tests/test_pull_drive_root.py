@@ -107,3 +107,42 @@ def test_what_counts_as_a_drive_root(path, expected):
     if os.name != "nt":
         pytest.skip("Windows paths")
     assert core._in_drive_root(path) is expected
+
+
+def test_a_root_that_takes_no_files_fails_at_once_naming_it(root, monkeypatch):
+    """A standard user may make folders in C:\ but no files: the whole copy
+    went into the folder of its own and only the move out failed, naming that
+    folder.  Now it is asked first, and no adb pull runs."""
+    pull = _Pull()
+    monkeypatch.setattr(core.subprocess, "Popen", pull)
+    real = core.tempfile.mkstemp if hasattr(core, "tempfile") else None
+    import tempfile
+
+    def no_files(*a, **k):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(tempfile, "mkstemp", no_files)
+    with pytest.raises(ADBTransferError) as failed:
+        ADBHandler(ADBConfig(serial="x")).pull("/tmp/pdf_Handler", str(root / "pdf_Handler"))
+    assert f"cannot create files in {root}" in str(failed.value)
+    assert ".adbcentral-pull-" not in str(failed.value)
+    assert pull.targets == [] and os.listdir(root) == []
+    assert real is None or real is not no_files
+
+
+def test_into_the_root_itself_an_error_names_its_files_with_one_separator(root, monkeypatch):
+    monkeypatch.setattr(core.subprocess, "Popen", _Pull(fail="adb: error: no space left"))
+    calls = []
+    real = core.ADBHandler._transfer
+
+    def transfer(self, direction, remote, local, *a, **k):
+        calls.append(local)
+        raise ADBTransferError(f"adb pull failed: cannot write {os.path.join(local, 'big.bin')}")
+
+    monkeypatch.setattr(core.ADBHandler, "_transfer", transfer)
+    with pytest.raises(ADBTransferError) as failed:
+        ADBHandler(ADBConfig(serial="x")).pull("/sdcard/big.bin", str(root))
+    message = str(failed.value)
+    assert message.endswith(os.path.join(str(root), "big.bin"))
+    assert os.sep + os.sep not in message.replace("\\?\\", "")
+    assert real is not transfer

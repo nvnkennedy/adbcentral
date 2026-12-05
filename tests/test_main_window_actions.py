@@ -964,10 +964,10 @@ def test_check_for_updates_hands_adb_and_scrcpy_to_their_window(
 def test_the_window_opens_from_the_tools_menus(qapp, window, tools_window_checks):
     # 1.0.0: the Tools menu and the ADB server's menu (the status bar's chip)
     labels = [a.text() for a in window._tools_menu.actions()]
-    assert "adb & scrcpy (versions, updates)…" in labels
+    assert "adb && scrcpy (versions, updates)…" in labels
     assert not any("Download and reinstall" in label for label in labels)
     menus = [a.text() for a in window._server_menu.actions()]
-    assert "adb & scrcpy (versions, updates)…" in menus
+    assert "adb && scrcpy (versions, updates)…" in menus
     win = window.open_tools_window()
     assert window.open_tools_window() is win and tools_window_checks == [(False, False)]
     win.close()

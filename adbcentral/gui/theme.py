@@ -286,12 +286,16 @@ ANSI_BG = {
 # parts of "130|user@host:/path $" as (colour, bold); red only where it means
 # something: a failed command's exit status and root's "#".
 TERM_PROMPT_COLORS = {
+    # as Linux draws it: the device in bold green, the folder in blue (ls's
+    # folders are yellow, so the two never run together), the $ in the
+    # text's colour.  All in one blue, a listing under it was all blue; all
+    # in grey, the device and the folder were hard to make out.
     "status": (ANSI_FG[91], True),
-    "user": (TERM_PROMPT, False),
-    "host": (TERM_PROMPT, False),
+    "user": (ANSI_FG[32], True),
+    "host": (ANSI_FG[32], True),
     "colon": (ANSI_FG[90], False),
     "path": (TERM_PROMPT, False),
-    "mark": (TERM_PROMPT, False),
+    "mark": (TERM_FG, False),
     "root": (ANSI_FG[91], True),
 }
 
@@ -1192,6 +1196,7 @@ def stylesheet(name: str = "dark") -> str:
        body show the dialog's own fill instead of painting a second slab. */
     QScrollArea#displayWallScroll, QScrollArea#displayWallScroll > QWidget,
     QWidget#displayWallBody {{ background: transparent; border: none; }}
+    QScrollArea#dialogScroll, QScrollArea#dialogScroll > QWidget, QWidget#dialogBody,
     QScrollArea#settingsPageScroll, QScrollArea#settingsPageScroll > QWidget,
     QWidget#settingsPageBody {{ background: transparent; border: none; }}
     QLabel#sidebarSection {{
@@ -1337,6 +1342,7 @@ def stylesheet(name: str = "dark") -> str:
     QFrame#pageBarRule {{ background: {c["border"]}; border: none; margin: 0 8px; }}
     QScrollArea#pageBarScroll, QScrollArea#pageBarScroll > QWidget, QWidget#pageBarList {{
         background: transparent; border: none; }}
+    QScrollArea#pageBarScroll QScrollBar:vertical {{ width: 6px; margin: 0; }}
     QToolButton#pageButton {{ background: transparent; color: {c["dim"]}; border: none;
         border-left: 3px solid transparent; border-radius: 7px; padding: 3px 0 2px 0;
         font-size: 8pt; font-weight: 600; }}
@@ -1373,6 +1379,9 @@ def stylesheet(name: str = "dark") -> str:
     QWidget#controlsPanel QLabel#cardTitle {{ padding: 0px; }}
     /* Screen options popover: the menu's raised surface, fields included. */
     QWidget#screenOptions {{ background: {c["raised"]}; }}
+    QScrollArea#screenOptionsScroll, QScrollArea#screenOptionsScroll > QWidget,
+    QScrollArea#sessionTreeScroll, QScrollArea#sessionTreeScroll > QWidget
+        {{ background: transparent; border: none; }}
     QWidget#screenOptions QComboBox {{ background: {c["raised"]}; }}
     QWidget#screenOptions QLabel#mutedHint {{ padding-left: 22px; }}
     QLabel#screenOptionsTitle {{ color: {c["accent_text"]}; font-weight: 700; font-size: 11pt; }}

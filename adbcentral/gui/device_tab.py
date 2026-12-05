@@ -16,7 +16,7 @@ from PySide6.QtCore import QThread, Signal, Qt, QEvent, QSize, QTimer
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
                                QFileDialog, QMenu, QToolButton, QMessageBox, QSplitter,
                                QStackedWidget, QDialog, QDialogButtonBox, QComboBox, QFormLayout,
-                               QFrame, QSizePolicy, QTabBar)
+                               QFrame, QTabBar)
 
 from ..config import ADBConfig
 from ..core import ADBHandler
@@ -54,8 +54,8 @@ from ..results import strip_ansi
 # offered, so the four-pane grid had exactly four choices: no choice at all.
 _SPLIT_VIEW_META = {
     "shell": ("⌨", "Terminal"),
-    "controls": ("🎛", "Device Control"),
-    "files": ("📁", "Files"),
+    "controls": ("🎛", "Remote Control"),
+    "files": ("📁", "File Transfer"),
     "logcat": ("📜", "Logcat"),
     "apps": ("📦", "Apps"),
     "phone": ("📞", "Phone"),
@@ -76,8 +76,8 @@ def _files_tab_number(key: str) -> int:
 _SECTION_ICONS = {
     "Terminal": ("terminal", "teal"),
     "Logcat": ("logcat", "amber"),
-    "Files": ("folder", "blue"),
-    "Device Control": ("screen-control", "purple"),
+    "File Transfer": ("folder", "blue"),
+    "Remote Control": ("screen-control", "purple"),
     "Apps": ("apps", "orange"),
     "Phone": ("phone", "green"),
     "IVI Displays": ("car", "pink"),
@@ -932,14 +932,6 @@ class _TerminalWidgetBase(QWidget):
     access_refused = Signal(str)
     ACCESS_NOTICE_S = 60.0
 
-    _BIN_DIRS = (
-        "/system/bin",
-        "/system/xbin",
-        "/vendor/bin",
-        "/apex/com.android.runtime/bin",
-        "/apex/com.android.art/bin",
-    )
-
     def __init__(self, handler=None, parent=None):
         super().__init__(parent)
         self.handler = handler
@@ -1001,6 +993,12 @@ class _TerminalWidgetBase(QWidget):
         copy.setProperty("role", "ghost")
         copy.clicked.connect(lambda: self.term.copy())
 
+        copy_all = QPushButton("Copy all")
+        copy_all.setProperty("role", "ghost")
+        copy_all.setToolTip("the whole history of this terminal, not only what is on screen")
+        copy_all.clicked.connect(self._copy_all_output)
+        self.btn_copy_all = copy_all
+
         save = QPushButton("Save…")
         save.setProperty("role", "ghost")
         save.clicked.connect(lambda: self.term._save_output())
@@ -1052,6 +1050,7 @@ class _TerminalWidgetBase(QWidget):
         stop.setIcon(icons.icon("stop", "on-danger"))
         for button, glyph, tone in (
             (copy, "copy", "blue"),
+            (copy_all, "copy-all", "blue"),
             (paste, "paste", "blue"),
             (save, "save", "teal"),
             (clr, "eraser", "amber"),
@@ -1063,7 +1062,7 @@ class _TerminalWidgetBase(QWidget):
         # The less used ones are icons (their name in the tooltip and as their
         # accessible name), so the row fits on one line and the terminal
         # keeps the height.
-        for button in (copy, paste, save, clr, restart_shell, restart_adb):
+        for button in (copy, copy_all, paste, save, clr, restart_shell, restart_adb):
             icon_only(button)
 
         # ShellPanel fills this with its Android / PowerShell / CMD switcher, so
@@ -1071,7 +1070,7 @@ class _TerminalWidgetBase(QWidget):
         self._switcher_row = QHBoxLayout()
         self._switcher_row.setSpacing(2)
         row.addLayout(self._switcher_row)
-        for widget in (stop, separator(), copy, paste, save, clr, separator(),
+        for widget in (stop, separator(), copy, copy_all, paste, save, clr, separator(),
                        latest, font_down, font_size, font_up, separator()):
             row.addWidget(widget)
         row.addWidget(restart_shell)
@@ -1118,6 +1117,37 @@ class _TerminalWidgetBase(QWidget):
         self.term.bump_font(delta)
         self._sync_font_size()
 
+    def _copy_all_output(self) -> None:
+        """Copy all: the terminal's whole history to the clipboard, the part
+        kept on disk too (as Save writes it), not only what is on screen."""
+        from PySide6.QtWidgets import QApplication
+
+        from . import fileutil
+
+        size = self.term._sb.history_bytes()
+        if size > _COPY_ALL_MAX_BYTES:
+            # hours of logcat: built here, on the window's thread, it froze the
+            # window and took gigabytes; Save writes it from a worker
+            save = getattr(self.term, "_save_output", None)
+            fileutil.activity_toast(
+                self.window(), "This history is too big for the clipboard",
+                detail=f"{size / 2 ** 20:,.0f} MB: Save keeps all of it", level="warning",
+                action_text="Save…" if callable(save) else "", action=save)
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            text = self.term._sb.full_text()
+        except Exception as exc:  # (the history writer did not finish, a disk error)
+            QApplication.restoreOverrideCursor()
+            fileutil.activity_toast(self.window(), f"Could not copy the history: {exc}",
+                                    level="error")
+            return
+        QApplication.clipboard().setText(text)
+        QApplication.restoreOverrideCursor()
+        lines = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+        fileutil.activity_toast(self.window(), f"Copied all {lines:,} lines of this terminal",
+                                level="ok")
+
     def _start_async_completion(self, line, query):
         """Schedule an Android completion query and return to Qt's event loop."""
         from .qtutil import thread_running
@@ -1153,7 +1183,8 @@ class _TerminalWidgetBase(QWidget):
 
     def _query_android_completion(self, line: str, cwd: str):
         """Complete the word being typed on an Android shell line, read as the
-        device's shell reads it: a command, or a path relative to *cwd*."""
+        device's shell reads it: a command, or a path relative to *cwd* (only
+        folders after ``cd``, as bash completes it)."""
         handler = self.handler
         if not line or not line.strip() or handler is None:
             return None, []
@@ -1165,59 +1196,98 @@ class _TerminalWidgetBase(QWidget):
             shell = gate.wrap(handler.shell) if gate is not None else handler.shell
             if word.command and "/" not in word.text:
                 return self._complete_android_command(shell, line, word, cwd)
-            return self._complete_android_path(shell, line, word, cwd)
+            folders_only = _shell_command_of(line) in _SHELL_FOLDER_COMMANDS
+            return self._complete_android_path(shell, line, word, cwd, folders_only=folders_only)
         except Exception:
             return None, []
 
     def _complete_android_command(self, shell, line: str, word, cwd: str = ""):
-        """Commands in the bin folders, the shell's own built-ins, and the
-        programs (files it may run) in *cwd*, offered as ``./name``."""
-        globs = " ".join(f"{path}/{_shell_literal(word.text)}*" for path in self._BIN_DIRS)
-        here = ""
+        """A first word: the programs in the folders of the device's own
+        ``$PATH`` and its shell's built-ins, and everything in *cwd*: the
+        folders (``name/``: Tab goes on into them), the programs as ``./name``
+        (the shell runs one there only so) and the other files by their name
+        (bash leaves those out; here ``re`` + Tab shows ``requirements.txt``
+        beside ``readlink``)."""
+        pattern = _shell_literal(word.text) + "*"
+        # the device's own PATH, folder by folder (a relative entry left out)
+        script = ('(IFS=:; for d in $PATH; do case "$d" in /*) ;; *) continue ;; esac; '
+                  f'for f in "$d"/{pattern}; do '
+                  f'[ -f "$f" ] && [ -x "$f" ] && {_SHELL_PRINT} "$f"; done; done)')
         if cwd:
-            pattern = _shell_literal(word.text) + "*"
-            here = (f"; cd {_shell_literal(cwd)} 2>/dev/null && for f in {pattern}; do "
-                    f"[ -f \"$f\" ] && [ -x \"$f\" ] && echo \"./$f\"; done")
-        result = shell(f"ls -d {globs} 2>/dev/null{here}", timeout=1.5, safe=True)
+            script += (f"; cd {_shell_literal(cwd)} 2>/dev/null && for f in {pattern}; do "
+                       f'[ -e "$f" ] || [ -L "$f" ] || continue; '
+                       f'if [ -d "$f" ]; then {_SHELL_PRINT} "$f/"; '
+                       f'elif [ -f "$f" ] && [ -x "$f" ]; then {_SHELL_PRINT} "./$f"; '
+                       f'else {_SHELL_PRINT} "$f"; fi; done')
+        result = shell(script, timeout=_TAB_TIMEOUT_S, safe=True)
         if not isinstance(result, OperationResult) or not result.success:
             return None, []
-        commands, programs = set(), set()
+        commands, programs, folders, files = set(), set(), set(), set()
         for entry in result.value.text.split("\n"):
             entry = entry.rstrip("\r")
-            if entry.startswith("./"):  # (a program here; commands come as /system/bin/...)
+            if not entry:
+                continue
+            if entry.startswith("./"):  # a program here
                 programs.add(entry)
-            elif entry.strip():
-                commands.update(os.path.basename(p) for p in entry.split())
+            elif entry.startswith("/"):  # a program in a PATH folder: its name
+                name = entry.rsplit("/", 1)[-1]
+                if name:
+                    commands.add(name)
+            elif entry.endswith("/"):  # a folder here, spaces and all
+                folders.add(entry)
+            else:  # any other file here (requirements.txt): offered too
+                files.add(entry)
         commands |= {name for name in _SHELL_BUILTINS if name.startswith(word.text)}
-        names = sorted(commands) + sorted(programs)
+        names = sorted(commands) + sorted(folders) + sorted(programs) + sorted(files)
         if not names:
             return None, []
         head = line[:word.start]
+
+        def written(name):
+            if name in programs or name in files:
+                return _word_for_line(name, word.quote, closed=True)
+            if name in folders:  # (open: the name goes on into the folder)
+                return _word_for_line(name, word.quote, closed=False)
+            return name
+
+        def kind(name):
+            if name in programs:
+                return "exec"
+            return "dir" if name in folders else "file" if name in files else ""
+
         if len(names) == 1:
             only = names[0]
-            if only in programs:
-                return head + _word_for_line(only, word.quote, closed=True) + " ", []
-            return head + only + " ", []
-        prefix = os.path.commonprefix(sorted(commands)) if commands else ""
-        if not commands:  # only programs here: complete after the ./
-            prefix = "./" + os.path.commonprefix([p[2:] for p in programs])
+            return head + written(only) + ("" if only in folders else " "), []
+        # what Tab writes at once: what every name shares, a program's
+        # without its ./ (pdf_Handler.exe and pdf_Handler.py: pdf_Handler.,
+        # where the .py alone was written); only programs: after the ./
+        prefix = os.path.commonprefix(
+            sorted(commands | folders | files | {p[2:] for p in programs}))
+        if programs and not (commands or folders or files):
+            prefix = "./" + prefix
         return (
-            head + prefix if len(prefix) > len(word.text) else None,
-            [Completion(_word_for_line(name, word.quote, closed=True) if name in programs else name,
-                        name, word.start, "exec" if name in programs else "")
-             for name in names],
+            head + _word_for_line(prefix, word.quote, closed=False)
+            if len(prefix) > len(word.text) else None,
+            [Completion(written(name), name, word.start, kind(name)) for name in names],
         )
 
-    def _complete_android_path(self, shell, line: str, word, cwd: str):
+    def _complete_android_path(self, shell, line: str, word, cwd: str, *,
+                               folders_only: bool = False):
         """Files and folders; on the line they are written so the shell reads
-        them back as one word, and the list shows only their last part."""
-        # -F marks what each entry is: dir/, program*, link@, fifo|, socket=
-        result = shell(
-            f"cd {_shell_literal(cwd)} 2>/dev/null; "
-            f"ls -dF {_shell_literal(word.text)}* 2>/dev/null",
-            timeout=1.5,
-            safe=True,
-        )
+        them back as one word, and the list shows only their last part.
+
+        The device's shell lists them from the folder the typed path names
+        (``/sys/``, ``../``, ``~/``: it goes there itself, so ``~`` is its own
+        home), each marked as ``ls -F`` marks it, except that a link to a
+        folder ends in ``/`` as a shell completes it (``/sdcard`` is one)."""
+        text = word.text
+        cut = text.rfind("/") + 1
+        folder, base = text[:cut], text[cut:]
+        script = f"cd {_shell_literal(cwd)} 2>/dev/null; "
+        if folder:
+            script += f"cd {_shell_folder(folder)} 2>/dev/null || exit 0; "
+        script += f"p={_shell_literal(folder)}; " + _marked_entries(_shell_literal(base) + "*", "$p")
+        result = shell(script, timeout=_TAB_TIMEOUT_S, safe=True)
         if not isinstance(result, OperationResult) or not result.success:
             return None, []
         entries, programs, links = [], set(), set()
@@ -1233,6 +1303,8 @@ class _TerminalWidgetBase(QWidget):
                 links.add(entry)
             elif entry[-1:] in ("|", "="):
                 entry = entry[:-1]
+            if folders_only and not entry.endswith("/"):
+                continue
             entries.append(entry)
         if not entries:
             return None, []
@@ -1247,7 +1319,9 @@ class _TerminalWidgetBase(QWidget):
             return "exec" if entry in programs else "link" if entry in links else "file"
 
         if len(entries) == 1:
-            return head + written(entries[0]), []
+            only = entries[0]
+            # a file is done (bash: a space after it), a folder goes on
+            return head + written(only) + ("" if only.endswith("/") else " "), []
         prefix = os.path.commonprefix(entries)
         return (
             head + written(prefix, whole=False) if len(prefix) > len(word.text) else None,
@@ -1306,16 +1380,30 @@ def _last_shell_word(line: str) -> _ShellWord:
     an escaped or quoted space is part of a word, and ``;``, ``|`` or ``&&``
     end a command although no space need surround them.  A line that ends in
     a separator ends in an empty word."""
+    return _scan_shell_line(line)[0]
+
+
+def _shell_command_of(line: str) -> str:
+    """The command the word being typed at the end of *line* belongs to
+    (``cd`` for ``ls; cd /sd``), or "" while that word is the command."""
+    return _scan_shell_line(line)[1]
+
+
+def _scan_shell_line(line: str):
+    """``(the last word, its command)``: see :func:`_last_shell_word`."""
     start, text, quote = None, [], None
     at_command, after_redirect = True, False
+    command = ""
 
     def end_word():
-        nonlocal start, text, at_command, after_redirect
+        nonlocal start, text, at_command, after_redirect, command
         if start is None:
             return
         if after_redirect:
             after_redirect = False
         elif not re.match(r"[A-Za-z_]\w*=", "".join(text)):  # FOO=1 cmd: cmd is the command
+            if at_command:
+                command = "".join(text)
             at_command = False
         start, text = None, []
 
@@ -1334,7 +1422,7 @@ def _last_shell_word(line: str) -> _ShellWord:
         elif ch.isspace() or ch in _SHELL_COMMAND_ENDS or ch in _SHELL_REDIRECTS:
             end_word()
             if ch in _SHELL_COMMAND_ENDS:
-                at_command, after_redirect = True, False
+                at_command, after_redirect, command = True, False, ""
             elif ch in _SHELL_REDIRECTS:
                 after_redirect = True
         else:
@@ -1348,17 +1436,89 @@ def _last_shell_word(line: str) -> _ShellWord:
                 text.append(ch)
         index += 1
     word = "".join(text)
+    is_command = at_command and not after_redirect and "/" not in word
     return _ShellWord(
         len(line) if start is None else start,
         word,
-        at_command and not after_redirect and "/" not in word,
+        is_command,
         quote,
-    )
+    ), ("" if at_command else command)
 
 
 def _shell_literal(value: str) -> str:
     """*value* in single quotes: the shell takes every character as it is."""
     return "'" + value.replace("'", "'\\''") + "'"
+
+
+# One line out, whatever the name holds (echo may read a backslash or a "-n").
+_SHELL_PRINT = "printf '%s\\n'"
+# Copy all copies a history up to this big; a bigger one is for Save.
+_COPY_ALL_MAX_BYTES = 64 * 2 ** 20
+# How long Tab waits for the device's answer.  It was 1.5 s: on a busy PC or
+# a slow link the answer came later, Tab did nothing, and only a third press
+# got one.  (It never holds the line: Tab runs on a thread of its own.)
+_TAB_TIMEOUT_S = 5.0
+
+
+def _android_ls_function(colour: str) -> str:
+    """A shell function ``ls`` for the device's terminal: ls in colour, laid
+    out as the device's ls lays it out on a terminal (in columns, odd names
+    escaped, unless an option asks otherwise), through a pipe, ``ls --color``
+    and a listing piped on (``ls | grep``) left as they are.  *colour* is
+    the option that paints through a pipe on that device.
+
+    In the listing only what runs stands out, in green: a program (toybox's
+    own green, for a file that may run) and a script or program by its name
+    (``.sh``, ``.exe``, ``.py``…, runnable or not); a broken link stays red.
+    Folders, links and device files are in the text's colour: toybox paints
+    them bold blue, cyan and yellow, and with the prompt in colour a listing
+    was all colour.  A device without sed lists in toybox's colours."""
+    names = "sh|bash|exe|bat|cmd|ps1|py"
+    by_name = (f"s/(^|[[:space:]])([^[:space:]$_e$_k]+\\.({names}))([[:space:]]|$)/"
+               "\\1$_e[32m\\2$_e[0m\\4/g;")
+    recolour = (
+        'sed -E "'
+        # green and red kept (marked), every other colour dropped, then back
+        "s/$_e\\[0*1;32m/${_k}G/g;s/$_e\\[0*32m/${_k}G/g;s/$_e\\[0*1;31m/${_k}R/g;"
+        "s/$_e\\[[0-9;]*[1-9][0-9;]*m//g;"
+        "s/${_k}G/$_e[32m/g;s/${_k}R/$_e[31m/g;"
+        + by_name + by_name  # (twice: names side by side share the space between)
+        + '"'
+    )
+    listing = f"command ls $_tc $_tb {colour} \"$@\""
+    return (
+        "ls() { [ -t 1 ] || { command ls \"$@\"; return; }; local _tc=-C _tb=-b _ta _e _k; "
+        "for _ta; do case $_ta in --) break;; --color*) command ls \"$@\"; return;; "
+        "--show-control-chars) _tb=;; --full-time) _tc=;; --*) ;; -*[lnog1xm]*) _tc=;; esac; done; "
+        "_e=$(printf '\\033'); _k=$(printf '\\001'); "
+        f"if command -v sed >/dev/null 2>&1; then (set -o pipefail; {listing} | {recolour}); "
+        f"else (set -o pipefail; {listing} | cat); fi; }}"
+    )
+# Commands whose argument is a folder: Tab offers folders only after them.
+_SHELL_FOLDER_COMMANDS = frozenset(("cd", "chdir", "pushd", "rmdir"))
+
+
+def _shell_folder(folder: str) -> str:
+    """The typed *folder* (``/sys/``, ``../``, ``~/Dow``…) as a word for ``cd``:
+    taken as it is, but a leading ``~`` left to the shell (its own home)."""
+    if folder == "~" or folder.startswith("~/"):
+        rest = folder[2:]
+        return "~/" + (_shell_literal(rest) if rest else "")
+    return _shell_literal(folder)
+
+
+def _marked_entries(pattern: str, prefix: str = "") -> str:
+    """Shell code that prints what the glob *pattern* matches, one a line,
+    marked as ``ls -F`` marks it (a folder ``/``, a link ``@``, a program
+    ``*``), except that a link to a folder ends in ``/``: a shell completes it
+    as the folder it is.  *prefix* (a shell expansion, e.g. ``$p``) goes
+    before each name."""
+    out = f'{_SHELL_PRINT} "{prefix}$f'
+    return (f'for f in {pattern}; do [ -e "$f" ] || [ -L "$f" ] || continue; '
+            f'if [ -d "$f" ]; then {out}/"; '
+            f'elif [ -L "$f" ]; then {out}@"; '
+            f'elif [ -f "$f" ] && [ -x "$f" ]; then {out}*"; '
+            f'else {out}"; fi; done')
 
 
 def _word_for_line(text: str, quote: str = None, *, closed: bool = False) -> str:
@@ -1443,6 +1603,91 @@ def _adb_invocation(words):
     if index >= len(words):
         return None
     return options, index
+
+
+# Commands whose argument is a folder (PowerShell's names and aliases too):
+# Tab offers folders only after them.
+_WINDOWS_FOLDER_COMMANDS = frozenset((
+    "cd", "chdir", "pushd", "rd", "rmdir", "set-location", "sl", "push-location"))
+# What makes a name need quotes on a PowerShell or CMD line.
+_WINDOWS_QUOTE_CHARS = frozenset(" &()^;,='$`{}@#")
+
+
+_TRAILING_BLANKS = re.compile(rb"[ \t]+(?=\r?\n)")
+_LINE_BREAK = re.compile(rb"(\r?\n)")
+
+
+def _tidy_shell_output(data: bytes, run: int):
+    """PowerShell's and CMD's output as it reads best in the terminal: no
+    spaces at the end of a line (PowerShell pads a table's rows to the
+    window's width, 113 spaces and more) and no more than one blank line in
+    a row (Windows PowerShell puts two before and two after a folder's
+    listing; PowerShell 7 one).  *run*: the line breaks in a row just before
+    *data* (1 after a command was typed: the line it was typed on ended).
+    Returns ``(the output, run)``."""
+    data = _TRAILING_BLANKS.sub(b"", data)
+    out = []
+    for piece in _LINE_BREAK.split(data):
+        if piece in (b"\n", b"\r\n"):
+            run += 1
+            if run <= 2:
+                out.append(piece)
+        elif piece:
+            run = 0
+            out.append(piece)
+    return b"".join(out), run
+
+
+def _windows_shell_word(line: str, powershell: bool):
+    """``(start, text, at_command, command)`` of the word being typed at the
+    end of a PowerShell or CMD *line*, read as that shell reads it: quotes
+    (PowerShell's ' and ", CMD's ") hold spaces, and a separator (PowerShell
+    ``; | && || & ( {``, CMD ``& && | || (``) starts a command again, spaces
+    around it or not.  *text* is the word without its quotes; *at_command*,
+    whether it names the command; *command*, the command it belongs to (""
+    while it is the command)."""
+    quotes = "'\"" if powershell else '"'
+    ends = ";|&({" if powershell else "&|("
+    start, text, quote = None, [], None
+    at_command, command = True, ""
+    for index, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                text.append(ch)
+            continue
+        if ch.isspace() or ch in ends:
+            if start is not None:
+                if at_command:
+                    command, at_command = "".join(text), False
+                start, text = None, []
+            if ch in ends:
+                at_command, command = True, ""
+            continue
+        if start is None:
+            start = index
+        if ch in quotes:
+            quote = ch
+        else:
+            text.append(ch)
+    return (len(line) if start is None else start), "".join(text), at_command, command
+
+
+def _is_windows_path_word(text: str) -> bool:
+    """Whether a typed first word is a path (``.\\tool``, ``..\\bin\\x``,
+    ``C:\\x``, ``\\\\server\\x``) rather than a command name."""
+    return ("\\" in text or "/" in text or text.startswith(".")
+            or (len(text) >= 2 and text[1] == ":"))
+
+
+def _common_prefix_nocase(names) -> str:
+    """What all *names* start with, letter case aside (Windows names), in the
+    case of the first."""
+    names = list(names)
+    if not names:
+        return ""
+    return names[0][:len(os.path.commonprefix([n.lower() for n in names]))]
 
 
 def _last_argument(line: str):
@@ -1639,19 +1884,126 @@ class _LocalShellWidget(_TerminalWidgetBase):
         "--turn-screen-off", "--display", "--list-displays", "--select-usb",
         "--tcpip", "--audio", "--no-audio", "--camera-id", "--window-title",
     )
+    # CMD's own commands (cmd.exe has no file for them); everything else it
+    # runs is found on its PATH
     _CMD_BUILTINS = (
-        "dir", "cd", "cls", "copy", "del", "move", "ren", "type", "echo",
-        "set", "help", "exit", "mkdir", "rmdir", "where", "systeminfo",
-        "tasklist", "taskkill", "netstat", "ipconfig", "ping", "tracert",
-        "reg", "powershell", "cmd", "adb", "scrcpy", "fastboot", "git",
-        "python", "pip",
+        "assoc", "break", "call", "cd", "chdir", "cls", "color", "copy", "date", "del",
+        "dir", "echo", "endlocal", "erase", "exit", "for", "ftype", "goto", "if", "md",
+        "mkdir", "mklink", "move", "path", "pause", "popd", "prompt", "pushd", "rd",
+        "rem", "ren", "rename", "rmdir", "set", "setlocal", "shift", "start", "time",
+        "title", "type", "ver", "verify", "vol",
     )
+    # PowerShell's common commands: Tab offers these on an empty line, and until
+    # PowerShell itself has said which it has (_powershell_commands)
     _PS_BUILTINS = (
         "Get-ChildItem", "Set-Location", "Get-Process", "Get-Service",
         "Clear-Host", "Get-Content", "Get-Help", "Get-Command", "ls", "cd",
         "cat", "ps", "pwd", "clear", "echo", "cp", "mv", "rm", "mkdir",
-        "adb", "scrcpy", "fastboot", "git", "python", "pip",
     )
+    _PS_COMMANDS = None  # what PowerShell has (Get-Command), asked once per process
+    _PS_COMMANDS_ASKED = False
+
+    @classmethod
+    def _powershell_commands(cls):
+        """The cmdlets, functions and aliases this PC's Windows PowerShell has:
+        asked of PowerShell itself once, in the background (it takes a few
+        seconds); until it has answered, the common ones."""
+        if cls._PS_COMMANDS is not None:
+            return cls._PS_COMMANDS
+        if not cls._PS_COMMANDS_ASKED:
+            cls._PS_COMMANDS_ASKED = True
+            threading.Thread(target=cls._ask_powershell_commands, daemon=True,
+                             name="ADBCentral-powershell-commands").start()
+        return frozenset(cls._PS_BUILTINS)
+
+    @classmethod
+    def _ask_powershell_commands(cls) -> None:
+        import subprocess
+        import tempfile
+
+        root = os.environ.get("SystemRoot") or r"C:\Windows"
+        exe = os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        try:
+            result = subprocess.run(
+                [exe if os.path.isfile(exe) else "powershell.exe", "-NoLogo", "-NoProfile",
+                 "-NonInteractive", "-Command",
+                 "Get-Command -CommandType Alias,Function,Cmdlet -ErrorAction SilentlyContinue"
+                 " | ForEach-Object Name"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                cwd=tempfile.gettempdir(),  # (whatever it writes, never into the app's folder)
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            names = {name.strip() for name in result.stdout.splitlines() if name.strip()}
+        except Exception:
+            return  # (the common ones stay)
+        if names:
+            cls._PS_COMMANDS = frozenset(names | set(cls._PS_BUILTINS))
+
+    def _local_command_complete(self, line: str, start: int, text: str, cwd: str, env=None):
+        """The command being typed at *start*, as PowerShell or CMD completes
+        a first word: the shell's own commands, those on its PATH, and what is
+        in the current folder.  A folder there comes as ``name\\`` (Tab goes on
+        into it), a file by its whole name; PowerShell writes both as
+        ``.\\name``, as it runs nothing from the current folder without it."""
+        powershell = self.shell_type == "powershell"
+        typed = text.lower()
+        source = os.environ if env is None else env
+        pathext = next((v for k, v in source.items() if k.upper() == "PATHEXT"), "")
+        runnable = {e.lower() for e in (pathext or ".COM;.EXE;.BAT;.CMD").split(";") if e}
+        if powershell:
+            runnable.add(".ps1")
+        found = {}  # lower-case written form -> (written, shown, kind)
+
+        def add(written, shown, kind):
+            found.setdefault(written.lower(), (written, shown, kind))
+
+        for name in sorted(self._powershell_commands() if powershell else self._CMD_BUILTINS):
+            if name.lower().startswith(typed):
+                add(name, name, "")
+        for name in sorted(self._get_path_commands(env)):
+            if name.startswith(typed):
+                add(name, name, "")
+        here = []
+        if cwd and os.path.isdir(cwd):
+            try:
+                with os.scandir(cwd) as entries:
+                    for entry in entries:
+                        if not entry.name.lower().startswith(typed):
+                            continue
+                        try:
+                            folder = entry.is_dir()
+                        except OSError:
+                            folder = False
+                        ext = os.path.splitext(entry.name)[1].lower()
+                        kind = "dir" if folder else "exec" if ext in runnable else "file"
+                        here.append((entry.name, kind))
+            except OSError:
+                pass
+        for name, kind in sorted(here, key=lambda e: (e[1] != "dir", e[0].lower())):
+            path = (".\\" if powershell else "") + name
+            if any(ch in name for ch in _WINDOWS_QUOTE_CHARS):
+                written = f'"{path}"'  # (a folder's \\ left off inside the quotes)
+            else:
+                written = path + ("\\" if kind == "dir" else "")
+            add(written, name + ("\\" if kind == "dir" else ""), kind)
+        if not found:
+            return None, []
+        options = list(found.values())
+        head = line[:start]
+        if len(options) == 1:
+            written, _shown, kind = options[0]
+            open_folder = kind == "dir" and written.endswith("\\")
+            return head + written + ("" if open_folder else " "), []
+        # what Tab writes at once: what the names that start with the typed
+        # word share (a .\ name does not, so it counts only on its own)
+        plain = [w for w, _s, _k in options if w.lower().startswith(typed)]
+        if plain:
+            prefix = _common_prefix_nocase(plain)
+        else:
+            prefix = ".\\" + _common_prefix_nocase([w[2:] for w, _s, _k in options])
+        return (
+            head + prefix if len(prefix) > len(text) else None,
+            [Completion(written, shown, start, kind) for written, shown, kind in options],
+        )
 
     _PATH_CACHE: set[str] = set()
     _PATH_CACHE_TIME: float = 0.0
@@ -1725,53 +2077,14 @@ class _LocalShellWidget(_TerminalWidgetBase):
             return None, sorted(builtins)
 
         first = tokens[0].lower()
+        powershell = self.shell_type == "powershell"
+        word_start, word_text, at_command, command = _windows_shell_word(line, powershell)
 
-        # 1. Command completion (completing the first token).  A token that is
-        # already a path (``.\tool``, ``..\bin\x``, ``C:\...``) is completed as
-        # a path below, so ``.\to<Tab>`` finds ``.\tool.exe``.
-        first_tok = tokens[0]
-        is_path_token = (
-            "\\" in first_tok or "/" in first_tok or first_tok.startswith(".")
-            or (len(first_tok) >= 2 and first_tok[1] == ":")
-        )
-        if len(tokens) == 1 and not trailing_space and not is_path_token:
-            prefix = first_tok.lower()
-            matches = {c for c in builtins if c.lower().startswith(prefix)}
-
-            # Look in the shell's own PATH (cached)
-            path_cmds = self._get_path_commands(env)
-            for cmd_name in path_cmds:
-                if cmd_name.startswith(prefix):
-                    matches.add(cmd_name)
-
-            # Look in current working directory
-            if os.path.isdir(cwd):
-                try:
-                    pathext = tuple(e.lower() for e in os.environ.get("PATHEXT", ".exe;.bat;.cmd;.ps1").split(";") if e)
-                    if self.shell_type == "powershell":
-                        pathext += (".ps1",)
-                    with os.scandir(cwd) as it:
-                        for entry in it:
-                            if entry.name.lower().startswith(prefix) and entry.is_file():
-                                base, ext = os.path.splitext(entry.name)
-                                if ext.lower() in pathext:
-                                    # PowerShell never runs a bare name from the
-                                    # current folder ("...does exist in the current
-                                    # location"); offer the runnable .\ form there.
-                                    matches.add(
-                                        ".\\" + entry.name if self.shell_type == "powershell" else base
-                                    )
-                except Exception:
-                    pass
-
-            sorted_matches = sorted(matches, key=lambda x: (len(x), x.lower()))
-            if len(sorted_matches) == 1:
-                return sorted_matches[0] + " ", []
-            elif sorted_matches:
-                c_pref = os.path.commonprefix(sorted_matches)
-                if len(c_pref) > len(prefix):
-                    return c_pref, sorted_matches
-            return None, sorted_matches
+        # 1. A command: the first word, or the first after ; | && (…).  A
+        # word that is already a path (``.\tool``, ``..\bin\x``, ``C:\...``)
+        # is completed as a path below, so ``.\to<Tab>`` finds ``.\tool.exe``.
+        if at_command and word_text and not _is_windows_path_word(word_text):
+            return self._local_command_complete(line, word_start, word_text, cwd, env)
 
         # 2. Subcommand completion for adb
         if first == "adb":
@@ -1816,11 +2129,11 @@ class _LocalShellWidget(_TerminalWidgetBase):
         # 5. Directory / file path completion.  The argument may be quoted
         # anywhere (completion itself quotes names with spaces): `cd "My
         # Folder"\su` is `My Folder\su`, and it is replaced from where it starts.
-        dirs_only = first in ("cd", "chdir", "pushd", "set-location")
-        arg_start, prefix = _last_argument(line)
-        prefix = prefix.strip("'")
+        dirs_only = command.lower() in _WINDOWS_FOLDER_COMMANDS
+        arg_start, prefix = word_start, word_text
         if (
-            prefix and line.endswith('"') and not prefix.endswith(("\\", "/"))
+            prefix and line.endswith(('"', "'") if powershell else '"')
+            and not prefix.endswith(("\\", "/"))
             and os.path.isdir(prefix if os.path.isabs(prefix) else os.path.join(cwd, prefix))
         ):
             # a folder completion closed with its quote: Tab goes into it
@@ -1968,7 +2281,7 @@ class _LocalShellWidget(_TerminalWidgetBase):
         self._prompt_tail = ""
         self._clear_adb_interrupt()
         self.term._cwd = self._adb_shell_cwd
-        self.term.set_completion_fn(self._adb_shell_complete)
+        self.term.set_completion_fn(self._adb_shell_complete, bash=True)  # (Tab as the device's shell has it)
         self.term.set_shell_at_prompt(None)
         # until the device prompt shows, a line typed is echoed after it
         self.term.set_typing_ahead(True)
@@ -2216,6 +2529,10 @@ class _LocalShellWidget(_TerminalWidgetBase):
             self.term.feed(data[:end])
             self.term.end_screen()
             data = data[end:]
+        if not self._in_adb_shell:  # (a device's own output stays as it is)
+            data, self._nl_run = _tidy_shell_output(data, getattr(self, "_nl_run", 0))
+            if not data:
+                return
         self.term.feed(data)
         if self._prompt_to_mark:
             self._prompt_to_mark = False
@@ -2406,6 +2723,7 @@ class _LocalShellWidget(_TerminalWidgetBase):
             return
         adbd_restart = None
         self._break_drawn_at = 0.0
+        self._nl_run = 1  # the line it was typed on has ended (see _tidy_shell_output)
         if self._stop_pending and self._stop_heard:
             # input for a program that answered Stop's Ctrl+C and runs on (a
             # REPL): that Stop is over, and the next one starts with Ctrl+C
@@ -3332,9 +3650,10 @@ class _AndroidShellWidget(_TerminalWidgetBase):
     switches mksh's line editor off (adb gives the terminal no size, so the
     editor scrolled every line longer than 80 columns sideways and garbled
     its echo), gives the terminal this view's size and reports the
-    terminal's name; nothing is shown until it ran.  Output stays in the
-    terminal's own colours (``ls`` and ``grep`` are not made to colour it):
-    the console colours the words that say what happened.
+    terminal's name; nothing is shown until it ran.  ``ls`` colours its
+    listing as on Linux where the device's ls can (see ``_LS_COLOURS``);
+    other output keeps its own colours, and the console colours the words
+    that say what happened.
     The console keeps its cooked mode: one Enter sends one line (a LF), the
     device's echo of it is hidden, and the device prompt tells when the shell
     is ready (for the next pasted line, a Ctrl+C that was answered, the
@@ -3350,6 +3669,25 @@ class _AndroidShellWidget(_TerminalWidgetBase):
     # printed by the hidden first line, with the terminal's name (``tty``);
     # the output before it is not shown
     _INIT_MARK = re.compile(rb"\x1b\]7718;ready(?:;([^\x07\x1b]*))?\x07")
+    # ls colours a listing on the device terminal as Linux's does (folders
+    # blue, links cyan, programs green, devices yellow, sockets magenta)
+    # where the device's ls can: toybox's takes --color=auto; an older
+    # toolbox ls refuses it and stays as it was.  toybox 0.8.12 (Android 16)
+    # turned --color around: it colours what does not go to a terminal
+    # (--color=never too) and never a terminal.  There ls is this function:
+    # a listing for the terminal goes through cat, in the columns and
+    # escaping ls gives a terminal and with its exit status; output to a
+    # pipe or file, or a --color of the user's, runs ls as typed.  Its
+    # variables are local: the user's own stay as they were.
+    # Android 16's toybox ls has --color turned around (never paints): there
+    # it paints through the pipe with --color=auto, elsewhere with =always
+    _LS_THROUGH_CAT = _android_ls_function("--color=auto")
+    _LS_COLOURS = (
+        "case $(ls --color=never -d / 2>/dev/null) in *\"$(printf '\\033')\"*) "
+        + _LS_THROUGH_CAT + ";; "
+        "*) if ls --color=always -d / >/dev/null 2>&1; then "
+        + _android_ls_function("--color=always") + "; fi;; esac"
+    )
     # how long the view's size must stay put before the device terminal
     # hears it while a program has the screen
     RESIZE_DELAY_MS = 250
@@ -3437,7 +3775,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         )
 
         self.term = AnsiConsole(send_fn=self._send)
-        self.term.set_completion_fn(self._complete)
+        self.term.set_completion_fn(self._complete, bash=True)  # (Tab as the device's shell has it)
         self.term.set_interrupt_fn(self.interrupt)
         self.term.set_send_key_fn(self._send_key)
         # over pipes the keys would only be typed into the next command line
@@ -3580,7 +3918,8 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         if size is not None:
             steps.append("stty cols {} rows {}".format(*size))
         self._tty_size = size
-        steps += ["set +o emacs", "set +o vi"]  # mksh's line editor (see the class docstring)
+        # mksh's line editor (see the class docstring); ls in colour
+        steps += ["set +o emacs", "set +o vi", self._LS_COLOURS]
         if cwd and cwd != "/":
             steps.append("cd " + shlex.quote(cwd))
         # The leading space keeps it out of a shell history that honours that.
@@ -4893,10 +5232,15 @@ class DeviceTab(QWidget):
     # One-shot adb commands of one tab running at the same time (_AdbGate).
     ADB_SLOTS = 2
 
-    def __init__(self, session: dict, parent=None, *, terminal_only: bool = False):
+    def __init__(self, session: dict, parent=None, *, terminal_only: bool = False,
+                 screenless: bool = False):
+        """*screenless*: another session of a device that is open already:
+        every page but Device Control (and a head unit's displays), so the
+        device never runs a second screen (scrcpy) for it."""
         super().__init__(parent)
         self.session = normalize_session(session)
         self._terminal_only = bool(terminal_only)
+        self._screenless = bool(screenless)
         self.handler = None
         self._threads = []
         self._rc = None
@@ -4935,6 +5279,9 @@ class DeviceTab(QWidget):
         self._split_keys = ()
         self._split_panes = {}
         self._split_root = None
+        # Pages lent to a split tab of several sessions' pages (split_workspace):
+        # key -> (that split tab, the placeholder shown in the page's place)
+        self._lent = {}
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -4999,7 +5346,8 @@ class DeviceTab(QWidget):
         more_menu = QMenu(self.btn_more)
         split_menu = more_menu.addMenu(icons.icon("columns", "purple"), "Split view")
         split_menu.setToolTip(
-            "Show the same session in two or four panes without opening duplicate tools"
+            "Show two or four pages at once, of this session or of other open ones, "
+            "without opening duplicate tools"
         )
         self._split_menu = split_menu
         split_menu.addAction(
@@ -5020,10 +5368,10 @@ class DeviceTab(QWidget):
         self.act_phone_page.setVisible(False)
         self.act_phone_page.toggled.connect(self.set_phone_page)
         new_files = more_menu.addAction(
-            icons.icon("plus", "blue"), "New Files tab", self._new_files_tab_here
+            icons.icon("plus", "blue"), "New Transfer tab", self._new_files_tab_here
         )
         new_files.setToolTip(
-            "Open another Files tab on this device - Ctrl+Shift+T inside Files does "
+            "Open another Transfer tab on this device - Ctrl+Shift+T inside Transfer does "
             "the same, starting in that tab's folders"
         )
         new_terminal = more_menu.addAction(
@@ -5084,11 +5432,17 @@ class DeviceTab(QWidget):
         # Shown only when the device is not shell-ready: a failed connect, a
         # reconnect timeout, or a reboot into recovery/bootloader.
         self.btn_reconnect = header_button(
-            "Reconnect", "Try to connect to this device again", role="ok",
+            "Reconnect", "Try to connect to this device again (Shift+R)", role="ok",
             glyph="plug", tone="on-accent",
         )
         self.btn_reconnect.clicked.connect(self.reconnect_device)
         self.btn_reconnect.hide()
+        from PySide6.QtGui import QKeySequence, QShortcut
+
+        # Shift+R reconnects what has dropped.  Typing keeps it: a text box
+        # and a terminal whose shell is open take the key as a letter.
+        QShortcut(QKeySequence("Shift+R"), self, activated=self.reconnect_key,
+                  context=Qt.WidgetWithChildrenShortcut)
 
         # Screen keeps its label; Screenshot, Reboot and More are icons, so
         # every page of the row fits beside them (6.8.0 hid Phone behind
@@ -5159,7 +5513,8 @@ class DeviceTab(QWidget):
         self._page_bar.page_middle_clicked.connect(self._page_bar_middle_click)
         self.btn_split = QToolButton()
         self.btn_split.setIcon(icons.icon("split-view", "blue"))
-        self.btn_split.setToolTip("Split view: two or four pages of this device at once")
+        self.btn_split.setToolTip(
+            "Split view: two or four pages at once, of this device or of other open sessions")
         self.btn_split.setPopupMode(QToolButton.InstantPopup)
         self.btn_split.setMenu(self._split_menu)
         self._page_bar.add_footer(self.btn_split, "Split")
@@ -5273,6 +5628,25 @@ class DeviceTab(QWidget):
     def _auto_start_connect(self):
         if not self._session_closed and not self._started_connect:
             self.start_connect()
+
+    def reconnect_key(self) -> bool:
+        """Shift+R: reconnect what has dropped, the device's connection (its
+        Reconnect button shows) or else the Terminal's shell ("[shell
+        disconnected]").  Nothing else: a key pressed by chance never cuts a
+        session that works.  True when something was reconnected."""
+        if self._session_closed:
+            return False
+        if not self.btn_reconnect.isHidden():
+            self.reconnect_device()
+            return True
+        shell = getattr(self, "shell", None)
+        android = getattr(shell, "android_widget", None)
+        term = getattr(android, "term", None)
+        if (term is not None and not term._alive and getattr(android, "_started", False)
+                and getattr(self, "handler", None) is not None):
+            shell.reconnect()
+            return True
+        return False
 
     def reconnect_device(self):
         """Retry after a failed connect, a reconnect timeout, or a recovery reboot."""
@@ -5859,9 +6233,12 @@ class DeviceTab(QWidget):
         # _build_control_view).
         self._add_subtab(self.shell, "⌨", "Terminal")
         self._add_lazy_page("logcat", "📜", "Logcat", self._build_logcat)
-        self._add_lazy_page("files", "📁", "Files", self._build_files)
+        self._add_lazy_page("files", "📁", "File Transfer", self._build_files)
+        # (another session of an open device builds it but never shows it:
+        # the other code reads its state, and it never starts a screen)
         self.combo_view = self._build_control_view(
-            handler, place=lambda view: self._add_subtab(view, "🎛", "Device Control")
+            handler, place=(lambda view: (view.setParent(self), view.hide())) if self._screenless
+            else (lambda view: self._add_subtab(view, "🎛", "Remote Control"))
         )
         self._add_lazy_page("apps", "📦", "Apps", self._build_apps)
         self._add_lazy_page("phone", "📞", "Phone", self._build_phone)
@@ -5877,6 +6254,12 @@ class DeviceTab(QWidget):
             "apps": pages["apps"],
             "phone": pages["phone"],
         }
+        if self._screenless:
+            for key in ("mirror", "controls"):
+                self._subtabs.pop(key, None)
+            btn = getattr(self, "btn_mirror", None)
+            if btn is not None:
+                btn.hide()
         self.mirror_tab.displays_changed.connect(self._on_displays_found)
         self.mirror_tab.all_displays_requested.connect(self._show_all_displays)
 
@@ -5982,8 +6365,8 @@ class DeviceTab(QWidget):
             return None
         if 1 + len(self._extra_files) >= self.MAX_FILES_TABS:
             QMessageBox.information(
-                self, "Files",
-                f"This device already has {self.MAX_FILES_TABS} Files tabs open. "
+                self, "File Transfer",
+                f"This device already has {self.MAX_FILES_TABS} Transfer tabs open. "
                 "Close one to open another.",
             )
             return None
@@ -5993,8 +6376,8 @@ class DeviceTab(QWidget):
             self._leave_split()
         number = 2
         while f"files-{number}" in self._extra_files:
-            number += 1  # the lowest free number: closing "Files 2" frees it
-        key, label = f"files-{number}", f"Files {number}"
+            number += 1  # the lowest free number: closing "Transfer 2" frees it
+        key, label = f"files-{number}", f"Transfer {number}"
         page = FileBrowser(
             self.handler, start=remote_path or "/sdcard",
             local_start=local_path or None, adb_gate=self._adb_gate,
@@ -6028,6 +6411,9 @@ class DeviceTab(QWidget):
             )
             if answer != QMessageBox.Yes:
                 return False
+        holder = self._lent_to(key)
+        if holder is not None:
+            holder.release_page(self, key)  # out of the split tab first, then it goes
         if key in self._split_keys:
             self._leave_split()  # puts the page back in the strip, then it goes
         del self._extra_files[key]
@@ -6060,7 +6446,7 @@ class DeviceTab(QWidget):
         button.setFixedSize(18, 18)
         button.setFocusPolicy(Qt.NoFocus)
         button.setCursor(Qt.ArrowCursor)
-        button.setToolTip("Close this Files tab (a middle-click on the tab closes it too)")
+        button.setToolTip("Close this Transfer tab (a middle-click on the tab closes it too)")
         button.clicked.connect(lambda _=False, page=page: self.close_files_tab(page))
         bar.setTabButton(index, QTabBar.RightSide, button)
 
@@ -6098,13 +6484,13 @@ class DeviceTab(QWidget):
         source = self._files_page_for(widget)
         menu = QMenu(self)
         menu.addAction(
-            icons.icon("plus", "blue"), "New Files tab here",
+            icons.icon("plus", "blue"), "New Transfer tab here",
             lambda: self.open_files_tab(
                 getattr(source, "remote_cwd", "") or "", getattr(source, "local_cwd", "") or ""
             ),
         )
         if extra:
-            menu.addAction(icons.icon("x", "dim"), "Close this Files tab",
+            menu.addAction(icons.icon("x", "dim"), "Close this Transfer tab",
                            lambda: self.close_files_tab(widget))
         exec_menu(menu, global_pos)
         menu.deleteLater()
@@ -6311,8 +6697,8 @@ class DeviceTab(QWidget):
         stack, cluster, passenger screen…) side by side, in its own tab. Every
         display starts stopped: the user starts one, or Start all."""
         mirror = getattr(self, "mirror_tab", None)
-        if mirror is None or self.handler is None:
-            return
+        if mirror is None or self.handler is None or getattr(self, "_screenless", False):
+            return  # (another session shows no screens: the first one does)
         label = "IVI Displays" if self._automotive else "Displays"
         wall = getattr(self, "display_wall", None)
         if wall is not None:
@@ -6366,19 +6752,26 @@ class DeviceTab(QWidget):
         # The glyph is kept for split-view pane titles; the tab itself shows the
         # section's colour-coded vector icon.
         self._subtab_meta[widget] = (emoji, label)
+        page = widget
+        lent = self._lent_entry(widget)
+        if lent is not None:
+            # in a split tab: its placeholder holds its place (and takes the new
+            # label), the page itself stays where it is
+            page, widget = self._subtabs.get(lent[0]), lent[2]
+            self._subtab_meta[page] = self._subtab_meta[widget] = (emoji, label)
         idx = self.inner.indexOf(widget)
         if idx < 0:
             idx = self.inner.addTab(widget, label)
         else:
             self.inner.setTabText(idx, label)
-        extra = self._extra_files_key(widget) is not None
-        glyph, tone = _SECTION_ICONS.get("Files" if extra else label, ("apps", None))
+        extra = self._extra_files_key(page) is not None
+        glyph, tone = _SECTION_ICONS.get("File Transfer" if extra else label, ("apps", None))
         self.inner.setTabIcon(idx, icons.icon(glyph, tone))
         # the open page is underlined in its own colour
         set_tone = getattr(self.inner, "set_tab_tone", None)
         if set_tone is not None:
             set_tone(widget, tone)
-        if extra:
+        if extra and widget is page:
             self._attach_close_button(idx, widget)
         self._schedule_page_bar()
         return idx
@@ -6410,27 +6803,55 @@ class DeviceTab(QWidget):
                 choices.append((key, icon, label))
         return choices
 
-    def _configure_split(self, count, orientation=None):
-        """Choose two or four distinct existing pages for a split workspace."""
-        choices = self._split_choices()
-        if len(choices) < count:
+    def _split_options(self):
+        """What the split dialog offers: ``(session, key, icon, label)`` for
+        every page of every open device session of this window, grouped by
+        session, this one's pages first (see split_workspace.open_sessions)."""
+        from . import split_workspace
+
+        return [
+            (session, key, icon, label)
+            for session in split_workspace.open_sessions(self)
+            for key, icon, label in session._split_choices()
+        ]
+
+    def _configure_split(self, count, orientation=None, replacing=None):
+        """Choose two or four distinct existing pages for a split workspace.
+
+        Every page of every open session is offered, grouped by device, this
+        device's first.  Pages of one device split that device's tab (as
+        before); pages of several sessions open as a Split tab of their own
+        (split_workspace).  *replacing*: the split tab this new arrangement
+        replaces (its Split menu), whose pages the dialog starts from."""
+        from . import split_workspace
+
+        options = self._split_options()
+        if len(options) < count:
             QMessageBox.information(
                 self,
                 "Split view",
                 "Connect a full device session before arranging a split view.",
             )
             return
+        several = any(option[0] is not self for option in options)
+        names = {}
+        for session, *_rest in options:
+            if id(session) not in names:
+                names[id(session)] = split_workspace.session_name(session)
 
-        names = "Four-pane grid" if count == 4 else (
+        layout_name = "Four-pane grid" if count == 4 else (
             "Two panes — side by side" if orientation == Qt.Horizontal
             else "Two panes — top and bottom"
         )
         dlg = QDialog(self)
         dlg.setWindowTitle("Split view")
-        dlg.setMinimumWidth(360)
+        dlg.setMinimumWidth(420 if several else 360)
         outer = QVBoxLayout(dlg)
         hint = QLabel(
-            f"{names}\nChoose distinct views. The panes share this one device session."
+            f"{layout_name}\nChoose distinct views. "
+            + ("Pages of more than one session open in a Split tab of their own; "
+               "a page shows in one place at a time." if several
+               else "The panes share this one device session.")
         )
         hint.setWordWrap(True)
         hint.setObjectName("settingsHint")
@@ -6440,11 +6861,30 @@ class DeviceTab(QWidget):
         positions = ("Left", "Right") if count == 2 and orientation == Qt.Horizontal else (
             ("Top", "Bottom") if count == 2 else ("Top left", "Top right", "Bottom left", "Bottom right")
         )
+        # what each pane starts with: the split being replaced, else this
+        # device's pages in order (as before), then the other sessions'
+        if replacing is not None:
+            held = [(id(session), key) for session, key in replacing.entries()]
+            first = [number for pair in held for number, option in enumerate(options)
+                     if (id(option[0]), option[1]) == pair]
+        else:
+            first = []
+        order = first + [number for number, option in enumerate(options)
+                         if option[0] is self and number not in first]
+        order += [number for number in range(len(options)) if number not in order]
         for index, position in enumerate(positions):
             combo = QComboBox()
-            for key, icon, label in choices:
-                combo.addItem(f"{icon}  {label}", key)
-            combo.setCurrentIndex(index % len(choices))
+            previous = None
+            for number, (session, key, icon, label) in enumerate(options):
+                if several and previous is not None and session is not previous:
+                    combo.insertSeparator(combo.count())  # the next device's pages
+                previous = session
+                text = f"{icon}  {names[id(session)]} · {label}" if several else f"{icon}  {label}"
+                holder = session._lent_to(key)
+                if holder is not None and holder is not replacing:
+                    text += "  (in a split tab)"
+                combo.addItem(text, number)
+            combo.setCurrentIndex(combo.findData(order[index % len(order)]))
             form.addRow(f"{position}:", combo)
             combos.append(combo)
         outer.addLayout(form)
@@ -6454,15 +6894,41 @@ class DeviceTab(QWidget):
         outer.addWidget(buttons)
         if dlg.exec() != QDialog.Accepted:
             return
-        keys = [combo.currentData() for combo in combos]
-        if len(set(keys)) != len(keys):
+        entries = [(options[combo.currentData()][0], options[combo.currentData()][1])
+                   for combo in combos]
+        if len({(id(session), key) for session, key in entries}) != len(entries):
             QMessageBox.warning(
                 self,
                 "Split view",
                 "Choose a different view for every pane. A page cannot be shown twice in one session.",
             )
             return
-        self._activate_split(keys, orientation)
+        self._open_split(entries, orientation, replacing)
+
+    def _open_split(self, entries, orientation=None, replacing=None):
+        """Show the pages *entries* (``(session, key)`` in reading order): all
+        of one session in that session's tab, of several in a Split tab."""
+        from . import split_workspace
+
+        owners = []
+        for session, _key in entries:
+            if session not in owners:
+                owners.append(session)
+        if len(owners) == 1:
+            owner = owners[0]
+            if replacing is not None:
+                replacing.dissolve()
+            owner._activate_split([key for _session, key in entries], orientation)
+            if owner is not self or replacing is not None:
+                split_workspace.show_tab(owner)
+            return owner
+        if replacing is not None:
+            if replacing.set_entries(entries, orientation):
+                replacing.reveal()
+                return replacing
+            replacing.dissolve()
+            return None
+        return split_workspace.open_split(self, entries, orientation)
 
     def _device_actions_compact(self, compact: bool) -> None:
         """The device actions as icons alone (in a split pane's header, their
@@ -6484,56 +6950,21 @@ class DeviceTab(QWidget):
                 button.setProperty("splitStyle", None)
 
     def _make_split_pane(self, key, widget):
+        """One slim header per pane: its title, and in one of them the device
+        actions (see _activate_split), so no row of their own above the panes."""
+        from .split_workspace import make_pane
+
         icon, label = self._split_meta(key)
-        pane = QFrame()
-        pane.setObjectName("splitPane")
-        # A File browser has a large preferred size; split mode must still
-        # start balanced and let the user choose where the space goes.
-        pane.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        layout = QVBoxLayout(pane)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        # One slim header per pane: its title, and in one of them the device
-        # actions (see _activate_split), so no row of their own above the panes.
-        header = QWidget()
-        header.setObjectName("splitPaneHeader")
-        row = QHBoxLayout(header)
-        row.setContentsMargins(0, 0, 4, 0)
-        row.setSpacing(4)
-        title = QLabel(f"  {icon}  {label}")
-        title.setObjectName("splitPaneTitle")
-        row.addWidget(title, 1)
-        pane.header_row = row
-        layout.addWidget(header)
-        layout.addWidget(widget, 1)
-        # QTabWidget.removeTab() deliberately hides its page.  Reparenting it
-        # into the splitter does not undo that flag, which produced labelled
-        # but empty panes.  Make the existing page visible again; no view or
-        # worker is recreated.
-        widget.show()
-        return pane
+        return make_pane(f"  {icon}  {label}", widget)
 
     def _even_split_sizes(self):
         """Reset each active splitter to equal usable space, recursively."""
+        from .split_workspace import even_out
+
         root = self._split_root
         if root is None:
             return
-
-        def even(splitter):
-            count = splitter.count()
-            if count < 1:
-                return
-            available = (
-                splitter.width() if splitter.orientation() == Qt.Horizontal
-                else splitter.height()
-            )
-            splitter.setSizes([max(1, available // count)] * count)
-            for index in range(count):
-                child = splitter.widget(index)
-                if isinstance(child, QSplitter):
-                    even(child)
-
-        even(root)
+        even_out(root)
         self._give_device_control_room()
 
     # what the pane beside Device Control keeps at least when it gives way
@@ -6543,28 +6974,26 @@ class DeviceTab(QWidget):
         """Split view: Device Control's pane gets the width its screen and its
         controls need side by side, when the pane beside it keeps
         SPLIT_OTHER_MIN; otherwise its controls fold (see _ControlView)."""
+        from .split_workspace import give_room
+
         pane = (getattr(self, "_split_panes", None) or {}).get("controls")
         view = getattr(self, "_control_view", None)
         if pane is None or view is None or not hasattr(view, "needed_width"):
             return
         splitter = pane.parentWidget()
-        if (not isinstance(splitter, QSplitter) or splitter.orientation() != Qt.Horizontal
-                or splitter.count() != 2):
+        if not isinstance(splitter, QSplitter):
             return
         need = view.needed_width()
         if not need:
             return
-        need += 2 * pane.frameWidth()
-        index = splitter.indexOf(pane)
-        sizes = splitter.sizes()
-        available = sum(sizes)
-        if sizes[index] >= need or available - need < self.SPLIT_OTHER_MIN:
-            return
-        sizes[index], sizes[1 - index] = need, available - need
-        splitter.setSizes(sizes)
+        needs = [0, 0]
+        needs[max(0, splitter.indexOf(pane)) % 2] = need + 2 * pane.frameWidth()
+        give_room(splitter, needs, self.SPLIT_OTHER_MIN)
 
     def _activate_split(self, keys, orientation=None):
         """Move selected persistent pages into a two-pane or four-pane layout."""
+        from .split_workspace import arrange
+
         if not self.handler:
             return
         tabs = getattr(self, "_subtabs", {})
@@ -6572,6 +7001,11 @@ class DeviceTab(QWidget):
             return
         if len(keys) not in (2, 4) or len(set(keys)) != len(keys):
             return
+        # A page lives in one place: one in a split tab comes home first.
+        for key in keys:
+            holder = self._lent_to(key)
+            if holder is not None:
+                holder.release_page(self, key)
         if self._split_keys:
             self._leave_split()
 
@@ -6583,33 +7017,7 @@ class DeviceTab(QWidget):
                 self.inner.removeTab(idx)
             panes[key] = self._make_split_pane(key, widget)
 
-        if len(keys) == 2:
-            root = QSplitter(orientation or Qt.Horizontal)
-            for key in keys:
-                root.addWidget(panes[key])
-            root.setStretchFactor(0, 1)
-            root.setStretchFactor(1, 1)
-        else:
-            root = QSplitter(Qt.Vertical)
-            top = QSplitter(Qt.Horizontal)
-            bottom = QSplitter(Qt.Horizontal)
-            for key in keys[:2]:
-                top.addWidget(panes[key])
-            for key in keys[2:]:
-                bottom.addWidget(panes[key])
-            for row in (top, bottom):
-                row.setChildrenCollapsible(False)
-                row.setHandleWidth(8)
-                row.setStretchFactor(0, 1)
-                row.setStretchFactor(1, 1)
-            root.addWidget(top)
-            root.addWidget(bottom)
-            root.setStretchFactor(0, 1)
-            root.setStretchFactor(1, 1)
-
-        root.setObjectName("sessionSplitter")
-        root.setChildrenCollapsible(False)
-        root.setHandleWidth(8)
+        root = arrange([panes[key] for key in keys], orientation)
         self._split_layout.addWidget(root, 1)
         self._split_root = root
         self._split_keys = tuple(keys)
@@ -6632,6 +7040,7 @@ class DeviceTab(QWidget):
         panes[host].header_row.addWidget(self._device_actions)
         self._device_actions_compact(True)
         self._device_actions.show()
+        self._give_back_room()  # (nothing floats over the pages now)
         # QSplitter starts from child size hints, which makes a File browser or
         # Terminal consume the workspace.  Equalise after the live layout has
         # dimensions; users can then drag the wider handles as usual.
@@ -6655,7 +7064,8 @@ class DeviceTab(QWidget):
         desired = []
         extra = sorted(getattr(self, "_extra_files", {}), key=_files_tab_number)
         for key in ("shell", "logcat", "files", *extra, "controls", "apps", "phone", "ivi"):
-            widget = tabs.get(key)
+            # (a page in a split tab keeps its place with its placeholder)
+            widget = self._page_widget(key) if tabs.get(key) is not None else None
             if widget is not None and widget not in desired:
                 desired.append(widget)
         for widget in desired:
@@ -6678,6 +7088,7 @@ class DeviceTab(QWidget):
                 widget.setParent(self.inner)
         # out of the pane header before the panes go (it would go with them)
         self._device_actions.setParent(self._content_stack)
+        self._device_actions.show()
         self._device_actions_compact(False)
         root = self._split_root
         if root is not None:
@@ -6710,6 +7121,159 @@ class DeviceTab(QWidget):
             mirror = getattr(self, "mirror_tab", None)
             if mirror is not None and hasattr(mirror, "_resume_max"):
                 mirror._resume_max()
+
+    # ---- lending a page to a split tab of several sessions' pages ----
+    # A page lives in one place.  While a split tab (split_workspace) shows
+    # one of this tab's pages, a placeholder takes the page's place among the
+    # pages here, with a button to go there; the page comes back to its place
+    # when the split tab gives it back (closed, rearranged) or this tab closes.
+    def _lent_to(self, key):
+        """The split tab holding this tab's page *key*, or None."""
+        lent = getattr(self, "_lent", {}).get(key)
+        return lent[0] if lent is not None else None
+
+    def _lent_entry(self, widget):
+        """``(key, split tab, placeholder)`` when *widget* is a lent page (or
+        its placeholder), else None."""
+        if widget is None:
+            return None
+        tabs = getattr(self, "_subtabs", {})
+        for key, (holder, placeholder) in getattr(self, "_lent", {}).items():
+            if widget is placeholder or widget is tabs.get(key):
+                return key, holder, placeholder
+        return None
+
+    def _page_widget(self, key):
+        """What stands for page *key* among the pages: the page, or its
+        placeholder while it is in a split tab."""
+        lent = getattr(self, "_lent", {}).get(key)
+        return lent[1] if lent is not None else getattr(self, "_subtabs", {}).get(key)
+
+    def lend_page(self, key, holder):
+        """Give page *key* to *holder* (a split tab): the page is returned for
+        it to show, and a placeholder takes its place here until it comes
+        back (:meth:`take_back_page`).  A page in another split comes out of
+        it first (Device Control is in one split at a time); one in this tab's
+        own split brings this tab back to its tabs.  None when there is no
+        such page (or the tab is closing)."""
+        from .split_workspace import LentPage
+
+        page = getattr(self, "_subtabs", {}).get(key)
+        if page is None or self._session_closed or self._split_meta(key) is None:
+            return None
+        current = self._lent_to(key)
+        if current is holder:
+            return page
+        if current is not None:
+            current.release_page(self, key)
+        if key in self._split_keys:
+            self._leave_split()
+        icon, label = self._subtab_meta.get(page) or self._split_meta(key)
+        placeholder = LentPage(label, lambda *_a, k=key: self._reveal_lent(k))
+        self._subtab_meta[placeholder] = (icon, label)
+        self._lent[key] = (holder, placeholder)
+        index = self.inner.indexOf(page)
+        if index >= 0:
+            # the placeholder goes in first and, for the open page, opens: no
+            # other page is shown (and built) on the way
+            self.inner.insertTab(index, placeholder, self.inner.tabIcon(index),
+                                 self.inner.tabText(index))
+            self.inner.setTabVisible(index, self.inner.isTabVisible(index + 1))
+            set_tone = getattr(self.inner, "set_tab_tone", None)
+            if set_tone is not None:
+                set_tone(placeholder, getattr(self.inner, "tab_tone", lambda _w: None)(page))
+            if self.inner.currentIndex() == index + 1:
+                self.inner.setCurrentIndex(index)
+            self.inner.removeTab(index + 1)
+        elif not self._split_keys:
+            self._restore_tab_order()
+        self._refresh_page_bar()
+        self._give_back_room([page])  # (in the split tab no actions float over it)
+        return page
+
+    def _give_back_room(self, pages=None) -> None:
+        """The room made in a page's top row for the actions that float over
+        the page (:meth:`_make_room_for_actions`), given back: in a split
+        pane they sit in the pane's header, and a Files header kept an empty
+        first row (or 236 px short of its width) there.  *pages*: those, else
+        every page of this tab."""
+        if pages is None:
+            pages = list(getattr(self, "_subtabs", {}).values())
+            pages += list(getattr(self, "_extra_files", {}).values())
+        for page in pages:
+            page = getattr(page, "page", None) or page
+            if not isinstance(page, QWidget):
+                continue
+            remote = getattr(page, "remote_path", None)
+            if isinstance(remote, QWidget) and remote.parentWidget() is not None:
+                inset = getattr(remote.parentWidget().layout(), "set_first_row_inset", None)
+                if callable(inset):
+                    inset(0, 0)
+            for toolbar in page.findChildren(QWidget, "pageToolbar"):
+                original, layout = toolbar.property("rightMargin"), toolbar.layout()
+                if original is not None and layout is not None:
+                    m = layout.contentsMargins()
+                    layout.setContentsMargins(m.left(), m.top(), int(original), m.bottom())
+
+    def take_back_page(self, key):
+        """Page *key* comes back from the split tab it was lent to, to its
+        place among the pages (open if its placeholder was).  Returns it."""
+        lent = getattr(self, "_lent", {}).pop(key, None)
+        if lent is None:
+            return None
+        _holder, placeholder = lent
+        page = getattr(self, "_subtabs", {}).get(key)
+        if page is not None:
+            icon, label = self._subtab_meta.get(page) or self._split_meta(key) or ("", key)
+            index = self.inner.indexOf(placeholder)
+            if index >= 0:
+                self.inner.insertTab(index, page, label)
+                self.inner.setTabVisible(index, self.inner.isTabVisible(index + 1))
+                if self.inner.currentIndex() == index + 1:
+                    self.inner.setCurrentIndex(index)
+            else:
+                page.setParent(self.inner)
+            index = self.inner.indexOf(placeholder)
+            if index >= 0:
+                self.inner.removeTab(index)
+            if self.inner.indexOf(page) >= 0:
+                self._add_subtab(page, icon, label)  # its icon, colour, close button
+            elif not self._split_keys:
+                self._restore_tab_order()
+        else:  # (the page closed meanwhile)
+            index = self.inner.indexOf(placeholder)
+            if index >= 0:
+                self.inner.removeTab(index)
+        self._subtab_meta.pop(placeholder, None)
+        placeholder.setParent(None)
+        placeholder.deleteLater()
+        if key == "controls" and not self._session_closed:
+            self._schedule_embed_check()
+            self.set_workspace_active(self.isVisible())
+        self._apply_phone_page()
+        self._refresh_page_bar()
+        return page
+
+    def _reveal_lent(self, key):
+        """The placeholder's Go to the Split tab."""
+        holder = self._lent_to(key)
+        if holder is not None:
+            holder.reveal(self, key)
+
+    def _take_back_lent(self):
+        """Every lent page comes home (this tab is closing): each split tab
+        holding some lets go of them at once and rearranges (or closes)."""
+        holders = []
+        for holder, _placeholder in getattr(self, "_lent", {}).values():
+            if holder not in holders:
+                holders.append(holder)
+        for holder in holders:
+            try:
+                holder.release_session(self)
+            except RuntimeError:
+                pass  # (the split tab is gone already)
+        for key in list(getattr(self, "_lent", {})):
+            self.take_back_page(key)
 
     def _build_control_view(self, handler, place=None):
         """Device Control (a :class:`_ControlView`).  *place(view)* puts the
@@ -6848,6 +7412,10 @@ class DeviceTab(QWidget):
         if name == "phone" and self._automotive and not self._phone_on_head_unit:
             self.set_phone_page(True)  # asked for by name (a host, a link): shown
         w = getattr(self, "_subtabs", {}).get(name)
+        lent = self._lent_entry(w)
+        if self.handler and lent is not None:
+            lent[1].reveal(self, lent[0])  # it is in a split tab: that tab opens
+            return
         if self.handler and w is not None:
             # Ribbon shortcuts continue to work while split mode is active.  A
             # selected pane is focused in place; selecting another page returns
@@ -6899,7 +7467,7 @@ class DeviceTab(QWidget):
                 if widget is None or (key == "phone" and not self._phone_page_shown()):
                     continue
                 label = self._subtab_meta.get(widget, ("", key))[1]
-                glyph, tone = _SECTION_ICONS.get("Files" if key in extra else label, ("apps", None))
+                glyph, tone = _SECTION_ICONS.get("File Transfer" if key in extra else label, ("apps", None))
                 entries.append((key, icons.icon(glyph, tone), label, tone))
             current = set(self._split_keys)
         else:
@@ -6965,6 +7533,9 @@ class DeviceTab(QWidget):
         try:
             if actions.parentWidget() is not stack:
                 actions.setParent(stack)
+            if actions.isHidden():
+                # (a widget given a new parent is hidden: leaving a split put
+                # them back here hidden, Screen and Screenshot gone for good)
                 actions.show()
             hint = actions.sizeHint()
             x, y = max(0, stack.width() - hint.width() - 4), 5
@@ -7000,20 +7571,41 @@ class DeviceTab(QWidget):
         if page is None:
             return
         room = width + 14
-        for toolbar in page.findChildren(QWidget, "pageToolbar"):
+        rows = list(page.findChildren(QWidget, "pageToolbar"))
+        # Files has no page toolbar (since 1.1.0): its device pane's header row
+        # is the one under the actions
+        remote_path = getattr(page, "remote_path", None)
+        if isinstance(remote_path, QWidget) and remote_path.parentWidget() is not None:
+            rows.append(remote_path.parentWidget())
+        for toolbar in rows:
             layout = toolbar.layout()
             if layout is None or not toolbar.isVisibleTo(page):
                 continue
             top_right = toolbar.mapTo(stack, toolbar.rect().topRight())
-            if top_right.y() > 40 or top_right.x() < stack.width() - room:
+            # (a toolbar no longer under them gets its room back: Remote
+            # Control's screen toolbar once the controls unfold and the actions
+            # move to their card's title; kept, the screen card needed 360 px
+            # where it had 336-351, a window 770-790 px wide at 125 %)
+            under = not (top_right.y() > 40 or top_right.x() < stack.width() - room)
+            inset = getattr(layout, "set_first_row_inset", None)
+            if callable(inset):  # a header that wraps: only its first row is under them
+                if under:
+                    actions = self._device_actions.geometry()
+                    top = toolbar.mapTo(stack, toolbar.rect().topLeft()).y()
+                    inset(room, actions.bottom() + 1 - top)
+                else:
+                    inset(0, 0)
                 continue
             m = layout.contentsMargins()
             original = toolbar.property("rightMargin")
             if original is None:
+                if not under:
+                    continue
                 toolbar.setProperty("rightMargin", m.right())
                 original = m.right()
-            if m.right() != max(original, room):
-                layout.setContentsMargins(m.left(), m.top(), max(original, room), m.bottom())
+            want = max(original, room) if under else original
+            if m.right() != want:
+                layout.setContentsMargins(m.left(), m.top(), want, m.bottom())
 
     # ---- a head unit's Phone page ----
     def _phone_page_shown(self) -> bool:
@@ -7037,7 +7629,7 @@ class DeviceTab(QWidget):
             action.blockSignals(True)
             action.setChecked(shown)
             action.blockSignals(False)
-        page = getattr(self, "_subtabs", {}).get("phone")
+        page = self._page_widget("phone")  # (its placeholder while in a split tab)
         if page is None:
             return
         index = self.inner.indexOf(page)
@@ -7065,7 +7657,14 @@ class DeviceTab(QWidget):
         mirror = getattr(self, "mirror_tab", None)
         if mirror is None or not hasattr(mirror, "act_max"):
             return
-        if self._split_keys:
+        holder = self._lent_to("controls")
+        if holder is not None:
+            # Device Control is in a split tab: on screen while that tab is
+            try:
+                active, controls_shown = holder.on_screen(), True
+            except RuntimeError:
+                active, controls_shown = False, False
+        elif self._split_keys:
             controls_shown = "controls" in self._split_keys
         else:
             controls_shown = self.inner.currentWidget() is getattr(self, "combo_view", None)
@@ -7102,8 +7701,10 @@ class DeviceTab(QWidget):
 
     def mirror(self, display_id="__use_combo__", embed=None):
         """Start the screen.  Unspecified options follow Device Control: the
-        selected display and the embed choice."""
-        if not self.handler:
+        selected display and the embed choice.  Another session of a device
+        (screenless) never starts one: the device would encode its video
+        twice (the window hands the request to the device's first tab)."""
+        if not self.handler or getattr(self, "_screenless", False):
             return
         if hasattr(self, "combo_view"):
             self.show_subtab("controls")
@@ -7111,7 +7712,7 @@ class DeviceTab(QWidget):
             self.mirror_tab.start(display_id=display_id, embed=embed)
 
     def mirror_choose_display(self):
-        if not self.handler:
+        if not self.handler or getattr(self, "_screenless", False):
             return
         try:
             if hasattr(self, "combo_view") and self.combo_view:
@@ -7379,7 +7980,9 @@ class DeviceTab(QWidget):
 
         # Keep ownership simple while the persistent child panels stop their
         # workers.  This does not recreate anything; it only detaches split
-        # wrappers before their real pages are closed below.
+        # wrappers before their real pages are closed below.  Pages in a split
+        # tab come home first (that split rearranges, or closes with one left).
+        self._take_back_lent()
         self._leave_split()
 
         # These workers may have already finished and deleted themselves

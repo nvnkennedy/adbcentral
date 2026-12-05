@@ -5192,6 +5192,17 @@ class ADBHandler:
         import tempfile
 
         parent = wanted if into else os.path.dirname(os.path.abspath(wanted))
+        # A standard user may make folders in C:\ but no files: the copy went
+        # whole into the folder of its own, and only the move out of it failed
+        # (naming that folder).  Asked first, it fails at once, naming the place.
+        try:
+            handle, trial = tempfile.mkstemp(prefix=".adbcentral-pull-", dir=parent)
+            os.close(handle)
+            os.remove(trial)
+        except OSError as exc:
+            raise ADBTransferError(
+                f"adb pull failed: cannot create files in {parent} "
+                f"({exc.strerror or exc}); pick another folder") from exc
         stage = tempfile.mkdtemp(prefix=".adbcentral-pull-", dir=parent)
         # adb gets the folder (and names the copy, a name Windows can store)
         # or the name asked for, inside the folder of its own
@@ -5202,14 +5213,20 @@ class ADBHandler:
             except ADBError as exc:
                 # it names the place asked for; the folder of its own is removed
                 if exc.args and isinstance(exc.args[0], str):
-                    message = exc.args[0].replace(given, wanted)
+                    message = exc.args[0].replace(given + os.sep, os.path.join(wanted, ""))
+                    message = message.replace(given, wanted)
                     message = re.sub(r"; a partial copy may remain at [^;\n]*", "", message)
                     exc.args = (message,) + exc.args[1:]
                 raise
             made = [os.path.join(stage, name) for name in os.listdir(stage)]
             finals = [os.path.join(parent, os.path.basename(m)) for m in made]
             for src, dst in zip(made, finals):
-                _move_into_place(src, dst)
+                try:
+                    _move_into_place(src, dst)
+                except OSError as exc:
+                    raise ADBTransferError(
+                        f"adb pull failed: cannot put {os.path.basename(dst)} in {parent} "
+                        f"({exc.strerror or exc})") from exc
         finally:
             shutil.rmtree(stage, ignore_errors=True)
         final = finals[0] if len(finals) == 1 else wanted

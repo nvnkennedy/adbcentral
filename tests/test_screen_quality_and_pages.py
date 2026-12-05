@@ -324,7 +324,7 @@ def _window_around(panel):
     tabs = QTabWidget()
     corner = QWidget()
     tabs.setCornerWidget(corner, Qt.TopRightCorner)
-    tabs.addTab(panel, "Device Control")
+    tabs.addTab(panel, "Remote Control")
     win.setCentralWidget(tabs)
     return win, toolbar, tabs, corner
 

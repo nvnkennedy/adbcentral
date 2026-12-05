@@ -70,12 +70,15 @@ def prewarm_adb_server() -> None:
     with _prewarm_lock:
         if _prewarm_thread is not None:
             return
-        adb_path = gui_adb_path()
-        if not adb_path:
-            return
 
         def run() -> None:
             try:
+                # found here, not before the thread: finding it looks along
+                # PATH (about 0.3 s), which held up the start of the window;
+                # the window's own look a moment later finds it cached
+                adb_path = gui_adb_path()
+                if not adb_path:
+                    return
                 from ..tools import ensure_adb_server
 
                 ensure_adb_server(adb_path, timeout=PREWARM_TIMEOUT_S)

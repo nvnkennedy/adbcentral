@@ -1014,7 +1014,8 @@ def _build_activity(host):
     def dismiss():
         # Dismissed while it shows a progress: further updates of the same
         # work stay out of sight; its outcome (no progress) shows again.
-        toast.dismissed = toast.message if not toast.bar.isHidden() else None
+        toast.dismissed = ((toast.kwargs.get("key") or toast.message)
+                           if not toast.bar.isHidden() else None)
         toast.hide()
 
     row.addWidget(_close_button(dismiss), 0, Qt.AlignTop)
@@ -1058,7 +1059,7 @@ def _activity_timeout(level: str, duration_ms, percent) -> int:
 
 def activity_toast(parent, message: str, *, level: str = "info", action_text: str = "",
                    action=None, duration_ms=None, detail: str = "", progress=None,
-                   on_cancel=None):
+                   on_cancel=None, key: str = ""):
     """A small toast at the bottom right for what the app just did.
 
     One toast per window: a new message replaces the text and restarts the
@@ -1071,7 +1072,11 @@ def activity_toast(parent, message: str, *, level: str = "info", action_text: st
     :func:`activity_progress`). Under 100 the toast stays up while updates
     keep coming (``_PROGRESS_IDLE_MS`` without one). *on_cancel* adds a Cancel
     button that calls it once. Dismissed (×) during a progress, the same
-    work's updates stay out of sight; another message shows again.
+    work's updates stay out of sight; another message shows again.  *key*
+    names the work (a batch of transfers): its messages change with each
+    file, and dismissing the toast hid only the file showing; with a key,
+    :func:`activity_progress` moves the bar only for that work, and
+    :func:`end_activity` takes its toast away.
 
     The toast is as wide as its text on one line, up to ``_ACTIVITY_TEXT_MAX``
     (less on a narrow window); only longer text wraps, and the height follows
@@ -1092,7 +1097,8 @@ def activity_toast(parent, message: str, *, level: str = "info", action_text: st
     detail = detail or ""
     percent = _percent(progress)
     kwargs = dict(message=message, level=level, action_text=action_text, action=action,
-                  duration_ms=duration_ms, detail=detail, progress=percent, on_cancel=on_cancel)
+                  duration_ms=duration_ms, detail=detail, progress=percent, on_cancel=on_cancel,
+                  key=key)
     if (visible and level != "warning" and toast.level == "warning"
             and now - toast.shown_at < _WARNING_HOLD_S):
         # The warning stays; the newest info/OK message follows after the hold
@@ -1105,7 +1111,7 @@ def activity_toast(parent, message: str, *, level: str = "info", action_text: st
     toast.pending = None
     toast.kwargs = kwargs
     toast.on_action, toast.on_cancel = action, on_cancel
-    if not visible and percent is not None and toast.dismissed == message:
+    if not visible and percent is not None and toast.dismissed == (key or message):
         toast.message = message  # dismissed during this work: keep up, out of sight
         return toast
     toast.dismissed = None
@@ -1152,17 +1158,21 @@ def _show_percent(toast, percent: int) -> None:
     toast.percent.setText(f"{percent}%")
 
 
-def activity_progress(parent, progress, *, detail=None):
+def activity_progress(parent, progress, *, detail=None, key: str = ""):
     """Move the progress bar of the window's activity toast to *progress*
     (0-100) - and its detail line to *detail* when given - without laying the
     toast out again. Returns the toast, or None when the activity toast shows
     no progress (none yet, replaced by another message, or dismissed): show
-    one with ``activity_toast(..., progress=0)`` first."""
+    one with ``activity_toast(..., progress=0)`` first.  With *key*, only the
+    toast of that work moves (two batches at once moved one bar between
+    them, and its Cancel stopped only one)."""
     host = parent.window() if parent is not None else None
     toast = getattr(host, "_adbcentral_activity_toast", None) if host is not None else None
     percent = _percent(progress)
     if toast is None or not _alive(toast) or percent is None:
         return None
+    if key and (toast.pending or toast.kwargs).get("key") != key:
+        return None  # the toast shows other work
     pending = toast.pending
     if pending is not None and pending.get("progress") is not None:
         pending["progress"] = percent  # held behind a fresh warning: shown with it later
@@ -1177,6 +1187,29 @@ def activity_progress(parent, progress, *, detail=None):
     _show_percent(toast, percent)
     toast.timer.start(_activity_timeout(toast.level, toast.kwargs.get("duration_ms"), percent))
     return toast
+
+
+def end_activity(parent, key: str) -> None:
+    """The work *key* is over: its progress toast goes (it stayed up to
+    ``_PROGRESS_IDLE_MS`` with a Cancel that did nothing when the outcome
+    showed no toast, Silent on); a toast that shows other work stays."""
+    host = parent.window() if parent is not None else None
+    toast = getattr(host, "_adbcentral_activity_toast", None) if host is not None else None
+    if toast is None or not _alive(toast) or not key:
+        return
+    if toast.dismissed == key:
+        toast.dismissed = None
+    if toast.kwargs.get("key") == key and not toast.isHidden():
+        toast.timer.stop()
+        toast.hide()
+
+
+def toasts_muted(parent) -> bool:
+    """Whether the window's toasts are muted: Silent is ticked in the log
+    while the log shows (the window says, see MainWindow.toasts_muted)."""
+    host = parent.window() if parent is not None else None
+    muted = getattr(host, "toasts_muted", None)
+    return bool(muted()) if callable(muted) else False
 
 
 def copy_to_clipboard(parent, text: str, what: str = "") -> None:

@@ -188,6 +188,18 @@ def _no_winget(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_powershell_command_list(monkeypatch):
+    """PowerShell's own command list is never asked for in a test: it starts
+    powershell.exe in the background, which left its module cache in the
+    folder the tests ran in.  The common commands stand in."""
+    try:
+        from adbcentral.gui.device_tab import _LocalShellWidget
+    except ImportError:  # (no PySide6)
+        return
+    monkeypatch.setattr(_LocalShellWidget, "_PS_COMMANDS_ASKED", True)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_host_lookups():
     """Clear the scrcpy host-lookup memo between tests.
 

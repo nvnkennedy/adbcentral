@@ -360,26 +360,34 @@ class AppsPanel(QWidget):
             self.refresh()
         elif (not self._listing and self._listed_at is not None
               and time.monotonic() - self._listed_at > self._STALE_S):
-            self.refresh(announce=False)
+            # (quietly: the rows, the selected package and the scroll stay)
+            self.refresh(announce=False, quiet=True)
 
     def _device_job(self, fn):
         return self._adb_gate.wrap(fn) if self._adb_gate is not None else fn
 
-    def refresh(self, *, announce: bool = True, retry: bool = False):
+    def refresh(self, *, announce: bool = True, retry: bool = False, quiet: bool = False):
         """Re-list the packages.
 
         *announce* False keeps the resulting count out of the toast/status
         bar: the action that asked for the refresh has already reported
         itself, and its message is the one worth showing.  *retry*: asked by
-        the page itself after a failed listing (it keeps the retries left)."""
+        the page itself after a failed listing (it keeps the retries left).
+        *quiet*: the rows stay while it lists, and the package selected and
+        the scroll come back after (the page shown again after a while went
+        to Loading…, its selection and the actions on it gone)."""
         if self._closed:
             return
         if not retry:
             self._retries_left = self._RETRIES
         self._announce_count = announce
-        self.list.clear()
-        self._status_row("Loading…", "refresh", "dim")
-        self._sync_actions()
+        if quiet and self._listed and self.list.count():
+            self._keep = (self._selected(), self.list.verticalScrollBar().value())
+        else:
+            self._keep = None
+            self.list.clear()
+            self._status_row("Loading…", "refresh", "dim")
+            self._sync_actions()
         self._list_generation += 1
         if self._listing and time.monotonic() - self._listing_started < self._STUCK_S:
             self._refresh_pending = True  # listed when the running one ends
@@ -437,6 +445,13 @@ class AppsPanel(QWidget):
             self.filt.clear()
             self.filt.blockSignals(False)
         self._apply_filter(self.filt.text())
+        keep, self._keep = getattr(self, "_keep", None), None
+        if keep is not None and not new:
+            selected, scroll = keep
+            if selected in pkgs:
+                self._select_package(selected)
+            self.list.verticalScrollBar().setValue(scroll)
+            self._sync_actions()
         if new:
             self._select_package(new[0])
             self.trace.emit("[OK] now installed: " + ", ".join(new))

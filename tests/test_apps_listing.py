@@ -131,3 +131,19 @@ def test_the_page_lists_again_when_it_comes_back_after_a_while(page, qapp):
     _finish(page.held.pop())
     assert "com.installed.elsewhere" in _rows(page)
     page.hide()
+
+
+def test_coming_back_keeps_the_rows_and_the_selected_package(page, qapp):
+    """The re-list on coming back cleared the page to Loading…: the package
+    selected and the actions on it were gone."""
+    page.show()
+    _finish(page.held.pop())
+    page._select_package("com.example.app")
+    page.hide()
+    page.clock[0] += page._STALE_S + 1
+    page.show()
+    assert "com.example.app" in _rows(page)  # the rows stay while it lists
+    assert page._selected() == "com.example.app"
+    _finish(page.held.pop())
+    assert page._selected() == "com.example.app"
+    page.hide()

@@ -273,7 +273,7 @@ def test_settings_dialog(qapp):
     assert hasattr(dlg, "audio_enabled")
     assert hasattr(dlg, "font_combo")
     assert set(dlg._theme_buttons) == set(theme.theme_names())
-    assert dlg.duplicate_device_action.currentData() in {"ask", "terminal", "focus"}
+    assert dlg.duplicate_device_action.currentData() in {"full", "terminal", "focus"}
     pages = [dlg.nav.item(index).text() for index in range(dlg.nav.count())]
     assert pages[pages.index("Themes") + 1] == "Startup"
     dlg.reject()  # restores the live preview instead of leaking it into later tests
@@ -854,8 +854,8 @@ def test_device_tab_split_view_reuses_existing_pages(qapp):
             icon, label = {
                 "shell": ("⌨", "Terminal"),
                 "logcat": ("📜", "Logcat"),
-                "files": ("📁", "Files"),
-                "controls": ("🎛", "Device Control"),
+                "files": ("📁", "File Transfer"),
+                "controls": ("🎛", "Remote Control"),
             }[key]
             tab._add_subtab(page, icon, label)
 

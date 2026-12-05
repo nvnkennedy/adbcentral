@@ -378,8 +378,9 @@ def _stop_started_tools() -> None:
         from . import settings as settings_mod
 
         stop = settings_mod.get("stop_adb_on_exit", True)
+        keep_server = settings_mod.get("keep_adb_server", True)
     except Exception:
-        stop = True
+        stop, keep_server = True, True
     if stop:
         try:
             from .. import scrcpy
@@ -389,10 +390,16 @@ def _stop_started_tools() -> None:
                 log.info("closed %d scrcpy window(s) on exit", closed)
         except Exception as exc:
             log.warning("could not close scrcpy on exit: %s", exc)
-        try:
-            _stop_adb_server(log)
-        except Exception as exc:
-            log.warning("could not stop the adb server on exit: %s", exc)
+        if keep_server:
+            # Starting the adb server takes about 5 s (adb's own start, its
+            # USB scan); left running, the next start shows the devices with
+            # the window, as after Android Studio.  Settings → Startup.
+            log.info("left the adb server running for the next start (Settings → Startup)")
+        else:
+            try:
+                _stop_adb_server(log)
+            except Exception as exc:
+                log.warning("could not stop the adb server on exit: %s", exc)
     else:
         log.info("left scrcpy and the adb server running (Settings → Startup)")
     try:

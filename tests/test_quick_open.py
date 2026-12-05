@@ -263,7 +263,7 @@ def test_device_control_is_built_where_it_goes(qapp, monkeypatch):
         view = tab._control_view
         assert tab.inner.indexOf(view) >= 0
         names = [tab.inner.tabText(i) for i in range(tab.inner.count())]
-        assert names[:4] == ["Terminal", "Logcat", "Files", "Device Control"]
+        assert names[:4] == ["Terminal", "Logcat", "File Transfer", "Remote Control"]
         mirror_parent, mirror_moves = seen["mirror"]
         controls_parent, controls_moves = seen["controls"]
         assert mirror_parent is view.screen_card and controls_parent is view.controls_card

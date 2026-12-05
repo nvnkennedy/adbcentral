@@ -36,18 +36,18 @@ from PySide6.QtCore import (QEvent, QItemSelection, QItemSelectionModel, QMimeDa
                             Qt, Signal)
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit,
                                QTableWidget, QTableWidgetItem, QHeaderView, QInputDialog,
-                               QMessageBox, QLabel, QProgressBar, QSplitter, QMenu, QComboBox,
-                               QAbstractItemView, QApplication, QDialog, QPlainTextEdit,
-                               QRubberBand, QStyledItemDelegate, QToolButton)
+                               QMessageBox, QLabel, QLayout, QProgressBar, QSplitter, QMenu,
+                               QComboBox, QAbstractItemView, QApplication, QDialog,
+                               QPlainTextEdit, QRubberBand, QStyledItemDelegate, QToolButton)
 from PySide6.QtGui import QShortcut
 from PySide6.QtGui import QColor, QCursor, QKeySequence, QFont, QPainter, QTextCursor, QDrag
-from . import file_open, theme
+from . import file_open, fileutil, theme
 from .file_icons import file_icons
 from .fileutil import _alive, desktop_dir, download_dir, write_text_file
 from .icons import icon
 from .qtutil import (
-    cached_icon, close_jobs, disconnect_signals, exec_menu, page_toolbar, park_thread,
-    receiver_count, run_job, thread_running,
+    cached_icon, close_jobs, disconnect_signals, exec_menu, fit_on_screen, icon_only,
+    park_thread, receiver_count, run_job, thread_running,
 )
 from .transfer_log import (CANCELLED, DONE, FAILED, TransferLog, _strip_merge, measure_local,
                            measure_remote, transfer_name)
@@ -417,7 +417,7 @@ class _FileEditorDialog(QDialog):
     def __init__(self, title: str, path: str, content: str, on_save, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Edit — {title}")
-        self.resize(800, 580)
+        fit_on_screen(self, 800, 580)
         self.path = path
         self.on_save = on_save
         self._saving = False
@@ -468,7 +468,7 @@ class _FileEditorDialog(QDialog):
         self.b_save.setProperty("role", "ok")
         self.b_save.setIcon(icon("save", "on-accent"))
         self.b_save.clicked.connect(self._save)
-        self.b_save_close = QPushButton("Save & Close")
+        self.b_save_close = QPushButton("Save && Close")  # ("&&": one "&" shows none)
         self.b_save_close.setIcon(icon("check", "teal"))
         self.b_save_close.clicked.connect(self._save_and_close)
         self.b_cancel = QPushButton("Close")
@@ -644,22 +644,311 @@ def _late_icon(index, local_dir: str):
 
 
 class _PathEdit(QLineEdit):
-    """The folder path field: it takes the spare width of its header row but
-    asks for little, so Up and Refresh stay beside it on a laptop screen (a
-    window half a 1920-pixel screen wide keeps both header rows on one line)."""
+    """The folder path field: it takes the spare width of its pane's header
+    row but asks for little (see :class:`_PaneRow`)."""
 
     def sizeHint(self):
         hint = super().sizeHint()
         return QSize(min(hint.width(), 72), hint.height())
 
 
+class _PaneCount(QLabel):
+    """A pane's count beside its title: "9 folders, 480 files" and what is
+    selected.  :meth:`text` is always all of it.  On a row short of width
+    (after the path field gave up its own spare width) it shows what is
+    selected alone, "2 selected (1.4 MB)", where that fits, else it ends in
+    "…"; the tooltip has it all."""
+
+    MIN_WIDTH = 48
+    SEPARATOR = "   ·   "  # between the count and what is selected
+
+    def __init__(self, parent=None):
+        super().__init__("", parent)
+        self.setObjectName("mutedHint")
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self.setToolTip(text)
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        return QSize(min(hint.width(), self.MIN_WIDTH), hint.height())
+
+    def paintEvent(self, event):
+        shown = self.shown_text()
+        if shown == self.text():
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        self.style().drawItemText(painter, self.contentsRect(), int(self.alignment()),
+                                  self.palette(), self.isEnabled(), shown, self.foregroundRole())
+        painter.end()
+
+    def shown_text(self) -> str:
+        """What the label shows at its width."""
+        text, width = self.text(), self.contentsRect().width()
+        metrics = self.fontMetrics()
+        if metrics.horizontalAdvance(text) <= width:
+            return text
+        selection = text.rpartition(self.SEPARATOR)[2]
+        if selection != text and metrics.horizontalAdvance(selection) <= width:
+            return selection
+        return metrics.elidedText(text, Qt.ElideRight, width)
+
+
+class _PaneRow(QLayout):
+    """A pane's header (1.0.x; before it the folder shortcuts had a row of
+    their own above the panes, and the file buttons and the count one under
+    each list): the folders menu, the title and count, the drive and path
+    with Up and Refresh, then the file buttons as icons.
+
+    While they fit they share one row and the path field takes the spare
+    width.  A narrower pane takes the path field's width first (down to
+    :attr:`PATH_MIN`), then the count's (it ends in "…").  Narrower still,
+    whole groups go onto more rows, and a group too wide for a row of its
+    own is split evenly: no row is left holding a lone icon.  Where it wraps
+    depends only on the minimum widths, so a selection (a longer count) never
+    makes the row wrap or the list under it jump."""
+
+    GAP, ICON_GAP, EXTRA_GAP, GROUP_GAP, LINE_GAP = 4, 2, 6, 8, 4
+    PATH_MIN = 100
+    ICONS = ("icon", "extra")  # icon buttons; "extra" ones start a little apart
+
+    class _Entry:
+        __slots__ = ("item", "group", "role")
+
+        def __init__(self, item, group, role):
+            self.item, self.group, self.role = item, group, role
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._entries = []
+        self._adding = (0, "")
+        self._first_inset = self._first_height = 0
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def set_first_row_inset(self, inset: int, height: int = 0) -> None:
+        """Keep the first row *inset* px short of the right edge: a device
+        tab's Screen, Screenshot and Reboot float over the top right of the
+        page, where the device pane's header starts.  The rows under it get
+        the whole width (a right margin squeezed every row).  Where not even
+        the first group (the folders, the title and the count) fits beside
+        them, the header starts under them: a first row *height* px tall is
+        left to them."""
+        inset, height = max(0, int(inset)), max(0, int(height))
+        if (inset, height) != (self._first_inset, self._first_height):
+            self._first_inset, self._first_height = inset, height
+            self.invalidate()
+            if self.parentWidget() is not None:
+                self.parentWidget().updateGeometry()
+
+    def first_row_inset(self) -> int:
+        return self._first_inset
+
+    def add(self, widget, group: int, role: str = "") -> None:
+        """Add *widget* to *group* (groups wrap as a whole).  *role*: "icon"
+        or "extra" (icon buttons, set close together), "path" (takes the
+        spare width) or "count" (shortens after the path)."""
+        self._adding = (group, role)
+        self.addWidget(widget)
+
+    # ---- QLayout plumbing ----
+    def addItem(self, item):
+        self._entries.append(self._Entry(item, *self._adding))
+        self._adding = (self._adding[0], "")
+
+    def count(self):
+        return len(self._entries)
+
+    def itemAt(self, index):
+        return self._entries[index].item if 0 <= index < len(self._entries) else None
+
+    def takeAt(self, index):
+        return self._entries.pop(index).item if 0 <= index < len(self._entries) else None
+
+    def expandingDirections(self):
+        return Qt.Orientations(Qt.Orientation(0))
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._place(QRect(0, 0, width, 0), apply=False)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._place(rect, apply=True)
+
+    def sizeHint(self):
+        # as little as a flow layout asks for: the row never makes the page
+        # (or a split view's pane) ask for more width; heightForWidth says
+        # how tall it is at the width it gets
+        return self.minimumSize()
+
+    def minimumSize(self):
+        shown = self._shown()
+        width = max((self._widths(e)[0] for e in shown), default=0)
+        return self._with_margins(width, self._height(shown))
+
+    # ---- the arrangement ----
+    def _with_margins(self, width: int, height: int) -> QSize:
+        m = self.contentsMargins()
+        return QSize(width + m.left() + m.right(), height + m.top() + m.bottom())
+
+    def _shown(self):
+        return [e for e in self._entries if not e.item.isEmpty()]
+
+    @staticmethod
+    def _height(entries) -> int:
+        return max((e.item.sizeHint().height() for e in entries), default=0)
+
+    def _widths(self, entry) -> Tuple[int, int]:
+        """``(minimum, wanted)`` width of *entry*."""
+        hint = entry.item.sizeHint().width()
+        if entry.role == "path":
+            return self.PATH_MIN, self.PATH_MIN  # and then whatever is spare
+        if entry.role == "count":
+            return min(hint, entry.item.minimumSize().width()), hint
+        return hint, hint
+
+    def _gap(self, before, entry) -> int:
+        if before.group != entry.group:
+            return self.GROUP_GAP
+        if before.role in self.ICONS and entry.role in self.ICONS:
+            apart = entry.role == "extra" and before.role != "extra"
+            return self.ICON_GAP + (self.EXTRA_GAP if apart else 0)
+        return self.GAP
+
+    def _gaps(self, entries) -> int:
+        return sum(self._gap(a, b) for a, b in zip(entries, entries[1:]))
+
+    def _span(self, entries) -> int:
+        """The least width *entries* take on one row."""
+        return sum(self._widths(e)[0] for e in entries) + self._gaps(entries)
+
+    def _rows(self, entries, width: int, first: Optional[int] = None):
+        """*entries* on as few rows of *width* as they fit, whole groups kept
+        together; a group too wide for a row is split as evenly as it goes.
+        The first row is *first* wide (see :meth:`set_first_row_inset`)."""
+        first = width if first is None else max(1, min(first, width))
+        groups = []
+        for entry in entries:
+            if groups and groups[-1][-1].group == entry.group:
+                groups[-1].append(entry)
+            else:
+                groups.append([entry])
+        rows, row = [], []
+        if first < width and groups and self._span(groups[0]) > first:
+            rows.append([])  # the first row is left to what floats over it
+        for group in groups:
+            room = width if rows else first
+            if row and self._span(row + group) <= room:
+                row += group
+                continue
+            if row:
+                rows.append(row)
+                row, room = [], width
+            if self._span(group) <= room:
+                row = list(group)
+            else:
+                rows.extend(self._split(group, room))
+        if row:
+            rows.append(row)
+        return rows
+
+    def _split(self, group, width: int):
+        """*group* cut into the fewest rows that fit *width*, the widest of
+        them as narrow as it can be (eight icons: four and four, not seven
+        and one)."""
+        n = len(group)
+        for count in range(2, n + 1):
+            memo = {}
+
+            def best(start, rows):
+                key = (start, rows)
+                if key not in memo:
+                    memo[key] = None
+                    if rows == 1:
+                        span = self._span(group[start:])
+                        if span <= width:
+                            memo[key] = (span, (n,))
+                    else:
+                        for end in range(start + 1, n - rows + 2):
+                            span = self._span(group[start:end])
+                            if span > width:
+                                break
+                            rest = best(end, rows - 1)
+                            if rest is not None and (memo[key] is None
+                                                     or max(span, rest[0]) < memo[key][0]):
+                                memo[key] = (max(span, rest[0]), (end,) + rest[1])
+                return memo[key]
+
+            found = best(0, count)
+            if found is not None:
+                cuts, start, out = found[1], 0, []
+                for end in cuts:
+                    out.append(group[start:end])
+                    start = end
+                return out
+        return [[entry] for entry in group]
+
+    def _fill(self, row, width: int) -> List[int]:
+        """The widths of *row*'s entries on a row *width* wide: the count gets
+        what it wants first (the path gives up its width first), then the
+        path takes the rest."""
+        widths = [self._widths(e)[0] for e in row]
+        spare = width - sum(widths) - self._gaps(row)
+        order = [i for i, e in enumerate(row) if e.role == "count"] + \
+            [i for i, e in enumerate(row) if e.role == "path"]
+        for i in order:
+            if spare <= 0:
+                break
+            if row[i].role == "count":
+                more = min(spare, self._widths(row[i])[1] - widths[i])
+            else:
+                more = spare
+            widths[i] += more
+            spare -= more
+        if spare < 0:  # narrower than one entry: the path, then the count, give way
+            for i in reversed(order):
+                less = min(-spare, widths[i])
+                widths[i] -= less
+                spare += less
+        return widths
+
+    def _place(self, rect, apply: bool) -> int:
+        m = self.contentsMargins()
+        area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        shown = self._shown()
+        if not shown:
+            return m.top() + m.bottom()
+        full = max(1, area.width())
+        first = max(1, full - self._first_inset)
+        rows = self._rows(shown, full, first)
+        y = area.y()
+        for number, row in enumerate(rows):
+            height = self._height(row) if row else self._first_height
+            if apply:
+                x, before = area.x(), None
+                for entry, width in zip(row, self._fill(row, full if number else first)):
+                    if before is not None:
+                        x += self._gap(before, entry)
+                    tall = min(height, entry.item.sizeHint().height())
+                    entry.item.setGeometry(QRect(x, y + (height - tall) // 2, width, tall))
+                    x += width
+                    before = entry
+            y += height + (self.LINE_GAP if number < len(rows) - 1 else 0)
+        return y - rect.y() + m.bottom()
+
+
 class _LevelPanes(QObject):
     """Keeps the PC and device panes level whatever their widths: each pane's
-    header row as tall as the other's, and its footer (the status line and
-    the file buttons) too.  A row that wraps on one side only (the PC side
-    also has the drive list; a pane dragged narrower) moved that side's list
-    down, so the lists started at different heights.  The middle column gets
-    the lists' height, so Push and Pull are centred between them.
+    header as tall as the other's.  A header that wraps on one side only (the
+    PC side also has the drive list; a pane dragged narrower) moved that
+    side's list down, so the lists started at different heights.  The middle
+    column gets the lists' height, so Push and Pull are centred between them.
+    *feet* (rows under the lists) are levelled too; the Files page has none
+    since 1.0.x.
 
     A pane dragged shut (no width) is left out: the pane beside it has
     nothing to be level with, and keeps the heights its own width asks for."""
@@ -694,8 +983,9 @@ class _LevelPanes(QObject):
     def level(self):
         if not all(w.isVisible() for w in self._heads + self._feet):
             return  # not shown yet: once shown it is laid out, and levelled
-        top, bottom = self._even(self._heads), self._even(self._feet)
-        self._middle.setContentsMargins(0, top + self._gap, 0, bottom + self._gap)
+        top = self._even(self._heads)
+        bottom = self._even(self._feet) + self._gap if self._feet else 0
+        self._middle.setContentsMargins(0, top + self._gap, 0, bottom)
 
 
 class _FileTableWidget(QTableWidget):
@@ -713,10 +1003,14 @@ class _FileTableWidget(QTableWidget):
     # (column, table width below which it hides): on a narrow pane Type (the
     # icon already says it) and then Owner give their room to the names.
     NARROW_HIDDEN_COLUMNS = ((2, 760), (5, 640))
+    # the narrowest the names get (see _fit_names)
+    NAME_MIN = 150
 
     def __init__(self, is_remote: bool = False, parent=None):
         super().__init__(0, 6, parent)
+        self._fitting = False  # _fit_names is under way
         self.is_remote = is_remote
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.base_dir = ""
         self.icons_waiting = False  # a row shows its glyph until Windows has its icon
         self.browser = None  # owning FileBrowser (identifies the device of remote drags)
@@ -759,6 +1053,32 @@ class _FileTableWidget(QTableWidget):
         for column, below in self.NARROW_HIDDEN_COLUMNS:
             if column < self.columnCount() and self.isColumnHidden(column) != (width < below):
                 self.setColumnHidden(column, width < below)
+
+    def updateGeometries(self):
+        super().updateGeometries()
+        self._fit_names()
+
+    def _fit_names(self) -> None:
+        """The names stretch over the room the other columns leave, but never
+        below :attr:`NAME_MIN`: on a pane narrower than that (half a laptop
+        screen) the other columns go past the right edge and the list
+        scrolls sideways.  A stretched column got the header's 48 px there,
+        a name cut to its icon."""
+        header = self.horizontalHeader()
+        if getattr(self, "_fitting", True) or header.count() == 0:
+            return  # (or not set up yet)
+        others = sum(header.sectionSize(c) for c in range(1, header.count())
+                     if not header.isSectionHidden(c))
+        stretch = self.viewport().width() - others >= self.NAME_MIN
+        mode = QHeaderView.Stretch if stretch else QHeaderView.Interactive
+        self._fitting = True
+        try:
+            if header.sectionResizeMode(0) != mode:
+                header.setSectionResizeMode(0, mode)
+            if not stretch and header.sectionSize(0) != self.NAME_MIN:
+                header.resizeSection(0, self.NAME_MIN)
+        finally:
+            self._fitting = False
 
     def inexact_reason(self) -> str:
         """Why the names in :attr:`unsafe_names` are left alone, for a message."""
@@ -1975,6 +2295,8 @@ class FileBrowser(QWidget):
     new_tab_requested = Signal(str, str)
 
     COLUMNS = ["Name", "Size", "Type", "Date Modified", "Permissions", "Owner"]
+    # the lists' rows (26 px before 1.0.x): about 28 rows at 1366 x 768
+    ROW_HEIGHT = 22
 
     _parse_ls_line = staticmethod(_parse_ls_line)
 
@@ -2028,79 +2350,36 @@ class FileBrowser(QWidget):
         self._status_timer.setInterval(0)
         self._status_timer.timeout.connect(self._update_pane_statuses)
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-
-        from .flowlayout import ToolbarFlowLayout
-
-        # Page toolbar: quick jumps for this PC (left) and the device (right).
-        # Its rows wrap instead of widening the window when the tab is narrow.
-        toolbar, qbar = page_toolbar()
-        # Colour language: this PC is blue, the device is green (Push/Pull match).
-        jump_pc = QLabel("PC folders")
-        jump_pc.setObjectName("mutedHint")
-        qbar.addWidget(jump_pc)
-        home = os.path.expanduser("~")
-        # where the system keeps them: a Desktop that OneDrive backs up is not ~/Desktop
-        for lbl, glyph, p in (("Home", "house", home),
-                              ("Desktop", "monitor", desktop_dir()),
-                              ("Downloads", "download", download_dir())):
-            b = self._flat_button(lbl)
-            b.setIcon(icon(glyph, "blue"))
-            b.setToolTip(f"Open {p}")
-            b.clicked.connect(lambda _=False, path=p: self._jump_local(path))
-            qbar.addWidget(b)
-        qbar.addStretch(1)
-        jump_dev = QLabel("Device folders")
-        jump_dev.setObjectName("mutedHint")
-        qbar.addWidget(jump_dev)
-        for lbl, glyph, p in (("/sdcard", "smartphone", "/sdcard"),
-                              ("/data/local/tmp", "folder", "/data/local/tmp"),
-                              ("/", "folder", "/")):
-            b = self._flat_button(lbl)
-            b.setIcon(icon(glyph, "green"))
-            b.setToolTip(f"Open {p} on the device")
-            b.clicked.connect(lambda _=False, path=p: self._jump_remote(path))
-            qbar.addWidget(b)
-        self.btn_new_tab = self._flat_button("New tab")
-        self.btn_new_tab.setIcon(icon("plus", "blue"))
-        self.btn_new_tab.setToolTip(
-            "Open another Files tab on this device, starting in these folders "
-            "(Ctrl+Shift+T)")
-        self.btn_new_tab.clicked.connect(self._request_new_tab)
-        self.btn_new_tab.hide()  # shown once a device tab listens (showEvent)
-        qbar.addWidget(self.btn_new_tab)
-        # the shortcuts and drag hints (the line under the lists before 7.0.0)
-        from PySide6.QtWidgets import QToolButton
-        self._hint_button = QToolButton()
-        self._hint_button.setObjectName("iconButton")
-        self._hint_button.setCheckable(True)
-        self._hint_button.setIcon(icon("help", "blue"))
-        self._hint_button.setAccessibleName("Shortcuts and drag hints")
-        qbar.addWidget(self._hint_button)
-        # Not Ctrl+T/Ctrl+W: the main window owns those (new session / close
-        # tab), and a second binding would make both ambiguous.
-        QShortcut(QKeySequence("Ctrl+Shift+T"), self, activated=self._request_new_tab,
-                  context=Qt.WidgetWithChildrenShortcut)  # (keyword: see transfer_panel)
-        lay.addWidget(toolbar)
-
-        body = QVBoxLayout()
-        body.setContentsMargins(12, 12, 12, 8)
+        # 1.0.x: no page toolbar and no row under the lists.  Each pane has
+        # one header row (see _PaneRow): its folders menu, title and count,
+        # drive and path with Up and Refresh, and its file buttons as icons;
+        # New tab and the hints button end the device pane's row.  The rows
+        # of the lists are 22 px.  Together that is about 28 rows of each list
+        # where 20 fitted on a 1366 x 768 screen.
+        body = QVBoxLayout(self)
+        body.setContentsMargins(8, 8, 8, 8)
         body.setSpacing(8)
-        lay.addLayout(body, 1)
 
         # Main Splitter: [Local PC Table] | [Center Transfer Controls] | [Android Device Table]
         split = QSplitter(Qt.Horizontal)
         split.setHandleWidth(8)
 
         # ----------------- Left Pane: Local PC -----------------
+        # Colour language: this PC is blue, the device is green (Push/Pull match).
         left_w = QWidget()
         left_lay = QVBoxLayout(left_w)
-        left_lay.setContentsMargins(0, 0, 0, 0); left_lay.setSpacing(8)
+        left_lay.setContentsMargins(0, 0, 0, 0); left_lay.setSpacing(6)
 
-        ltop = ToolbarFlowLayout(hspacing=8, vspacing=6)
+        lhead = QWidget()
+        ltop = _PaneRow(lhead)
+        # where the system keeps them: a Desktop that OneDrive backs up is not ~/Desktop
+        self.btn_pc_folders = self._folders_button(
+            "PC folders", "blue", (("Home", "house", os.path.expanduser("~")),
+                                   ("Desktop", "monitor", desktop_dir()),
+                                   ("Downloads", "download", download_dir())),
+            "_jump_local", "Open {}")
         ltitle = self._pane_title("This PC", "monitor", "blue")
+        self.local_status = self._pane_status()
         self.cmb_drives = QComboBox()
         # Filled by a worker (_on_drives); starts with the current drive only.
         self.cmb_drives.addItem(_drive_of(self.local_cwd))
@@ -2117,13 +2396,23 @@ class FileBrowser(QWidget):
         lref.setToolTip("Refresh local listing (F5)")
         lref.clicked.connect(self.refresh_local)
 
-        ltop.addWidget(ltitle)
-        ltop.addWidget(self.cmb_drives)
-        ltop.addWidget(self.local_path, 1)
-        ltop.addWidget(lup)
-        ltop.addWidget(lref)
-        lhead = QWidget()
-        lhead.setLayout(ltop)
+        ltop.add(self.btn_pc_folders, 0, "icon")
+        ltop.add(ltitle, 0)
+        ltop.add(self.local_status, 0, "count")
+        ltop.add(self.cmb_drives, 1)
+        ltop.add(self.local_path, 1, "path")
+        ltop.add(self._icon_button(lup), 1, "icon")
+        ltop.add(self._icon_button(lref), 1, "icon")
+        for button in self._pane_ops((
+                ("New folder", self._local_mkdir),
+                ("New file", self._local_newfile),
+                ("Open", self._local_open),
+                ("Edit", self._local_edit),
+                ("Copy", self._local_copy),
+                ("Paste", self._local_paste),
+                ("Rename", self._local_rename),
+        ), self._local_delete):
+            ltop.add(button, 2, "icon")
         left_lay.addWidget(lhead)
 
         self.local_table = self._create_table(is_remote=False)
@@ -2134,17 +2423,6 @@ class FileBrowser(QWidget):
         self.local_table.customContextMenuRequested.connect(self._context_local)
         self.local_table.dropped.connect(self._on_local_dropped)
         left_lay.addWidget(self.local_table, 1)
-        self.local_status = self._pane_status()
-        lfoot = self._pane_foot(self.local_status, self._pane_ops((
-            ("New folder", self._local_mkdir),
-            ("New file", self._local_newfile),
-            ("Open", self._local_open),
-            ("Edit", self._local_edit),
-            ("Copy", self._local_copy),
-            ("Paste", self._local_paste),
-            ("Rename", self._local_rename),
-        ), self._local_delete))
-        left_lay.addWidget(lfoot)
 
         # ----------------- Center Action Column -----------------
         # Push and Pull alike, one above the other, centred between the lists
@@ -2172,10 +2450,17 @@ class FileBrowser(QWidget):
         # ----------------- Right Pane: Android Device -----------------
         right_w = QWidget()
         right_lay = QVBoxLayout(right_w)
-        right_lay.setContentsMargins(0, 0, 0, 0); right_lay.setSpacing(8)
+        right_lay.setContentsMargins(0, 0, 0, 0); right_lay.setSpacing(left_lay.spacing())
 
-        rtop = ToolbarFlowLayout(hspacing=8, vspacing=6)
+        rhead = QWidget()
+        rtop = _PaneRow(rhead)
+        self.btn_device_folders = self._folders_button(
+            "Device folders", "green", (("/sdcard", "smartphone", "/sdcard"),
+                                        ("/data/local/tmp", "folder", "/data/local/tmp"),
+                                        ("/", "folder", "/")),
+            "_jump_remote", "Open {} on the device")
         rtitle = self._pane_title("Device", "smartphone", "green")
+        self.remote_status = self._pane_status()
         self.remote_path = _PathEdit(self.remote_cwd)
         self.remote_path.returnPressed.connect(self._go_remote)
         rup = self._flat_button("Up")
@@ -2186,12 +2471,43 @@ class FileBrowser(QWidget):
         rref.setIcon(icon("refresh", "green"))
         rref.setToolTip("Refresh device listing (F5)")
         rref.clicked.connect(self.refresh_remote)
+        self.btn_new_tab = self._flat_button("New tab")
+        self.btn_new_tab.setIcon(icon("plus", "blue"))
+        self.btn_new_tab.setToolTip(
+            "Open another Transfer tab on this device, starting in these folders "
+            "(Ctrl+Shift+T)")
+        self.btn_new_tab.clicked.connect(self._request_new_tab)
+        self.btn_new_tab.hide()  # shown once a device tab listens (showEvent)
+        # Not Ctrl+T/Ctrl+W: the main window owns those (new session / close
+        # tab), and a second binding would make both ambiguous.
+        QShortcut(QKeySequence("Ctrl+Shift+T"), self, activated=self._request_new_tab,
+                  context=Qt.WidgetWithChildrenShortcut)  # (keyword: see transfer_panel)
+        # the shortcuts and drag hints (the line under the lists before 7.0.0)
+        self._hint_button = QToolButton()
+        self._hint_button.setObjectName("iconButton")
+        self._hint_button.setCheckable(True)
+        self._hint_button.setIcon(icon("help", "blue"))
+        self._hint_button.setAccessibleName("Shortcuts and drag hints")
+        self._hint_button.setFocusPolicy(Qt.TabFocus)
 
-        rtop.addWidget(rtitle)
-        rtop.addWidget(self.remote_path, 1)
-        rtop.addWidget(rup); rtop.addWidget(rref)
-        rhead = QWidget()
-        rhead.setLayout(rtop)
+        rtop.add(self.btn_device_folders, 0, "icon")
+        rtop.add(rtitle, 0)
+        rtop.add(self.remote_status, 0, "count")
+        rtop.add(self.remote_path, 1, "path")
+        rtop.add(self._icon_button(rup), 1, "icon")
+        rtop.add(self._icon_button(rref), 1, "icon")
+        for button in self._pane_ops((
+                ("New folder", self._remote_mkdir),
+                ("New file", self._remote_newfile),
+                ("Open", self._remote_open),
+                ("Edit", self._remote_edit),
+                ("Copy", self._remote_copy),
+                ("Paste", self._remote_paste),
+                ("Rename", self._remote_rename),
+        ), self._remote_delete):
+            rtop.add(button, 2, "icon")
+        rtop.add(self._icon_button(self.btn_new_tab), 2, "extra")
+        rtop.add(self._icon_button(self._hint_button), 2, "extra")
         right_lay.addWidget(rhead)
 
         self.remote_table = self._create_table(is_remote=True)
@@ -2205,17 +2521,6 @@ class FileBrowser(QWidget):
         self.remote_table.customContextMenuRequested.connect(self._context_remote)
         self.remote_table.dropped.connect(self._on_remote_dropped)
         right_lay.addWidget(self.remote_table, 1)
-        self.remote_status = self._pane_status()
-        rfoot = self._pane_foot(self.remote_status, self._pane_ops((
-            ("New folder", self._remote_mkdir),
-            ("New file", self._remote_newfile),
-            ("Open", self._remote_open),
-            ("Edit", self._remote_edit),
-            ("Copy", self._remote_copy),
-            ("Paste", self._remote_paste),
-            ("Rename", self._remote_rename),
-        ), self._remote_delete))
-        right_lay.addWidget(rfoot)
 
         split.addWidget(left_w)
         split.addWidget(center_w)
@@ -2224,7 +2529,7 @@ class FileBrowser(QWidget):
         split.setStretchFactor(1, 0)
         split.setStretchFactor(2, 5)
         split.setSizes([460, 104, 460])
-        self._level = _LevelPanes((lhead, rhead), (lfoot, rfoot), center_lay, left_lay.spacing())
+        self._level = _LevelPanes((lhead, rhead), (), center_lay, left_lay.spacing())
         # The panes above, the transfer history below: the handle between them
         # gives the history as much room as the user wants.
         self._vsplit = QSplitter(Qt.Vertical)
@@ -2268,8 +2573,9 @@ class FileBrowser(QWidget):
                            f"F4 Edit   ·   F5 Refresh   ·   {delete_hint}")
         self.hint.setObjectName("mutedHint")
         self.hint.setWordWrap(True)
-        # 7.0.0: the hint line is the ? button's tooltip in the folders row
-        # (a click shows the line again), so the lists keep the height.
+        # 7.0.0: the hint line is the ? button's tooltip (1.0.x: at the end of
+        # the device pane's header row; a click shows the line again), so the
+        # lists keep the height.
         self.hint.setVisible(False)
         body.addWidget(self.hint)
         help_button = getattr(self, "_hint_button", None)
@@ -2348,23 +2654,39 @@ class FileBrowser(QWidget):
 
     @staticmethod
     def _pane_status() -> QLabel:
-        label = QLabel("")
-        label.setObjectName("mutedHint")
-        return label
+        return _PaneCount()
 
-    @staticmethod
-    def _pane_foot(status: QLabel, ops) -> QWidget:
-        """A pane's footer, one slim row: its file buttons (icons), its status
-        line, and Delete on the right."""
-        row, delete = ops
-        foot = QWidget()
-        lay = QHBoxLayout(foot)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
-        lay.addLayout(row, 1)  # the icons take the spare width (and wrap only when cramped)
-        lay.addWidget(status)
-        lay.addWidget(delete)
-        return foot
+    # the side of an icon button in a pane's header row (a 16 px icon)
+    ICON_BUTTON = 24
+
+    @classmethod
+    def _icon_button(cls, button):
+        """*button* as a square icon: its label becomes its accessible name
+        and leads its tooltip (see ``qtutil.icon_only``)."""
+        icon_only(button)
+        button.setFixedSize(cls.ICON_BUTTON, cls.ICON_BUTTON)
+        return button
+
+    def _folders_button(self, name: str, tone: str, places, jump: str, tip: str) -> QToolButton:
+        """A pane's folder shortcuts: a bookmark whose menu opens them (before
+        1.0.x, buttons on a toolbar row of their own).  *places* are ``(label,
+        icon, path)``; *jump* names the method that opens a path; *tip*
+        (``"Open {}"``) is each item's tooltip."""
+        button = QToolButton()
+        button.setObjectName("iconButton")
+        button.setIcon(icon("bookmark", tone))
+        button.setPopupMode(QToolButton.InstantPopup)
+        button.setFocusPolicy(Qt.TabFocus)  # a click keeps the pane's focus
+        button.setAccessibleName(name)
+        button.setToolTip(f"{name}: " + ", ".join(label for label, _glyph, _path in places))
+        menu = QMenu(button)
+        menu.setToolTipsVisible(True)
+        for label, glyph, path in places:
+            action = menu.addAction(icon(glyph, tone), label)
+            action.setToolTip(tip.format(path))
+            action.triggered.connect(lambda _=False, where=path: getattr(self, jump)(where))
+        button.setMenu(menu)
+        return self._icon_button(button)
 
     @staticmethod
     def _transfer_button(text: str, glyph: str, tone: str, tip: str) -> QPushButton:
@@ -2396,31 +2718,26 @@ class FileBrowser(QWidget):
         title.setObjectName("paneTitle")  # bold, flush left (theme.py)
         return title
 
-    @staticmethod
-    def _pane_ops(actions, delete_slot):
-        """A pane's file operations: ``(row of icon buttons, Delete)``.  Each
-        icon's name is its tooltip and accessible name (7.0.0: one slim row,
-        so the lists keep the height)."""
-        from .flowlayout import ToolbarFlowLayout
-        from .qtutil import icon_only
-
-        row = ToolbarFlowLayout(hspacing=2, vspacing=6)
+    @classmethod
+    def _pane_ops(cls, actions, delete_slot) -> List[QPushButton]:
+        """A pane's file operations as icon buttons, Delete last (red).  Each
+        icon's name is its tooltip and accessible name (1.0.x: in the pane's
+        header row; 7.0.0 to 1.0.0, a row under the list)."""
+        buttons = []
         for text, fn in actions:
-            b = FileBrowser._flat_button(text)
+            b = cls._flat_button(text)
             glyph, tone = _PANE_OP_ICONS.get(text, ("file", "dim"))
             b.setIcon(icon(glyph, tone))
             if text in _PANE_OP_TIPS:
                 b.setToolTip(_PANE_OP_TIPS[text])
             b.clicked.connect(fn)
-            icon_only(b)
-            row.addWidget(b)
-        delete = QPushButton("Delete")
+            buttons.append(cls._icon_button(b))
+        delete = cls._flat_button("Delete")
         delete.setProperty("role", "danger")
-        delete.setObjectName("paneOp")
-        delete.setFocusPolicy(Qt.TabFocus)
         delete.setIcon(icon("trash", "on-danger"))
         delete.clicked.connect(delete_slot)
-        return row, delete
+        buttons.append(cls._icon_button(delete))
+        return buttons
 
     def _create_table(self, is_remote: bool = False) -> _FileTableWidget:
         table = _FileTableWidget(is_remote=is_remote, parent=self)
@@ -2433,9 +2750,13 @@ class FileBrowser(QWidget):
         table.setWordWrap(False)
         # long names keep their extension ("app-rel…v2.apk"); other columns cut at the end
         table.setItemDelegateForColumn(0, _NameDelegate(table))
-        table.setIconSize(QSize(18, 18))
-        table.verticalHeader().setVisible(False)
-        table.verticalHeader().setDefaultSectionSize(26)
+        table.setIconSize(QSize(16, 16))
+        rows = table.verticalHeader()
+        rows.setVisible(False)
+        # Qt 6 keeps every row at least the header's minimum section size (24
+        # px from this style): lowered first, or the 22 px would not take.
+        rows.setMinimumSectionSize(self.ROW_HEIGHT - 6)
+        rows.setDefaultSectionSize(self.ROW_HEIGHT)
         header = table.horizontalHeader()
         header.setStretchLastSection(False)
         header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -2577,7 +2898,7 @@ class FileBrowser(QWidget):
         text = ", ".join(parts)
         selected, size = table.selection_summary()
         if selected:
-            text += f"   ·   {selected} selected"
+            text += f"{_PaneCount.SEPARATOR}{selected} selected"
             if size:
                 text += f" ({_human_size(size)})"
         label.setText(text)
@@ -3139,6 +3460,10 @@ class FileBrowser(QWidget):
             summary = self._batch_summary()
             if summary:
                 self.log.emit(summary)
+            # the batch's progress toast goes (the summary's toast, if one
+            # shows, has replaced it already); the next batch is new work
+            fileutil.end_activity(self.window(), self._toast_key())
+            self._toast_batch = getattr(self, "_toast_batch", 0) + 1
             self.transfer_panel.refresh()
             self.refresh_local()
             self.refresh_remote()
@@ -3184,12 +3509,37 @@ class FileBrowser(QWidget):
         park_thread(t)
         t.start()
         self.transfer_panel.refresh()
+        if self._transfer is t:  # (a stand-in thread may have ended in start())
+            self._show_transfer_toast(name)
+
+    def _batch_percent(self) -> int:
+        """How far the whole batch is, 0-100 (by size once the sizes are known)."""
+        return round(self.transfers.stats().fraction * 100)
+
+    def _show_transfer_toast(self, name: str) -> None:
+        """The window's activity toast follows the batch: "Pushing clip.mp4",
+        how many more wait, the batch's progress and Cancel.  The "[OK] push"
+        line or the batch summary that follows replaces it in place."""
+        if fileutil.toasts_muted(self):
+            return  # Silent in the log: no toasts (the transfer details show it)
+        stats = self.transfers.stats()
+        fileutil.activity_toast(
+            self.window(), f"{stats.verb} {name}",
+            detail=f"{len(self._queue)} more queued" if self._queue else "",
+            progress=round(stats.fraction * 100),
+            on_cancel=self._guarded(self.cancel_transfers), key=self._toast_key())
+
+    def _toast_key(self) -> str:
+        """The work the toast of this page's batch of transfers shows (see
+        fileutil.activity_toast): dismissed, it stays away for the batch."""
+        return f"transfers-{id(self)}-{getattr(self, '_toast_batch', 0)}"
 
     def _on_transfer_progress(self, t, percent) -> None:
         if t is not self._transfer or self._closing:
             return  # a late report from a transfer that already ended
         self.transfers.progress(getattr(t, "_transfer_id", None), percent)
         self.transfer_panel.refresh()
+        fileutil.activity_progress(self.window(), self._batch_percent(), key=self._toast_key())
 
     def _on_transfer_result(self, t, result) -> None:
         """The worker's TransferResult: the real size and time of what it copied."""
@@ -4311,7 +4661,7 @@ class FileBrowser(QWidget):
         if still_open:
             names = ", ".join(still_open[:5]) + ("…" if len(still_open) > 5 else "")
             self.log.emit(f"[WARNING] Saving {names} in its app no longer sends it to the "
-                          "device: the Files tab it was opened from was closed.")
+                          "device: the Transfer tab it was opened from was closed.")
         self._copies.stop()
         hooks, self._after_pull = list(self._after_pull.values()), {}
         for _done, dropped in hooks:
