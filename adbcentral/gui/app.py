@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ..config import user_path
 from .main_window import MainWindow, ICON_PATH
+from .qtutil import wait_parked
 
 _window = None  # set after creation, used by the exception hook
 _instance_lock = None  # kept alive for the lifetime of the GUI process
@@ -516,6 +517,10 @@ def _close_for_host(window) -> None:
     QApplication.instance().quit()
 
 
+# How long the way out waits for workers that outlived the window.
+_WORKERS_WAIT_S = 3.0
+
+
 def _exit_now(code: int):
     """End the GUI process with *code*: the exit handlers run (settings,
     temporary files, logging), then the process ends without Python's
@@ -636,6 +641,10 @@ def main(argv=None):
             api.stop()
         _stop_started_tools()
         _release_instance_lock()
+    # A worker that outlived the window (a save asked for just before
+    # quitting, a file transfer, a screenshot) gets a moment to finish:
+    # _exit_now ends the process, and with it any worker still running.
+    wait_parked(_WORKERS_WAIT_S)
     _exit_now(code)
 
 

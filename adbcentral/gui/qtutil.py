@@ -230,6 +230,22 @@ def park_thread(t) -> None:
     t.destroyed.connect(lambda *_args: _unpark(t))
 
 
+def wait_parked(timeout: float) -> bool:
+    """Wait up to *timeout* seconds for the parked threads to finish; whether
+    they all did.  For the way out, once the event loop has ended (see
+    ``app.main``)."""
+    import time
+
+    deadline = time.monotonic() + max(0.0, timeout)
+    for t in list(_parked):
+        try:
+            if not t.wait(max(0, int((deadline - time.monotonic()) * 1000))):
+                return False
+        except RuntimeError:  # the C++ object is already gone: not running
+            continue
+    return True
+
+
 def thread_running(t) -> bool:
     """``t.isRunning()`` that treats a missing or already-deleted QThread as stopped.
 

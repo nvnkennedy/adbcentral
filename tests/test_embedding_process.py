@@ -84,6 +84,47 @@ def test_quitting_with_a_worker_still_running_ends_with_exit_code_0(tmp_path, mo
     assert tadb.process.wait(timeout=60) == 0
 
 
+# A save the user asked for just before quitting: it starts as the window
+# closes and takes a moment, on a worker that outlives the window.
+_SAVING_AT_EXIT = """
+import os, sys, time
+from PySide6.QtCore import QThread
+import adbcentral.gui.main_window as mw
+from adbcentral.gui.qtutil import park_thread
+
+class Saving(QThread):
+    def run(self):
+        time.sleep(1.5)
+        with open(os.environ["ADBCENTRAL_TEST_SAVED"], "w") as fh:
+            fh.write("saved")
+
+closing = mw.MainWindow.closeEvent
+def close_event(self, event):
+    saving = Saving()
+    park_thread(saving)  # as write_file_async keeps its save
+    saving.start()
+    closing(self, event)
+mw.MainWindow.closeEvent = close_event
+import adbcentral.gui.app as app
+raise SystemExit(app.main(sys.argv[1:]))
+"""
+
+
+def test_a_save_still_running_at_quit_is_finished_first(tmp_path, monkeypatch):
+    """The process ended as soon as the window was gone, cutting off a save,
+    a file transfer or a screenshot still being written; a worker that
+    outlived the window now gets a few seconds to finish."""
+    saved = tmp_path / "saved.txt"
+    for key, value in _env(tmp_path).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("ADBCENTRAL_TEST_SAVED", str(saved))
+    monkeypatch.setattr(embed, "command", lambda exe=None: [sys.executable, "-c", _SAVING_AT_EXIT])
+    tadb = embed.launch(None, timeout=120)
+    tadb.close(timeout=60)
+    assert tadb.process.wait(timeout=60) == 0
+    assert saved.read_text(encoding="utf-8") == "saved"
+
+
 @pytest.mark.skipif(os.name != "nt", reason="window handles are Windows'")
 def test_a_window_that_is_not_there_is_said_in_the_handshake(tmp_path):
     handshake = tmp_path / "handshake.json"
