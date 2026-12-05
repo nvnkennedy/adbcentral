@@ -49,11 +49,17 @@ from ..results import strip_ansi
 # The only pages that can take part in a session workspace.  They remain the
 # same persistent widgets used by the normal tab view; split mode never starts
 # a second shell, logcat stream, file browser, or mirror.
+# The pages a split view may show (a page the device has not got is left
+# out, e.g. IVI Displays on a phone).  Apps, Phone and IVI Displays were not
+# offered, so the four-pane grid had exactly four choices: no choice at all.
 _SPLIT_VIEW_META = {
     "shell": ("⌨", "Terminal"),
     "controls": ("🎛", "Device Control"),
     "files": ("📁", "Files"),
     "logcat": ("📜", "Logcat"),
+    "apps": ("📦", "Apps"),
+    "phone": ("📞", "Phone"),
+    "ivi": ("▦", "IVI Displays"),
 }
 
 
@@ -6458,6 +6464,25 @@ class DeviceTab(QWidget):
             return
         self._activate_split(keys, orientation)
 
+    def _device_actions_compact(self, compact: bool) -> None:
+        """The device actions as icons alone (in a split pane's header, their
+        names in their tooltips) or with their names (beside the page tabs)."""
+        actions = getattr(self, "_device_actions", None)
+        if actions is None:
+            return
+        for button in actions.findChildren(QToolButton):
+            if button.icon().isNull():
+                continue
+            if compact:
+                if button.property("splitStyle") is None:
+                    button.setProperty("splitStyle", int(button.toolButtonStyle().value))
+                    if not button.toolTip():
+                        button.setToolTip(button.text().replace(" ▾", ""))
+                button.setToolButtonStyle(Qt.ToolButtonIconOnly)
+            elif button.property("splitStyle") is not None:
+                button.setToolButtonStyle(Qt.ToolButtonStyle(button.property("splitStyle")))
+                button.setProperty("splitStyle", None)
+
     def _make_split_pane(self, key, widget):
         icon, label = self._split_meta(key)
         pane = QFrame()
@@ -6468,9 +6493,18 @@ class DeviceTab(QWidget):
         layout = QVBoxLayout(pane)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        # One slim header per pane: its title, and in one of them the device
+        # actions (see _activate_split), so no row of their own above the panes.
+        header = QWidget()
+        header.setObjectName("splitPaneHeader")
+        row = QHBoxLayout(header)
+        row.setContentsMargins(0, 0, 4, 0)
+        row.setSpacing(4)
         title = QLabel(f"  {icon}  {label}")
         title.setObjectName("splitPaneTitle")
-        layout.addWidget(title)
+        row.addWidget(title, 1)
+        pane.header_row = row
+        layout.addWidget(header)
         layout.addWidget(widget, 1)
         # QTabWidget.removeTab() deliberately hides its page.  Reparenting it
         # into the splitter does not undo that flag, which produced labelled
@@ -6587,10 +6621,16 @@ class DeviceTab(QWidget):
             tabs[key].show()
         self._split_menu.setTitle(f"Split view ({len(keys)} panes)")
         self.btn_restore_split.show()
-        # The tab row (and its corner actions) is hidden in split view; keep
-        # the actions, including Return to tabs, above the panes.
-        if self._split_layout.indexOf(self._device_actions) < 0:
-            self._split_layout.insertWidget(0, self._device_actions, 0, Qt.AlignRight)
+        # The tab row (and its corner actions) is hidden in split view; the
+        # actions, Return to tabs among them, go into the top right pane's
+        # header as icons (a row of their own above the panes took the height
+        # the Terminal and the device screen need).
+        if len(keys) == 2 and (orientation or Qt.Horizontal) == Qt.Vertical:
+            host = keys[0]
+        else:
+            host = keys[1]
+        panes[host].header_row.addWidget(self._device_actions)
+        self._device_actions_compact(True)
         self._device_actions.show()
         # QSplitter starts from child size hints, which makes a File browser or
         # Terminal consume the workspace.  Equalise after the live layout has
@@ -6636,6 +6676,9 @@ class DeviceTab(QWidget):
             widget = tabs.get(key)
             if widget is not None:
                 widget.setParent(self.inner)
+        # out of the pane header before the panes go (it would go with them)
+        self._device_actions.setParent(self._content_stack)
+        self._device_actions_compact(False)
         root = self._split_root
         if root is not None:
             self._split_layout.removeWidget(root)

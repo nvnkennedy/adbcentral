@@ -9,7 +9,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent  # noqa: E402
-from PySide6.QtWidgets import QMessageBox, QTabBar  # noqa: E402
+from PySide6.QtWidgets import QLabel, QMessageBox, QTabBar  # noqa: E402
 
 from test_adb_processes import _Device, _close, _connect, _pump, _tab  # noqa: E402
 from adbcentral.gui import device_tab as dt  # noqa: E402
@@ -214,7 +214,9 @@ def test_two_files_tabs_can_share_a_split_view(tab, qapp):
     assert keys[-1] == "files-2" and "files" in keys
     tab._activate_split(["files", "files-2"], Qt.Horizontal)
     assert tab._split_panes["files-2"].layout().itemAt(1).widget() is page
-    title = tab._split_panes["files-2"].layout().itemAt(0).widget().text()
+    from PySide6.QtWidgets import QLabel
+
+    title = tab._split_panes["files-2"].findChild(QLabel, "splitPaneTitle").text()
     assert "Files 2" in title
     tab._leave_split()
     # the strip comes back in order, the close button with it
@@ -264,3 +266,36 @@ def test_files_pages_lists_every_built_files_tab(tab, qapp):
     tab.show_subtab("files")
     assert _pump(qapp, lambda: tab._lazy_pages["files"].page is not None)
     assert tab._files_pages() == [tab.files, second]
+
+
+# --------------------------------------------------------------------------- #
+# split view: every page of the device can take a pane
+# --------------------------------------------------------------------------- #
+def test_apps_and_phone_can_take_a_pane_of_the_four(tab, qapp):
+    """Only Terminal, Device Control, Files and Logcat were offered, so the
+    four-pane grid had no choice: Apps and Phone never showed in a split."""
+    keys = [key for key, _icon, _label in tab._split_choices()]
+    assert {"apps", "phone"} <= set(keys)
+    tab._activate_split(["controls", "files", "apps", "phone"])
+    assert set(tab._split_panes) == {"controls", "files", "apps", "phone"}
+    from PySide6.QtWidgets import QLabel
+
+    titles = [p.findChild(QLabel, "splitPaneTitle").text() for p in tab._split_panes.values()]
+    assert any("Apps" in t for t in titles) and any("Phone" in t for t in titles)
+    tab._leave_split()
+    assert "Apps" in _labels(tab) and "Phone" in _labels(tab)
+
+
+def test_the_device_actions_sit_in_a_pane_header_not_a_row_of_their_own(tab, qapp):
+    from PySide6.QtCore import Qt
+
+    tab._activate_split(["shell", "files"], Qt.Horizontal)
+    header = tab._split_panes["files"].findChild(QLabel, "splitPaneTitle").parentWidget()
+    assert tab._device_actions.parentWidget() is header
+    assert tab._split_layout.indexOf(tab._device_actions) < 0
+    tab._leave_split()
+    assert tab._device_actions.parentWidget() is tab._content_stack  # back beside the tabs
+    from PySide6.QtWidgets import QToolButton
+
+    assert any(b.toolButtonStyle() != Qt.ToolButtonIconOnly
+               for b in tab._device_actions.findChildren(QToolButton) if not b.icon().isNull())
