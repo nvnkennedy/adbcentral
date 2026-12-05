@@ -196,6 +196,32 @@ class _Clip(NamedTuple):
 # dropped; "nul" or "con.txt" is a device.  A pull stores such a file under a
 # name that works (see ADBHandler._pull_target).
 _WINDOWS_NAMES = os.name == "nt"
+# adb on Windows cannot create a file or folder directly in a drive root
+# ("E:\x": "cannot create file/directory ... No such file or directory", adb
+# 37.0.3): a pull there goes through a folder of its own on that drive.
+_DRIVE_ROOT_STAGING = os.name == "nt"
+
+
+def _in_drive_root(path: str) -> bool:
+    r"""Whether *path* sits directly in a drive's or a share's root (E:\x).
+    Never a device name ("NUL", \\.\COM1): adb writes to those as it is."""
+    full = os.path.abspath(path)
+    if full.startswith(("\\\\.\\", "\\\\?\\")):
+        return False
+    drive, rest = os.path.splitdrive(os.path.dirname(full))
+    return bool(drive) and rest.strip("\\/") == ""
+
+
+def _move_into_place(src: str, dst: str) -> None:
+    """Move *src* to *dst* on the same drive as ``adb pull`` would have left
+    it: a file replaces one there, a folder's contents go into one there."""
+    if os.path.isdir(src) and os.path.isdir(dst):
+        for name in os.listdir(src):
+            _move_into_place(os.path.join(src, name), os.path.join(dst, name))
+        return
+    os.replace(src, dst)
+
+
 _WINDOWS_FORBIDDEN_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WINDOWS_DEVICES = frozenset(
     ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
@@ -5146,9 +5172,51 @@ class ADBHandler:
         created (one it overwrote, or a folder, is left and the error says
         so), so a cut-off copy is never mistaken for the real thing."""
         return self._guard(
-            "pull", self._transfer, "pull", remote_path, local_path, on_progress, timeout,
+            "pull", self._pull, remote_path, local_path, on_progress, timeout,
             self._either_cancel(cancel_event, cancel), safe=safe
         )
+
+    def _pull(self, remote, local, on_progress, timeout, cancel):
+        """A pull, through a folder of its own when what it creates would sit
+        in a drive root (see :data:`_DRIVE_ROOT_STAGING`): adb copies into that
+        folder on the same drive, and the result is moved into place (a move
+        within a drive is instant, however big).  A failed or cancelled pull
+        leaves nothing in the root: the folder is removed."""
+        wanted = os.path.expanduser(local)
+        # into a folder (adb names the copy) or to a path of its own
+        into = os.path.isdir(wanted)
+        probe = os.path.join(wanted, "x") if into else wanted
+        if not (_DRIVE_ROOT_STAGING and _in_drive_root(probe)):
+            return self._transfer("pull", remote, local, on_progress, timeout, cancel)
+        import shutil
+        import tempfile
+
+        parent = wanted if into else os.path.dirname(os.path.abspath(wanted))
+        stage = tempfile.mkdtemp(prefix=".adbcentral-pull-", dir=parent)
+        # adb gets the folder (and names the copy, a name Windows can store)
+        # or the name asked for, inside the folder of its own
+        given = stage if into else os.path.join(stage, os.path.basename(wanted))
+        try:
+            try:
+                result = self._transfer("pull", remote, given, on_progress, timeout, cancel)
+            except ADBError as exc:
+                # it names the place asked for; the folder of its own is removed
+                if exc.args and isinstance(exc.args[0], str):
+                    message = exc.args[0].replace(given, wanted)
+                    message = re.sub(r"; a partial copy may remain at [^;\n]*", "", message)
+                    exc.args = (message,) + exc.args[1:]
+                raise
+            made = [os.path.join(stage, name) for name in os.listdir(stage)]
+            finals = [os.path.join(parent, os.path.basename(m)) for m in made]
+            for src, dst in zip(made, finals):
+                _move_into_place(src, dst)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+        final = finals[0] if len(finals) == 1 else wanted
+        try:
+            return dataclasses.replace(result, dest=final)
+        except (TypeError, ValueError):
+            return result
 
     _PCT_RE = re.compile(r"\[\s*(\d+)%\]")
     # "adb: error: failed to copy …", "error: device offline": why a copy
