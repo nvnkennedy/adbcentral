@@ -3,6 +3,140 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.1.0
+
+### New
+
+- **Another session of an open device**: opening a device that is open already opens
+  another session at once, with every page except Remote Control (a second screen would
+  make the device encode its video twice, and some devices refuse it). Settings › Startup
+  can make it a terminal only, or go to the open tab instead.
+- **Screens** (Tools › Screens, or New ▾ › Screens): the screens of every connected device
+  side by side, each with Start / Stop, Back, Home, Recents, Power and volume under it, and a
+  head unit once per display. Tick the devices to show; Start all starts them one after
+  another, and Tiles per row sets the grid. A screen shows in one place at a time: one that
+  runs in its device's tab says so in its tile, with Go there.
+- **Split view across devices**: Split view lists the pages of every open device. Pages of
+  one device split inside its tab as before; pages of several open in a Split tab of their
+  own, each pane titled with its device and page, and each device's Screen, Screenshot and
+  Reboot in the header of its first pane. A page in the Split tab says so in its own device's
+  tab, with a way there; Remote Control is in one split at a time.
+- **Copy all** next to Copy in every terminal (Android shell, PowerShell, Command Prompt):
+  the whole history, the part kept on disk too.
+- **Saving logs in colour**: the terminal's, Logcat's and the log's Save offer plain text
+  (.txt, .log), coloured HTML (.html, opens in any browser looking like the terminal, about
+  the size of the plain text), text with ANSI colours (.ansi), RTF (.rtf) and zipped HTML
+  (.zip). Settings › "Save logs as" picks the first one; coloured HTML unless changed.
+- **What runs stands out in `ls`** on the Android shell: programs, and scripts and programs
+  by their name (`.sh`, `.exe`, `.py`, `.bat`…), in green; everything else in the text's
+  colour, where toybox painted folders bold blue, links cyan and devices yellow (a listing
+  under a coloured prompt was all colour). Android 16's ls too.
+- **The prompt as Linux draws it**: the device's name in bold green, the folder in blue.
+- **Tab completion as the shell has it**, for any name, in every terminal:
+  - The Android shell (and `adb shell` inside CMD) completes as bash does: the first Tab
+    as far as the names agree, the second in a row lists them, once. A first word finds
+    the device's own `$PATH`, the programs here as `./name` and the folders here
+    (`pdf` → `pdf_Handler/`); a link to a folder goes on as a folder (`/sdcard/`); after
+    `cd` only folders; `~/`, `../`, hidden names and quoted ones complete; the files here
+    are offered too (`requi` → `requirements.txt`); a file ends with a space. Tab waits up
+    to 5 seconds for the device (1.5: on a busy PC it did nothing). Ctrl+U and Ctrl+K clear
+    the line before and after the caret.
+  - PowerShell and CMD also offer the folders and files of the current folder on a first
+    word and after `;`, `|`, `&&`; PowerShell's own commands come from PowerShell.
+  - The Tab list marks every entry by its type (folders, programs, scripts, Python, APKs,
+    images, video, archives…).
+- **Apps: List or Columns**, a switch on its toolbar (remembered): Columns fills the page
+  across, about 100 packages on screen where it showed 13.
+- **Shift+R reconnects** what has dropped: the device's connection (its Reconnect button
+  shows) or the Terminal's shell ("[shell disconnected: Shift+R reconnects]"). A text box
+  and a terminal whose shell is open take Shift+R as a capital R; with everything
+  connected it does nothing.
+- **Enter copies what is selected** in a terminal, as in a Windows console, and runs
+  nothing (it ran the empty line: PowerShell and CMD drew a second prompt).
+- **For a program that holds ADB Central**: one settings API (`GET /v1/settings/schema`,
+  `GET` / `PUT /v1/settings`, `POST /v1/settings/action`, the `settings_changed` event, and
+  `settings_schema()`, `settings()`, `apply_settings()`, `run_settings_action()` in
+  `adbcentral.embed`), the part `settings` to hide ADB Central's own settings entries, and
+  the adb and scrcpy ADB Central uses, without its window: `adbcentral tools --json` and
+  `adbcentral.tools.resolved()`. See EMBEDDING.md.
+
+### Changed
+
+- **Pages named for what they do**: Files is **File Transfer** (Transfer in the page
+  list) and Device Control is **Remote Control** (Remote): it shows the device's screen and
+  controls it. A program that holds ADB Central still names them `files` and `controls`.
+- **A new icon**: a white hub of devices around a phone in a green ring, one device in
+  amber, on a charcoal tile (a light tile on light taskbars); each size is drawn for it.
+- **Faster start**: the adb server stays running when ADB Central closes, so the next
+  start shows the devices with the window (starting adb takes about 5 seconds). Settings ›
+  Startup › "Keep the adb server running for the next start" turns it off.
+- **Toasts**: a saved file shows its name, folder and size with Open, Show in folder and
+  Copy path; a running action can show its progress and Cancel; errors have Show log.
+- **Toolbars that fit**: where a toolbar has no room, its buttons show their icons alone
+  first, and only then do whole groups wrap into even rows, never one icon on a row of its
+  own (Logcat's Save, Remote Control's settings).
+- **Split view**: one slim header per pane, the device's actions in it, so the panes get
+  the height; Apps, Phone and a head unit's IVI Displays can take a pane too.
+- **File Transfer gives the lists the room**: no toolbar above the panes and no row under
+  them. Each pane's header holds its folders (a bookmark's menu), its name and count, the path with Up
+  and Refresh, and its file buttons as icons; where a pane is narrow, whole groups wrap.
+  With 22 px rows a 1366 × 768 screen shows about 28 rows of each list where it showed 20.
+  A transfer shows its progress in a toast, with Cancel.
+- **Starts sooner**: the device pages (Terminal, File Transfer, Remote Control…) load just after
+  the window shows instead of before it, and the adb in use is looked for alongside.
+- **Remote Control › Screen settings**: as wide as its settings, in plain words, with the
+  tools as buttons; taller than a short screen, they scroll.
+- **PowerShell's output reads as PowerShell 7's**: no table rows padded with spaces to the
+  window's width, and one blank line where Windows PowerShell puts two (CMD's too).
+- **Apps rows** are compact again (Qt 6's Windows 11 style made them tall).
+
+### Fixed
+
+- A pull to the root of a drive (`E:\name`) failed with "cannot create file/directory"
+  (an adb limit on Windows): it goes through a folder of its own on that drive now.
+- Files: one click on the `..` row goes up (it took a double-click); Delete in the lists
+  stopped working once the transfer details had opened, and Ctrl+Shift+T did nothing with
+  two Files tabs side by side.
+- Apps: a listing that never answered kept the page on Loading (Refresh waited behind it),
+  a failed one is tried again, and an app installed another way, or just now, is listed.
+- Quitting while a save, a transfer or a screenshot still runs gives it up to 3 seconds to
+  finish; quitting with a worker still running ended with exit code 0xC0000409 instead of 0.
+- A program closing ADB Central (`close()`) waited about 2 seconds longer than needed.
+- The start page could sit off to one side: after the window opened maximized, or the
+  session tree came or went, it stayed centred in the old width for as long as anything
+  else kept the window busy.
+- In a small area (a host program's, 718 × 386 at 125 % on a 1366 × 768 screen) the
+  device's page list cut its last pages off, with no way to them: it shows its icons alone
+  where the names do not fit, and scrolls (a slim scroll bar) where the icons do not
+  either. Remote Control's Start buttons went below the page once its toolbar had wrapped,
+  and the window's minimum counted a hidden tab row (35 px) and pages not on screen: a
+  toolbar's wrapped rows count now, and the minimum height is the page's on screen, so the
+  minimum a host is told (`min_size`, `minimum_changed`) is the real one and follows the
+  page. The target dialog, the report dialogs and the file editor fit a short screen (their
+  fields scroll, OK and Cancel stay on it), and "adb & scrcpy" in Settings and the menus,
+  "Stop sharing & remove auto-start" and the editor's "Save & Close" showed without their
+  "&". The session tree scrolls in a low window, and a head unit's IVI Displays keep their
+  tiles as wide as they show whole at (fewer columns, the wall scrolls).
+- A coloured save (HTML, ANSI, RTF, zip) that failed part way left the file it was to
+  replace empty: every format is written beside it first and put in its place once whole.
+- Screen, Screenshot and Reboot were gone for good after leaving a split view.
+- Another session of a device could still start the screen (Device › Mirror on it, or a
+  program's `screen start`): it goes to the device's first tab, and a program naming the
+  device by its serial gets that tab.
+- Apps shown again after a while went back to Loading…: the rows, the package selected
+  and the scroll stay while it lists.
+- A transfer's toast, closed, came back with each next file; two batches at once moved one
+  bar between them; with Silent on it showed all the same, and stayed up to 30 s with a
+  Cancel that did nothing after the last file.
+- Copy all on hours of logcat froze the window and took gigabytes: past 64 MB it offers
+  Save instead.
+- A pull into `C:\` as a standard user (folders allowed, files not) copied it all and then
+  failed naming a folder of its own: it fails at once, naming the place.
+- Closing "(2)" of three sessions of a device and opening it again gave a second "(3)": it
+  takes the lowest free number.
+- Settings › Startup said closing stops the adb server; it is kept for the next start unless
+  that option is off (and that option greys out where it means nothing).
+
 ## 1.0.0
 
 ### A new name

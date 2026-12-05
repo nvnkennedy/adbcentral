@@ -21,6 +21,7 @@ HTTP on `127.0.0.1`, protected by a token.
 - [Win32, C++ and Delphi](#win32-c-and-delphi)
 - [Electron](#electron)
 - [The control API](#the-control-api)
+- [Settings](#settings): ADB Central's settings on your own Settings page
 - [Device audio and the tools](#device-audio-and-the-tools-for-a-program-that-holds-adbcentral)
 - [Rules for a smooth embed](#rules-for-a-smooth-embed)
 - [What has been tested](#what-has-been-tested)
@@ -33,7 +34,7 @@ HTTP on `127.0.0.1`, protected by a token.
    variable `ADBCENTRAL_API_TOKEN` (so the token never appears on a command line):
 
    ```text
-   ADBCentral-1.0.0-win64.exe --embed-into <HWND> --api-port 0 --handshake-file <file>
+   ADBCentral-1.1.0-win64.exe --embed-into <HWND> --api-port 0 --handshake-file <file>
    ```
 
    With ADB Central installed in a Python (`pip install "adbcentral[gui]"`), start
@@ -44,14 +45,14 @@ HTTP on `127.0.0.1`, protected by a token.
    | `--embed-into HWND` | The area to live in: its handle, in decimal or `0x` hex. |
    | `--api-port PORT` | Start the control API on this port. `0` picks a free one. |
    | `--handshake-file FILE` | Where ADB Central writes how to reach the API, once its window is up. |
-   | `--hide PARTS` | Leave out parts of ADB Central's window, comma separated: `menubar`, `ribbon` (the tab row's commands: New, Quick connect and ⛶; also `toolbar`), `sidebar` (the session tree; also `tree`), `statusbar`, `log`. |
+   | `--hide PARTS` | Leave out parts of ADB Central's window, comma separated: `menubar`, `ribbon` (the tab row's commands: New, Quick connect and ⛶; also `toolbar`), `sidebar` (the session tree; also `tree`), `statusbar`, `log`, `settings` (ADB Central's own ways to its settings, for a program that shows them on its own page: see [Settings](#settings)). |
 
 3. **Wait for the handshake file.** ADB Central writes it in one go when it is ready,
    usually within a few seconds:
 
    ```json
    {"api": "http://127.0.0.1:52817/v1", "port": 52817, "token": "…", "pid": 18320,
-    "version": "1.0.0", "api_version": 1, "window": 3540230, "embedded": true}
+    "version": "1.1.0", "api_version": 1, "window": 3540230, "embedded": true}
    ```
 
    If it cannot start, the file says why instead: `{"error": "there is no window 5 to go into", "pid": 18320}`.
@@ -94,14 +95,19 @@ layout.addWidget(view)
 
 `view.client` is a `adbcentral.embed.Embedded` client: `devices()`, `tabs()`,
 `open(serial, page=...)`, `show(...)`, `screen(serial)`, `shell(serial, command)`,
-`call(serial, method, *args)`, `set_ui(...)`, `dialog(name)` and `quit()`. The widget's
-signals are `started`, `failed(str)`, `event_received(dict)`, `finished` and
-`minimum_changed(width, height)`.
+`call(serial, method, *args)`, `set_ui(...)`, `dialog(name)`, `quit()`, and for
+ADB Central's settings `settings_schema()`, `settings()`, `apply_settings(changes)` and
+`run_settings_action(key)` (see [Settings](#settings)). The widget's signals are
+`started`, `failed(str)`, `event_received(dict)`, `finished`,
+`minimum_changed(width, height)` and `settings_changed(list)` (the keys of the
+settings that changed; also an `event_received` of type `settings_changed`).
 
-Some of ADB Central's pages need more room than others (Device Control about 720 × 350
-in a program scaled to 125%). `minimum_changed` says how big the widget must be, in
-your program's own pixels, so
-that ADB Central is not cut off (also `view.adbcentral_minimum`). With
+Some of ADB Central's pages need more room than others (in a program scaled to 125 %,
+with a phone's tab open and the menu bar hidden, from about 600 × 210 for Phone to
+600 × 370 for Remote Control: see "The minimum size" under
+[Coming from TurboADB](#coming-from-turboadb)). `minimum_changed` says how big the
+widget must be, in your program's own pixels, so that ADB Central is not cut off (also
+`view.adbcentral_minimum`). With
 `ADBCentralWidget(follow_minimum=True)` the widget makes that its minimum size (never
 below 320 × 240), so your layout makes room by itself. Without it, the widget's
 minimum stays yours to set. A new minimum counts once it has held for 0.3 s, because
@@ -111,7 +117,7 @@ ADB Central itself runs on PySide6, in a process of its own. In a program whose
 Python has no PySide6 (a PyQt5 program, say), the widget starts the executable that
 ADB Central's Windows wheel carries, so nothing needs to be installed for it. Elsewhere,
 point the widget at the standalone app:
-`ADBCentralWidget(exe=r"C:\Tools\ADBCentral-1.0.0-win64.exe")`.
+`ADBCentralWidget(exe=r"C:\Tools\ADBCentral-1.1.0-win64.exe")`.
 
 [`examples/embed_in_qt.py`](examples/embed_in_qt.py) is a complete program with its
 own toolbar above an embedded ADB Central: `python examples/embed_in_qt.py`, or add
@@ -173,7 +179,7 @@ Shown += async (_, _) =>
 {
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     var handshake = Path.Combine(Path.GetTempPath(), $"tadb-{Guid.NewGuid()}.json");
-    var start = new ProcessStartInfo(@"C:\Tools\ADBCentral-1.0.0-win64.exe",
+    var start = new ProcessStartInfo(@"C:\Tools\ADBCentral-1.1.0-win64.exe",
         $"--embed-into {area.Handle} --api-port 0 --handshake-file \"{handshake}\" --hide menubar")
         { UseShellExecute = false };
     start.Environment["ADBCENTRAL_API_TOKEN"] = token;
@@ -225,7 +231,7 @@ Create a child window as the area, and start ADB Central with its handle:
 HWND area = CreateWindowExW(0, L"STATIC", nullptr, WS_CHILD | WS_VISIBLE,
                             0, 40, width, height - 40, hMainWnd, nullptr, hInst, nullptr);
 SetEnvironmentVariableW(L"ADBCENTRAL_API_TOKEN", token.c_str());
-std::wstring cmd = L"\"C:\\Tools\\ADBCentral-1.0.0-win64.exe\" --embed-into "
+std::wstring cmd = L"\"C:\\Tools\\ADBCentral-1.1.0-win64.exe\" --embed-into "
     + std::to_wstring((UINT_PTR)area) + L" --api-port 0 --handshake-file \"" + handshake + L"\"";
 CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
 SetEnvironmentVariableW(L"ADBCENTRAL_API_TOKEN", nullptr);
@@ -315,17 +321,21 @@ busy, for example with a dialog open).
 
 | Request | Body | Result |
 |---|---|---|
-| `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered. |
+| `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered, and `settings_schema` (the schema version of [Settings](#settings); missing before 1.1.0). |
 | `GET /v1/devices` | | Every device adb reports: `serial`, `state`, `online`, `network`, `model`, `open`. |
 | `GET /v1/tabs` | | The open tabs: `tab` (a number), `index`, `title`, `kind`, `serial`, `page`, `connected`, `current`. |
 | `POST /v1/open` | `{"serial"}` or `{"host", "port"}`, optional `"page"` | Opens the device's tab, or brings the open one up, on that page. A page asked for before the device has connected is shown once it has. |
 | `POST /v1/show` | `{"serial"}` or `{"tab"}`, optional `"page"` | Brings a device tab up. |
 | `POST /v1/close` | `{"serial"}` or `{"tab"}` | Closes a tab. |
-| `POST /v1/screen` | `{"serial", "action": "start" or "stop", "display_id"}` | Starts or stops the device's screen in Device Control. |
+| `POST /v1/screen` | `{"serial", "action": "start" or "stop", "display_id"}` | Starts or stops the device's screen in Remote Control. |
 | `POST /v1/device` | `{"serial", "method", "args": [], "kwargs": {}}` | Runs one device command and returns its result: `{"success", "value", "error", …}`. |
 | `GET /v1/ui` | | Which parts show, the theme, and the window's minimum size (see [Size and DPI](#rules-for-a-smooth-embed)). |
-| `POST /v1/ui` | any of `menubar`, `ribbon` (or `toolbar`), `sidebar` (or `tree`), `statusbar`, `log` and `theme` | Shows or hides those parts, or changes the theme. `GET /v1/ui` reports both names of each part. |
+| `POST /v1/ui` | any of `menubar`, `ribbon` (or `toolbar`), `sidebar` (or `tree`), `statusbar`, `log`, `settings` and `theme` | Shows or hides those parts, or changes the theme. `GET /v1/ui` reports both names of each part. |
 | `POST /v1/dialog` | `{"name": "settings", "new_target", "connect" or "about"}` | Opens one of ADB Central's dialogs (for a program that hides ADB Central's menu bar). |
+| `GET /v1/settings/schema` | | How to draw ADB Central's settings on your own page (see [Settings](#settings)). |
+| `GET /v1/settings` | | Their values: `{key: value}`, a password only as `{"set": true or false}`. |
+| `PUT /v1/settings` | `{"changes": {key: value}, "persist": true}` | Checks every value, then saves all of them or none: `{"ok", "applied", "errors", "next_start"}`. A wrong value: 400, with that result in `result`. |
+| `POST /v1/settings/action` | `{"key": "detect_adb" or "detect_scrcpy"}` | Runs one of the schema's actions: `{"ok", "message", "values"}`. |
 | `GET /v1/events?after=N&wait=S` | | What happened since event `N`, waiting up to `S` seconds (60 at most) for something. |
 | `POST /v1/focus` | | Gives ADB Central the keyboard (when your window is the active one). |
 | `POST /v1/quit` | | Closes ADB Central as File > Exit does. |
@@ -360,7 +370,156 @@ POST /v1/device
 | `screen` | `tab`, `serial`, `active` |
 | `min_size` | `min_width`, `min_height`, `min_width_px`, `min_height_px`, `pixel_ratio`: the window's minimum size changed (another page, a device connected) |
 | `log` | `text`: a line of ADB Central's log |
+| `settings_changed` | `keys`: settings whose values changed, wherever they were changed (see [Settings](#settings)) |
 | `closing` | ADB Central is closing |
+
+## Settings
+
+Since 1.1.0. A program with **one Settings page for all its tools** shows ADB Central's
+settings there, drawn from ADB Central's own description of them. ADB Central stays
+the owner of its settings file (`%USERPROFILE%\.adbcentral\settings.json`) and of the
+password it keeps in this PC's credential vault: your program reads them, shows them,
+checks them through ADB Central and saves them through ADB Central, and never writes
+either itself. A setting a later ADB Central adds reaches your page with it, with no
+change to your program.
+
+1. **Start ADB Central with `--hide settings`** (`launch(hide=("settings",))`,
+   `ADBCentralWidget(hide=("settings",))`, or later `POST /v1/ui {"settings": false}`).
+   That hides ADB Central's own ways to its settings: Tools › Settings…, the Themes menu
+   and View › Toggle dark / light theme. Its Settings dialog still opens with
+   `POST /v1/dialog {"name": "settings"}`, as a fallback.
+2. **Draw the page** from `GET /v1/settings/schema`, with the values of `GET /v1/settings`.
+   Show the fields whose `scope` is `user`; set those whose `scope` is `host` yourself
+   (the theme to match yours, for example), or leave them.
+3. **Save** with `PUT /v1/settings`. **Redraw** on the `settings_changed` event.
+
+```python
+from adbcentral.embed import launch
+
+central = launch(parent=hwnd, hide=("settings",))
+schema = central.settings_schema()          # sections, fields, actions
+values = central.settings()                 # {"term_font_size": 12, …}
+result = central.apply_settings({"term_font_size": 14, "theme": "light"})
+# {"ok": True, "applied": ["term_font_size", "theme"], "errors": {}, "next_start": []}
+```
+
+**The schema** (`GET /v1/settings/schema`):
+
+```json
+{"schema_version": 1, "tool": "ADB Central", "tool_version": "1.1.0",
+ "sections": [
+  {"key": "appearance", "title": "Appearance", "help": "Terminals and the Android shell.",
+   "fields": [
+    {"key": "term_font", "label": "Terminal font", "type": "font", "default": "Consolas",
+     "help": "The font of terminal tabs opened afterwards (a fixed-width font reads best).",
+     "applies": "now", "scope": "user"},
+    {"key": "term_font_size", "label": "Terminal font size", "type": "int", "default": 12,
+     "help": "Every terminal at once, as A+ / A- and Ctrl+wheel change it.",
+     "applies": "now", "scope": "user", "min": 6, "max": 40, "step": 1, "unit": "pt"},
+    {"key": "android_shell_pty", "label": "Run the Android shell on a device terminal (PTY)",
+     "type": "bool", "default": true, "help": "…", "applies": "now", "scope": "user"}]},
+  {"key": "tools", "title": "adb and scrcpy", "help": "…", "fields": [
+    {"key": "adb_path", "label": "adb path", "type": "file", "default": "", "help": "…",
+     "applies": "now", "scope": "user"}, …]},
+  …],
+ "actions": [
+  {"key": "detect_adb", "label": "Detect adb", "section": "tools", "help": "…"},
+  {"key": "detect_scrcpy", "label": "Detect scrcpy", "section": "tools", "help": "…"}]}
+```
+
+A **section** has `key`, `title`, `help` and `fields`, in the order to show them. A
+**field** always has:
+
+| Key | Meaning |
+|---|---|
+| `key` | The setting's name: the key in `GET` / `PUT /v1/settings`. |
+| `label`, `help` | What to call it, and a sentence or two to show under it or as its tooltip. |
+| `type` | `bool` (a check box), `int` and `float` (a number box), `text`, `choice` (a list to pick from), `file` (a path with a Browse button; blank is allowed), `folder`, `font` (a font family of this PC), `secret` (a password: write-only), `list` (rows of the fields in `list_fields`). |
+| `default` | The value ADB Central takes when none is set (`null` for a secret): for a Reset button. |
+| `applies` | `now`: no restart needed (the help says when it reaches what is already open, such as "terminal tabs opened afterwards"); `next_start`: from ADB Central's next start. |
+| `scope` | `user`: show it on your page. `host`: your program sets it (it matches ADB Central to itself), and your page does not show it. |
+
+and, where they apply: `choices` (`choice`: `[{"value", "label"}]`; send the `value`),
+`min`, `max`, `step` and `unit` (`int`, `float`; `min` / `max` may be `null` for no
+bound), `list_fields` (`list`: the fields of one row, described as above). An
+**action** (`key`, `label`, `help`, `section`) is a button to show in its section.
+
+Today's schema has 9 sections (`appearance`, `window`, `tools`, `screen`, `logcat`,
+`pages`, `logs`, `startup`, `deploy`), 32 fields (26 `user`, 6 `host`: `theme`,
+`theme_last_dark`, `theme_last_light`, `make_shortcut_first_run`, `auto_update`,
+`auto_update_tools`) and 2 actions. Draw what the schema says rather than these
+names: they may grow.
+
+**The values** (`GET /v1/settings`) are `{key: value}` for every field, as ADB Central
+uses them now (a value it would not use, such as a hand-edited one that is no
+choice, is reported as the default). A `secret` is never read back: its value is
+`{"set": true}` or `{"set": false}`. Send a new one to replace it, `""` to forget it.
+
+**Saving** (`PUT /v1/settings`, `apply_settings(changes, persist=True)`): the body is
+`{"changes": {key: value, …}, "persist": true}`. Send only what changed, or the whole
+page. ADB Central checks every value first (an unknown key, the wrong type, a number
+out of range, a value that is no choice, a path that names no adb or scrcpy, a font
+this PC does not have); if one is wrong nothing is saved. `null` sets a setting back
+to its default. The result:
+
+```json
+{"ok": true, "applied": ["term_font_size", "auto_update"], "errors": {},
+ "next_start": ["auto_update"]}
+```
+
+`next_start` lists the changed settings that take effect from ADB Central's next
+start. What the window can show at once it shows at once (the theme, the terminals'
+font size, the layout, an open screen's renderer and audio, …). A wrong value is
+answered with HTTP 400, the reasons in `error`, and the same result in `result`, one
+readable reason per key, to show beside each field:
+
+```json
+{"ok": false, "error": "term_font_size: must be from 6 to 40 pt",
+ "result": {"ok": false, "applied": [], "errors": {"term_font_size": "must be from 6 to 40 pt"},
+            "next_start": []}}
+```
+
+The Python client's `apply_settings()` returns that result (`ok` false) rather than
+raising.
+
+**Checking and previewing.** `"persist": false` saves nothing: it checks the values
+(`ok`, `errors`) and shows those the window can show at once (the theme, the
+terminals' font size, the layout, the session tree's pin, Silent, the Apps page's
+view), a preview; `applied` lists them. To undo a preview, send the saved values the
+same way; to keep it, save them.
+
+**Actions** (`POST /v1/settings/action {"key": "detect_adb"}`,
+`run_settings_action("detect_adb")`) answer `{"ok", "message", "values"}`. `values`
+are settings to fill in on your page (`{"adb_path": "C:\\…\\adb.exe"}`); an action
+saves nothing. `message` is a sentence to show (`Found adb 36.0.0 at … (ADB
+Central's tools folder).`). An unknown action is a 400.
+
+**The event.** `{"type": "settings_changed", "keys": ["term_font_size"]}` comes
+whenever a setting's value changes, wherever it changed: ADB Central's own Settings
+dialog, a zoom with Ctrl+wheel, the Apps page's view buttons, a pin, the deploy
+dialog's remembered login, or your own `PUT`. Read the values again then. A
+preview (`"persist": false`) saves nothing, so it says nothing. `ADBCentralWidget`
+has it as its `settings_changed(list)` signal too.
+
+**One adb for everything.** A program that also runs adb itself should run the same
+one ADB Central runs: two adb releases on one PC keep restarting each other's server,
+and the devices disconnect. `adbcentral tools --json` (in Python
+`adbcentral.tools.resolved()`) says which adb and scrcpy that is, read at that
+moment, also while no ADB Central window runs:
+
+```json
+{"adb": {"path": "C:\\Users\\me\\.adbcentral\\tools\\platform-tools\\adb.exe",
+         "version": "36.0.0", "source": "adbcentral", "error": null},
+ "scrcpy": {"path": "C:\\Users\\me\\.adbcentral\\tools\\scrcpy\\scrcpy.exe",
+            "version": "3.3.1", "source": "adbcentral", "error": null}}
+```
+
+It follows ADB Central's own order: `ADBCENTRAL_ADB` / `ADBCENTRAL_SCRCPY`, then the
+newest release of the Settings path's copy and ADB Central's own (the Settings one
+alone when "Use exactly this copy" is on), then one on `PATH` or in the Android SDK.
+`path` and `version` are `null` where none is found; `error` says why a path set on
+purpose is not used. The releases are read with `adb version` and `scrcpy
+--version`, which start no adb server.
 
 ## Device audio and the tools, for a program that holds ADB Central
 
@@ -426,8 +585,13 @@ PySide6 the executable of the Windows wheel is started (see
   (68 px with their names, 40 px with icons only in Compact or in a narrow area), with
   Screen, Screenshot and Reboot at the top right of the page. A head unit's tab opens
   without its Phone page; `open(serial, page="phone")` still opens it.
-- **The minimum size**: 676 × 332 of ADB Central's pixels with a phone's tab open
-  (TurboADB 7.1.1: 676 × 340). Below 700 px the page list shows icons only, and Device
+- **The minimum size** is the page's on screen. At 125 % with a phone's tab open and the
+  menu bar hidden, in ADB Central's pixels: Terminal 680 × 245, Logcat 680 × 306, Files
+  680 × 318, Remote Control 597 × 368, Apps 597 × 328, Phone 597 × 208 (the menu bar adds
+  29; TurboADB 7.1.1 asked 676 × 340 for every page). The height is the one at the width
+  ADB Central has: in a narrower area a page's toolbar wraps onto more rows and needs
+  more, and the `min_size` event says so. Below 700 px, or too low for the pages' names,
+  the page list shows icons only (and scrolls where even they do not fit), and Remote
   Control folds its controls. F11 (ADB Central's work area) hides its own parts only; any
   `set_ui(...)` leaves the work area first.
 
@@ -453,19 +617,22 @@ PySide6 the executable of the Windows wheel is started (see
 - **Give it room.** ADB Central's window has a minimum size, which depends on the page
   it shows. In an area smaller than that, its window stays at its minimum and the
   part outside the area is cut off. `GET /v1/ui` has the minimum, and the `min_size`
-  event says when it changes. Device Control on a display scaled to 125%:
+  event says when it changes (another page, another width). Remote Control on a display
+  scaled to 125 %, the menu bar hidden:
 
   ```json
-  {"min_width": 900, "min_height": 435, "min_width_px": 900, "min_height_px": 435,
-   "pixel_ratio": 1.0}
+  {"min_width": 597, "min_height": 368, "min_width_px": 747, "min_height_px": 460,
+   "pixel_ratio": 1.25}
   ```
 
   `min_width` and `min_height` are ADB Central's logical pixels; `min_width_px` and
   `min_height_px` are device pixels, the size your area must have as `GetClientRect`
   measures it. Use the device pixels: your program and ADB Central may scale
-  differently. Here ADB Central draws at 1.0 while a Qt program with high-DPI scaling
-  works at 1.25, so that program needs 900 / 1.25 = 720 × 348 of its own pixels.
-  `ADBCentralWidget(follow_minimum=True)` does this for a Qt program.
+  differently. A Qt program that works at 1.25 too needs 747 / 1.25 × 460 / 1.25 =
+  597 × 368 of its own pixels; one that works at 1.0 needs 747 × 460.
+  `ADBCentralWidget(follow_minimum=True)` does this for a Qt program. On a 1366 × 768
+  screen at 125 %, an area of 718 × 386 holds every page with the menu bar hidden; with
+  it, Remote Control needs 397 px of height.
 - **Several at once.** Each area can hold its own ADB Central, and the normal ADB Central
   window can run beside them. They share the adb server and `~/.adbcentral`.
 - **Updates.** Inside your program, ADB Central does not restart itself after an update.

@@ -526,8 +526,11 @@ These patterns recur and are worth preserving:
   running program. The size is
   `AnsiConsole.cell_size`: whole character cells, margins and the scroll bar
   left out whether it shows yet or not. The hidden first line's mark carries
-  the terminal's name (`tty`); it leaves `ls` and `grep` as they are, so they
-  do not colour their output (see the colour rules below). The reader
+  the terminal's name (`tty`); it makes `ls` show what runs in green where
+  the device's `ls` can colour (a function piping toybox's colours through
+  `sed`: green and red kept, programs and scripts by name made green, every
+  other colour dropped; Android 16's toybox has `--color` turned around),
+  and leaves `grep` as it is (see the colour rules below). The reader
   folds adb.exe's CR CR LF into CR LF,
   carrying CRs across reads. A terminal shell that ends or reports an adb error
   before its first prompt (an adb without `-t`, a build without terminals)

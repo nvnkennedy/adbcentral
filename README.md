@@ -16,10 +16,12 @@
 
 ---
 
-> **ADB Central is the successor of TurboADB.** Version 1.0.0 brings one tab row with
-> **Sessions**, the device tabs and **New ▾**; each device's pages down the left edge of
-> its tab; **View → Layout** Standard or Compact; a framed intro in every terminal; a GUI
-> on **PySide6** (Qt 6) and a Windows app of about 37 MB. A program that used TurboADB
+> **ADB Central is the successor of TurboADB.** Version 1.1.0 brings **Screens** (every
+> connected device's screen side by side), **split view across devices**, **another
+> session** of a device that is open, **Copy all** and logs saved **in colour** (HTML,
+> ANSI, RTF and more), `ls` in colour, a File Transfer page (Files before) that gives the lists the room, Apps in
+> columns, toolbars that fit, new toasts, a new icon, and one settings API for a program
+> that holds ADB Central. A program that used TurboADB
 > changes its names (`turboadb` → `adbcentral`); the
 > [changelog](https://github.com/NVNKENNEDY/adbcentral/blob/main/CHANGELOG.md) lists them.
 
@@ -40,7 +42,7 @@ steps, the **CLI** command, and the **Python** call.
 - [First, target a device](#first-target-a-device) — the `-s` / config every command needs
 - [The app at a glance](#the-app-at-a-glance) — tab row, sessions, device pages, layout, themes
 - **Feature guide**
-  - [Interactive shell](#interactive-shell) · [Logcat](#logcat) · [Files](#files-pushpull) · [Apps](#apps)
+  - [Interactive shell](#interactive-shell) · [Logcat](#logcat) · [File transfer](#file-transfer-pushpull) · [Apps](#apps)
   - [Device controls](#device-controls): [keys](#keys--input) · [media & connectivity](#media--connectivity) · [screen & launchers](#screen--app-launchers) · [keyboard](#on-screen-keyboard)
   - [Mirroring (scrcpy)](#mirroring-scrcpy) · [Screenshots & recording](#screenshots--recording)
   - [Telephony](#telephony) · [Root & mount](#root--mount) · [Reboot](#reboot) · [Device info](#device-info)
@@ -60,7 +62,7 @@ Pick whichever fits — both give you the full GUI.
 
 ### A · Windows app — no Python needed
 
-1. Download **`ADBCentral-1.0.0-win64.exe`** from the
+1. Download **`ADBCentral-1.1.0-win64.exe`** from the
    **[latest GitHub Release](https://github.com/NVNKENNEDY/adbcentral/releases/latest)**
    (also linked from the [website](https://nvnkennedy.github.io/adbcentral/)).
 2. Double-click it. The first run installs `adb` and `scrcpy` through winget, with
@@ -174,11 +176,11 @@ abort a run.
 - **Device tabs** — a tab's icon says what the device is (phone, head unit,
   tablet, TV, emulator, terminal session) with a dot for its state. Its pages are
   listed down the left edge, under the device's name: **Terminal**, **Logcat**,
-  **Files**, **Device Control**, **Apps** and **Phone**, plus **IVI Displays** on
+  **Transfer**, **Remote**, **Apps** and **Phone**, plus **IVI Displays** on
   cars (**Displays** on other multi-display devices). A head unit opens without its
   **Phone** page; **More ▾ → Phone page** shows it. **Split** and **More ▾** sit at the
-  bottom of the list: **Split** puts Terminal, Device Control, Files and Logcat side by
-  side, stacked or in a grid; **More ▾** holds **Split view**, **New Files tab**, **New
+  bottom of the list: **Split** puts Terminal, Remote Control, File Transfer and Logcat side by
+  side, stacked or in a grid; **More ▾** holds **Split view**, **New Transfer tab**, **New
   terminal session**, **Device health…**, **Build details…**, **Root and mount**, **Go
   wireless (USB → Wi-Fi)** and **Capture bugreport…** (plus **Phone page** on a head
   unit). **Screen ▾**, **Screenshot** and **Reboot ▾** sit at the top right of the page.
@@ -328,9 +330,9 @@ for line in dev.iter_lines(["logcat", "-v", "threadtime"]):
         break
 ```
 
-## Files (push/pull)
+## File transfer (push/pull)
 
-**In the GUI** — **Files** tab: **This PC** on one side, **Device** on the other.
+**In the GUI** — the **File Transfer** page (**Transfer** in the page list): **This PC** on one side, **Device** on the other.
 Select files and press **Push** or **Pull**, or drag and drop between the panes
 (also from Explorer). Both panes have **New folder**, **New file**, **Open**,
 **Edit** (F4, a built-in editor), **Copy** / **Paste**, **Rename** (F2) and
@@ -362,7 +364,7 @@ failed. **Retry failed**, **Clear finished** and **Copy** / **Save report…**
 are in its menu; right-click a row to retry it or open its folder.
 
 To browse two folders at once, press **New tab** (or **Ctrl+Shift+T**). The
-new Files tab starts in the same folders and has its own selection and
+new Transfer tab starts in the same folders and has its own selection and
 transfers. You can open up to eight, and split view shows two side by side.
 Rows show the system's own file icons.
 
@@ -415,7 +417,7 @@ dev.stop_app("com.example.app")
 
 ## Device controls
 
-The **Device Control** page has a **Device controls** panel beside the screen with
+The **Remote Control** page has a **Device controls** panel beside the screen with
 one-click actions. Each is also a CLI command and an API call.
 
 ### Keys & input
@@ -532,7 +534,7 @@ and the audio below. Every start says in the log which scrcpy and adb run and
 the audio options it gave scrcpy. A start that fails is tried once more with
 the very same command, then scrcpy's own error is shown.
 
-**GUI** — open **Device Control**, pick a display, then press **Start screen**
+**GUI** — open **Remote Control**, pick a display, then press **Start screen**
 to show it in the tab or **Open in separate window** (**Screen ▾** at the top right of
 every page does the same from any page). Click the screen and type on your PC keyboard.
 The toolbar also has **Stop**, a screenshot icon, **Record…**, **Audio on / off**,
@@ -596,7 +598,7 @@ sess.wait()          # blocks until the scrcpy window closes
 ## Screenshots & recording
 
 **GUI** — **Screenshot** at the top right of the page (or the screenshot icon in
-Device Control); **Record…** in the Device Control screen toolbar.
+Remote Control); **Record…** in the Remote Control screen toolbar.
 Recording is scrcpy's own `--record`: Record starts the screen again with
 `--record <file>.mp4` (video and sound in one MP4, as scrcpy records; with no
 screen running it starts the screen recording), and **Stop recording** closes
@@ -691,7 +693,7 @@ Command Prompt) every terminal follows: the Android shell reconnects with the ne
 prompt (`#` as root), and a PowerShell or CMD tab that was inside `adb shell`
 opens it again in the same folder.
 
-When the Files tab can't change a device file (permission denied or a read-only
+When File Transfer can't change a device file (permission denied or a read-only
 file system), it asks which of **adb root**, **adb disable-verity** and **adb
 remount** to run, runs them with any reboot they need, and then retries. **More
 ▾ → Root and mount → Make files writable…** opens the same choices at any time.

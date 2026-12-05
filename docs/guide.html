@@ -37,7 +37,7 @@
       <code>--adb-host HOST</code> for a device on another machine.</p>
       <div class="guide-toc">
         <a href="#connect">Connect</a><a href="#shell">Terminal</a>
-        <a href="#logcat">Logcat</a><a href="#files">Files</a>
+        <a href="#logcat">Logcat</a><a href="#files">File transfer</a>
         <a href="#apps">Apps</a><a href="#controls">Controls</a>
         <a href="#mirror">Mirroring</a><a href="#capture">Capture</a>
         <a href="#phone">Telephony</a>
@@ -64,7 +64,7 @@
             <li>Under <b>How is it connected?</b> pick <b>USB</b>, <b>Network</b>
             (IP and port) or <b>Remote</b> (a device on another PC's adb server).</li>
             <li>Hit <b>Connect</b> — a device tab opens; its pages (Terminal, Logcat,
-            Files, Device Control, Apps and Phone) are listed down its left edge
+            Transfer, Remote, Apps and Phone) are listed down its left edge
             (a head unit opens without Phone, <b>More ▾ → Phone page</b> shows it).</li>
           </ol>
           <p class="muted">Attached devices also appear under <b>Connected</b> in the
@@ -160,12 +160,15 @@ for line in dev.iter_lines(["logcat", "-v", "threadtime"]):
 
       <!-- FILES -->
       <article class="feature" id="files">
-        <h3>Files (push / pull)</h3>
+        <h3>File transfer (push / pull)</h3>
         <div class="mode"><span class="tag gui">GUI</span>
-          <p class="step"><b>Files</b> tab → <b>This PC</b> and <b>Device</b> side by
+          <p class="step"><b>Transfer</b> (File Transfer) → <b>This PC</b> and <b>Device</b> side by
           side → select files and press <b>Push</b> or <b>Pull</b>, or drag and drop
           (also from Explorer). New folder, New file, Open, Edit (F4), Copy / Paste,
-          Rename (F2) and Delete work in both panes.</p>
+          Rename (F2) and Delete work in both panes, as the icons in each pane's
+          header; the bookmark at its start opens Home, Desktop and Downloads (on the
+          device /sdcard, /data/local/tmp and /). A transfer shows its progress in a
+          toast, with <b>Cancel</b>.</p>
           <p class="step"><b>Double-click</b> (or <b>Enter</b>) opens a file in its app
           on this PC: pictures in Photos, videos in Media Player, text in Notepad, or
           any app you pick with <b>Open with…</b>. A device file opens as a copy, and
@@ -215,7 +218,7 @@ dev.uninstall("com.example.app")</code></pre></div></div>
         on-screen keyboard — the <b>Device controls</b> panel, each also a command and
         a call.</p>
         <div class="mode"><span class="tag gui">GUI</span>
-          <p class="step"><b>Device Control</b> tab → the <b>Device controls</b> panel
+          <p class="step"><b>Remote Control</b> tab → the <b>Device controls</b> panel
           beside the screen: <b>Navigation</b>, <b>Media &amp; volume</b>, <b>Quick
           settings</b> (Wi-Fi, Bluetooth, Mobile data, Airplane mode, Hotspot),
           <b>Screen &amp; power</b>, <b>Apps &amp; web</b> and <b>Keyboard</b>.</p></div>
@@ -241,7 +244,7 @@ dev.open_url("https://maps.google.com"); dev.input_text("hello world")</code></p
         the device's own camera.</p>
         <div class="mode"><span class="tag gui">GUI</span>
           <ol class="steps">
-            <li>Open the device's <b>Device Control</b> page (or use <b>Screen ▾</b> at
+            <li>Open the device's <b>Remote Control</b> page (or use <b>Screen ▾</b> at
             the top right of any page).</li>
             <li>Pick a display, then <b>Start screen</b> (inside the tab) or <b>Separate
             window</b>. Click the screen to type on it with your PC keyboard.</li>
@@ -293,7 +296,7 @@ dev.mirror(ScrcpyOptions(video_source="camera", camera_facing="front"))</code></
         <code>screenrecord</code>, so they work over RDP without a video tunnel.</p>
         <div class="mode"><span class="tag gui">GUI</span>
           <p class="step"><b>Screenshot</b> at the top right of the page;
-          <b>Record…</b> in the Device Control screen toolbar: the screen starts again
+          <b>Record…</b> in the Remote Control screen toolbar: the screen starts again
           with scrcpy's own <code>--record</code>, and <b>Stop recording</b> saves a
           playable MP4 (with the ADB screencap renderer the device records instead).
           Closing ADB Central while a recording runs or is still being saved waits for
@@ -430,9 +433,23 @@ deploy_serve(["lab-pc-01", "lab-pc-02"], "DOMAIN\\user", "password", on_status=p
             <li><b>Layout</b> — <b>View → Layout</b>: Standard shows each page's name
             under its icon, Compact shows icons only and slims every row.</li>
             <li><b>Split view</b> — <b>Split</b> at the bottom of the page list (or
-            <b>Device → Split view</b>) shows Terminal, Device Control, Files and Logcat
-            side by side, stacked or in a grid.</li>
-            <li><b>Maximize view</b> and <b>Hide controls</b> in Device Control give
+            <b>Device → Split view</b>) shows two or four pages side by side, stacked or
+            in a grid: Terminal, Remote Control, File Transfer, Logcat, Apps, Phone or a head
+            unit's IVI Displays, of this device or of any other open one. Pages of
+            several devices open in a Split tab of their own.</li>
+            <li><b>Screens</b> — <b>Tools → Screens</b> (or <b>New → Screens</b>) shows the
+            screens of every connected device side by side, a head unit once per display,
+            each with Start / Stop and its keys. Tick the devices to show, <b>Start
+            all</b>, and pick how many tiles per row.</li>
+            <li><b>Another session</b> — opening a device that is open already opens
+            another session of it at once, with every page but Remote Control
+            (<b>Settings → Startup</b> can make it a terminal only, or go to the open
+            tab).</li>
+            <li><b>Copy all</b> and <b>Save</b> in every terminal, Logcat and the log —
+            the whole history, saved as plain text, coloured HTML (opens in any browser
+            looking like the terminal), ANSI colour text, RTF or zipped HTML;
+            <b>Settings → Save logs as</b> picks the first choice.</li>
+            <li><b>Maximize view</b> and <b>Hide controls</b> in Remote Control give
             the screen the whole window; <b>F11</b> (or ⛶) leaves only the device tabs
             and their pages; <b>Sessions</b> or Ctrl+B shows the session tree.</li>
             <li><b>Notifications</b> — a small toast for every action and a red popup
@@ -486,7 +503,7 @@ tadb = launch(parent=area_window_handle)   # frame.winfo_id(), panel.GetHandle()
 tadb.open("SERIAL", page="logcat")
 print(tadb.shell("SERIAL", "getprop ro.product.model"))</code></pre></div></div>
         <div class="mode"><span class="tag cli">Any language</span>
-          <div class="code"><pre><code>ADBCentral-1.0.0-win64.exe --embed-into &lt;window handle&gt; --api-port 0 --handshake-file &lt;file&gt;
+          <div class="code"><pre><code>ADBCentral-1.1.0-win64.exe --embed-into &lt;window handle&gt; --api-port 0 --handshake-file &lt;file&gt;
 GET  /v1/devices     POST /v1/open {"serial": "…", "page": "files"}
 POST /v1/device {"serial": "…", "method": "shell", "args": ["…"]}</code></pre></div></div>
       </article>
