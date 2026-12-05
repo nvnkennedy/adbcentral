@@ -948,15 +948,15 @@ def test_the_display_picker_elides_only_a_name_that_does_not_fit(qapp):
         )
         chrome = combo.width() - field.width()  # the arrow and frame around the label
         fits = combo.fontMetrics().horizontalAdvance(text) + 2  # the style's 1 px inset each side
+        # The picker never gets narrower than its minimum (120 px); with a small
+        # font (Linux's) the widths below are under it, and a resize would stop
+        # there: the label logic is checked without it.
+        minimum = combo.minimumWidth()
+        combo.setMinimumWidth(0)
         combo.setMaximumWidth(fits + chrome + 10)
         combo.resize(fits + chrome, combo.height())  # exactly wide enough
         assert combo.label_text() == "default display"
-        # one pixel short of what the name really needs: on Linux fonts the
-        # rounded advance can be a pixel more than the name's true width
-        import math
-
-        needs = min(fits - 2, math.ceil(QFontMetricsF(combo.font()).horizontalAdvance(text)))
-        combo.resize(needs + 2 + chrome - 1, combo.height())
+        combo.resize(fits + chrome - 1, combo.height())  # one pixel short
         assert combo.label_text().endswith("…")
         # Linux fonts: glyphs a fraction of a pixel wide, so the text can be a
         # little wider than its advance rounded to whole pixels - still shown
@@ -979,6 +979,7 @@ def test_the_display_picker_elides_only_a_name_that_does_not_fit(qapp):
         combo.resize(exact + 2 + chrome - 1, combo.height())
         assert combo.label_text().endswith("…")
         combo.setFont(font)
+        combo.setMinimumWidth(minimum)
         combo.setMaximumWidth(combo.MAX_WIDTH)
         combo.addItem("Display 3  ·  Rear seat entertainment left  ·  2560x1440", 3)
         combo.setCurrentIndex(1)
