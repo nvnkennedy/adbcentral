@@ -1798,6 +1798,8 @@ class _RecordThread(QThread):
 
 
 class MirrorPanel(QWidget):
+    # The Screen settings popover's width (see _build_options_menu).
+    _OPTIONS_WIDTH = 380
     log = Signal(str)
     # Display discovery results, for views that show the list (display manager).
     displays_changed = Signal(object)
@@ -2807,19 +2809,23 @@ class MirrorPanel(QWidget):
             menu = QMenu(self.btn_opts)
         opt = self._opt
         panel = QWidget(menu)
-        panel.setMinimumWidth(330)
+        # A width of its own: the menu takes it.  With only a minimum, the
+        # menu was sized from the hints' unwrapped length (680 px) and the
+        # panel kept 330 px of it, pinned to the right: half the popover empty.
+        panel.setFixedWidth(self._OPTIONS_WIDTH)
         # The raised surface, headings and indented hints are #screenOptions
         # rules in theme.stylesheet(), so they follow live theme switches.
         panel.setObjectName("screenOptions")
         self._opts_panel = panel
         self._opts_headings = []  # [(QLabel, is_title)]
         v = QVBoxLayout(panel)
-        v.setContentsMargins(16, 14, 16, 12)
+        v.setContentsMargins(16, 12, 16, 12)
         v.setSpacing(6)
 
         def section(text):
-            lab = QLabel(text.upper())
+            lab = QLabel(text)
             lab.setObjectName("screenOptionsSection")
+            lab.setContentsMargins(0, 8, 0, 0)
             self._opts_headings.append((lab, False))
             v.addWidget(lab)
 
@@ -2830,25 +2836,38 @@ class MirrorPanel(QWidget):
             lab.setObjectName("mutedHint")
             v.addWidget(lab)
 
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
         title = QLabel("Screen settings")
         title.setObjectName("screenOptionsTitle")
         self._opts_headings.append((title, True))
-        v.addWidget(title)
+        head.addWidget(title)
+        head.addStretch(1)
+        close = QToolButton()
+        close.setAutoRaise(True)
+        close.setIcon(_icon("x", "dim"))
+        close.setToolTip("Close")
+        close.clicked.connect(menu.close)
+        head.addWidget(close)
+        v.addLayout(head)
 
-        section("Renderer")
+        section("Picture")
+        shown_with = QHBoxLayout()
+        shown_with.setContentsMargins(0, 0, 0, 0)
+        shown_with.addWidget(QLabel("Show the screen with"))
         self.cmb_renderer = QComboBox()
-        self.cmb_renderer.addItem("Settings default", None)
-        self.cmb_renderer.addItem("scrcpy video (fast)", "scrcpy")
-        self.cmb_renderer.addItem("ADB screencap (slower fallback)", "screencap")
+        self.cmb_renderer.addItem("Same as Settings", None)
+        self.cmb_renderer.addItem("scrcpy (smooth video)", "scrcpy")
+        self.cmb_renderer.addItem("Screenshots", "screencap")
         self.cmb_renderer.setCurrentIndex(max(0, self.cmb_renderer.findData(self._backend_override)))
         self.cmb_renderer.currentIndexChanged.connect(
             lambda _i: self.set_screen_backend(self.cmb_renderer.currentData())
         )
-        v.addWidget(self.cmb_renderer)
-        hint("screencap works where scrcpy can't start; it shows a few frames a second")
+        shown_with.addWidget(self.cmb_renderer, 1)
+        v.addLayout(shown_with)
         self.cmb_screencap_fps = QComboBox()
         for fps in (1, 2, 5, 10):
-            self.cmb_screencap_fps.addItem(f"Screencap: up to {fps} fps", fps)
+            self.cmb_screencap_fps.addItem(f"Up to {fps} screenshots a second", fps)
         self.cmb_screencap_fps.setCurrentIndex(
             max(0, self.cmb_screencap_fps.findData(self._screencap_fps))
         )
@@ -2856,47 +2875,50 @@ class MirrorPanel(QWidget):
             lambda _i: self._set_screencap_fps(self.cmb_screencap_fps.currentData())
         )
         v.addWidget(self.cmb_screencap_fps)
-
-        section("Audio")
-        self.act_audio = QCheckBox("Forward device audio to this PC")
-        self.act_audio.setChecked(opt["audio"])
-        self._track_option("audio", self.act_audio)
-        self.act_audio.toggled.connect(self._on_audio_enabled_changed)
-        v.addWidget(self.act_audio)
-        hint("a head unit's as car playback (--audio-source=playback --audio-dup "
-             "--require-audio), any other device's as scrcpy forwards it by default "
-             "(Android 11+); a running screen restarts with the change")
-
-        section("Video")
-        self.act_soft = QCheckBox("Software rendering")
-        self.act_soft.setChecked(opt["soft"])
-        self._track_option("soft", self.act_soft)
-        v.addWidget(self.act_soft)
-        hint("--render-driver=software, only if the picture fails or stays black "
-             "(a PC with no usable graphics); otherwise scrcpy's own video and renderer")
-        self.act_embed = QCheckBox("Show screen inside this tab")
+        hint("Screenshots work where scrcpy can't start, at a few frames a second.")
+        self.act_embed = QCheckBox("Show inside this tab")
         self.act_embed.setChecked(opt["embed"])
         self._track_option("embed", self.act_embed)
         self.act_embed.toggled.connect(self._sync_start_mode)
         v.addWidget(self.act_embed)
-        hint("the mirror lives inside ADB Central instead of a separate window")
+        hint("Otherwise the screen opens in a window of its own.")
+        self.act_soft = QCheckBox("Software rendering")
+        self.act_soft.setChecked(opt["soft"])
+        self._track_option("soft", self.act_soft)
+        v.addWidget(self.act_soft)
+        hint("Only if the picture stays black (a PC without usable graphics).")
 
-        section("Keyboard")
-        self.act_kb_sdk = QRadioButton("Standard (SDK) — like plain scrcpy")
-        self.act_kb_uhid = QRadioButton("UHID hardware keyboard")
+        section("Sound")
+        self.act_audio = QCheckBox("Play the device's sound on this PC")
+        self.act_audio.setChecked(opt["audio"])
+        self._track_option("audio", self.act_audio)
+        self.act_audio.toggled.connect(self._on_audio_enabled_changed)
+        self.act_audio.setToolTip(
+            "A head unit plays its car audio here (scrcpy --audio-source=playback "
+            "--audio-dup --require-audio); other devices as scrcpy forwards them.")
+        v.addWidget(self.act_audio)
+        hint("Android 11 and later. A running screen restarts to apply it.")
+
+        section("Keyboard and camera")
+        self.act_kb_sdk = QRadioButton("Standard typing")
+        self.act_kb_uhid = QRadioButton("Hardware keyboard (UHID)")
         self._kb_group = QButtonGroup(panel)
         self._kb_group.setExclusive(True)
         self._kb_group.addButton(self.act_kb_sdk)
         self._kb_group.addButton(self.act_kb_uhid)
         (self.act_kb_uhid if opt["kb_uhid"] else self.act_kb_sdk).setChecked(True)
         self._track_option("kb_uhid", self.act_kb_uhid)
-        v.addWidget(self.act_kb_sdk)
-        v.addWidget(self.act_kb_uhid)
-        hint("UHID only if standard typing is ignored — most IVI kernels don't support it")
-
-        section("Camera source")
+        kb_row = QHBoxLayout()
+        kb_row.setSpacing(14)
+        kb_row.addWidget(self.act_kb_sdk)
+        kb_row.addWidget(self.act_kb_uhid)
+        kb_row.addStretch(1)
+        v.addLayout(kb_row)
+        hint("Use the hardware keyboard only if typing is ignored; many head units don't "
+             "support it.")
         cam_row = QHBoxLayout()
         cam_row.setSpacing(14)
+        cam_row.addWidget(QLabel("Device camera uses"))
         self.act_cam_back = QRadioButton("Back")
         self.act_cam_front = QRadioButton("Front")
         self._cam_group = QButtonGroup(panel)
@@ -2909,60 +2931,48 @@ class MirrorPanel(QWidget):
         cam_row.addWidget(self.act_cam_front)
         cam_row.addStretch(1)
         v.addLayout(cam_row)
-        hint("used by Device camera below (scrcpy 2.2+, Android 12+)")
+        hint("scrcpy 2.2 and Android 12 and later.")
 
-        section("Screen tools")
+        section("Tools")
         extra_grid = QGridLayout()
-        extra_grid.setSpacing(8)
+        extra_grid.setSpacing(6)
 
-        btn_cam = QPushButton("Device camera")
-        btn_cam.setProperty("role", "ghost")
-        btn_cam.setToolTip("Mirror front/back device camera via scrcpy")
-        btn_cam.clicked.connect(lambda: (menu.close(), self._mirror_camera()))
+        def tool(text, glyph, tone, tip, action):
+            button = QPushButton(text)
+            button.setIcon(_icon(glyph, tone))
+            button.setToolTip(tip)
+            button.clicked.connect(lambda: (menu.close(), action()))
+            return button
+
+        btn_cam = tool("Device camera", "camera", "teal",
+                       "Show the device's front or back camera (scrcpy)", self._mirror_camera)
         extra_grid.addWidget(btn_cam, 0, 0)
-
-        self.btn_ivi = QPushButton("All displays")
-        self.btn_ivi.setProperty("role", "ghost")
-        self.btn_ivi.setToolTip(
-            "Open the displays tab: every display side by side, stopped until you "
-            "start it (or Start all)"
-        )
-        self.btn_ivi.clicked.connect(lambda: (menu.close(), self.open_ivi_view()))
+        self.act_mirror_all = tool("Manage displays…", "displays", "blue",
+                                   "See the device's displays, each with its own screen "
+                                   "and recording", self._show_display_manager)
+        self.act_mirror_all.setEnabled(True)
+        extra_grid.addWidget(self.act_mirror_all, 0, 1)
+        btn_scan = tool("Rescan displays", "refresh", "green",
+                        "Look for the device's displays again", self.refresh_displays)
+        extra_grid.addWidget(btn_scan, 1, 0)
+        btn_text = tool("Type or paste text…", "keyboard", "amber",
+                        "Send a block of text, several lines too, to the device", self._type_text)
+        extra_grid.addWidget(btn_text, 1, 1)
+        self.btn_toggle_max = tool("Maximize view", "maximize", "accent", self._MAX_TIP,
+                                   lambda: self.act_max.toggle())
+        extra_grid.addWidget(self.btn_toggle_max, 2, 0)
+        self.btn_ivi = tool("All displays", "monitor", "purple",
+                            "Open the displays tab: every display side by side, stopped "
+                            "until you start it (or Start all)", self.open_ivi_view)
         self.btn_ivi.setVisible(self._all_displays_offered())
         extra_grid.addWidget(self.btn_ivi, 2, 1)  # last: hidden unless IVI
-
-        self.act_mirror_all = QPushButton("Manage displays…")
-        self.act_mirror_all.setProperty("role", "ghost")
-        self.act_mirror_all.setEnabled(True)
-        self.act_mirror_all.setToolTip("View device displays with per-display screen and recording controls")
-        self.act_mirror_all.clicked.connect(lambda: (menu.close(), self._show_display_manager()))
-        extra_grid.addWidget(self.act_mirror_all, 0, 1)
-
-        btn_scan = QPushButton("⟳ Rescan displays")
-        btn_scan.setProperty("role", "ghost")
-        btn_scan.setToolTip("Query connected device displays")
-        btn_scan.clicked.connect(lambda: (menu.close(), self.refresh_displays()))
-        extra_grid.addWidget(btn_scan, 1, 0)
-
-        btn_text = QPushButton("Type or paste text…")
-        btn_text.setProperty("role", "ghost")
-        btn_text.setToolTip("Send multiline text block directly to device")
-        btn_text.clicked.connect(lambda: (menu.close(), self._type_text()))
-        extra_grid.addWidget(btn_text, 1, 1)
-
-        self.btn_toggle_max = QPushButton("⛶ Maximize view")
-        self.btn_toggle_max.setProperty("role", "ghost")
-        self.btn_toggle_max.setToolTip(self._MAX_TIP)  # kept in step by _sync_max_buttons
-        self.btn_toggle_max.clicked.connect(lambda: (menu.close(), self.act_max.toggle()))
-        extra_grid.addWidget(self.btn_toggle_max, 2, 0)
-
         v.addLayout(extra_grid)
 
         done_row = QHBoxLayout()
-        done_row.setContentsMargins(0, 8, 0, 0)
+        done_row.setContentsMargins(0, 10, 0, 0)
         done_row.addStretch(1)
         done = QPushButton("Done")
-        done.setProperty("role", "ghost")
+        done.setProperty("role", "ok")
         done.clicked.connect(menu.close)
         done_row.addWidget(done)
         v.addLayout(done_row)
@@ -3161,6 +3171,7 @@ class MirrorPanel(QWidget):
         fps = self.__dict__.get("cmb_screencap_fps")
         if fps is not None:
             fps.setEnabled(screencap)
+            fps.setVisible(screencap)  # only screenshots have a frame rate to choose
 
     def _uses_screencap(self, embed, camera, record) -> bool:
         """A start draws screencap frames, unless it needs scrcpy itself: the
@@ -3503,7 +3514,7 @@ class MirrorPanel(QWidget):
             button.setToolTip(tip)
         entry = self.__dict__.get("btn_toggle_max")
         if entry is not None:
-            entry.setText(f"⛶ {text}")
+            entry.setText(text)  # (its icon says it)
             entry.setToolTip(tip)
         shortcut = self.__dict__.get("_esc_restore")
         if shortcut is not None:
