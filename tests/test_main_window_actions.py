@@ -7,7 +7,6 @@ the remote-deploy and share summaries. No test runs adb: the window's
 workers are inert stand-ins."""
 
 import os
-from PySide6.QtWidgets import QDialog  # noqa: E402
 import subprocess
 import sys
 import threading
@@ -17,6 +16,8 @@ import types
 import pytest
 
 pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QDialog  # noqa: E402
 
 from PySide6.QtCore import QEvent, QThread, Qt, Signal  # noqa: E402
 from PySide6.QtWidgets import QProgressDialog, QWidget  # noqa: E402

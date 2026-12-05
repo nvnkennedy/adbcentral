@@ -7,12 +7,13 @@ admin password to all of them and installed a SYSTEM task on each.  And the
 vault read (a locked Linux keyring waits on D-Bus) froze the window.
 """
 import threading
-from PySide6.QtWidgets import QDialog  # noqa: E402
 import time
 
 import pytest
 
 pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QDialog  # noqa: E402
 
 from adbcentral.gui import deploy_dialog  # noqa: E402
 from adbcentral.gui import settings as settings_mod  # noqa: E402

@@ -7,9 +7,10 @@ information), and the ADB, devices and version chips are coloured by their
 state, a problem as a solid red pill, and open what belongs to them."""
 
 import pytest
-from PySide6.QtCore import QAbstractAnimation  # noqa: E402
 
 pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QAbstractAnimation  # noqa: E402
 
 from PySide6.QtCore import QThread, Signal  # noqa: E402
 

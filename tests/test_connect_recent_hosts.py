@@ -5,9 +5,10 @@ write can fail (a settings file another program keeps locked, or one that
 can't be read and can't be copied aside), and the error escaped the Connect
 button: the dialog stayed open and the device could not be opened at all."""
 import pytest
-from PySide6.QtWidgets import QDialog  # noqa: E402
 
 pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QDialog  # noqa: E402
 
 from adbcentral.gui import connect_dialog  # noqa: E402
 

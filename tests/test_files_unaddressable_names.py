@@ -7,7 +7,6 @@ and says why.
 
 Headless (Qt offscreen); every file lives in the test's temporary folder."""
 from __future__ import annotations
-from PySide6.QtWidgets import QAbstractItemView  # noqa: E402
 
 import os
 import shutil
@@ -15,6 +14,8 @@ import shutil
 import pytest
 
 pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QAbstractItemView  # noqa: E402
 
 from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl  # noqa: E402
 from PySide6.QtGui import QDragMoveEvent, QDropEvent  # noqa: E402

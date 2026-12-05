@@ -2,7 +2,6 @@
 console, Logcat, and their shared helpers."""
 
 from __future__ import annotations
-from PySide6.QtWidgets import QDialog  # noqa: E402
 
 import os
 import shlex
@@ -13,6 +12,8 @@ import time
 import pytest
 
 pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QDialog  # noqa: E402
 
 
 # ---- file_browser.py ----
