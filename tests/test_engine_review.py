@@ -1753,7 +1753,7 @@ def test_ci_has_a_job_that_installs_qt_and_runs_the_gui_tests():
 def test_the_release_workflow_gates_on_version_tests_and_artifacts():
     rel = _repo_file(".github", "workflows", "release.yml")
     assert "adbcentral.__version__" in rel  # the tag must match
-    assert "python -m pytest tests/ -q" in rel
+    assert "python scripts/run_tests.py -q" in rel  # the suite in batches (see that script)
     assert "twine check" in rel and "wheel_has_exe" in rel
     assert "ADBCENTRAL_SELFTEST: winrm" in rel
     assert "fail_on_unmatched_files: true" in rel

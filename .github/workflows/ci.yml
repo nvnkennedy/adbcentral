@@ -84,7 +84,7 @@ jobs:
         # A skipped GUI suite must fail the job, not pass quietly.
         run: python -c "import PySide6.QtWidgets, PySide6.QtSvg; print('PySide6 ok')"
       - name: Pytest
-        run: python -m pytest tests/ -q
+        run: python scripts/run_tests.py -q  # batches of files, each in a fresh process
 
   lint:
     runs-on: ubuntu-latest

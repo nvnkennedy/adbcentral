@@ -48,7 +48,7 @@ jobs:
       - name: Offline smoke script
         run: python tests/test_offline.py
       - name: Pytest
-        run: python -m pytest tests/ -q
+        run: python scripts/run_tests.py -q  # batches of files, each in a fresh process
       - name: Build the one-file GUI exe
         run: python -m PyInstaller --clean --noconfirm adbcentral-gui.spec
       - name: Self-test the built exe
