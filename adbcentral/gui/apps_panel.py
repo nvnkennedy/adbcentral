@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+import time
 
-from PySide6.QtCore import Signal, QSignalBlocker, QSize, Qt
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit,
                                QListWidget, QListWidgetItem, QCheckBox, QLabel, QFrame,
                                QFileDialog, QMessageBox, QToolButton)
@@ -35,6 +36,17 @@ def _unwrap_packages(res) -> list:
 
 
 class AppsPanel(QWidget):
+    # A listing that has not answered after this long is taken as stuck (a
+    # device that went away, adb restarting): Refresh starts another instead
+    # of waiting behind it.
+    _STUCK_S = 8.0
+    # A failed listing is tried again by itself, this long after each failure
+    # (adb restarting, as after an adb update, takes a few seconds).
+    _RETRY_MS = (2000, 6000)
+    _RETRIES = 2
+    # Shown again after this long, the page lists again: an app installed
+    # another way (the phone, another program) shows up.
+    _STALE_S = 10.0
     log = Signal(str)
     # Routine chatter for the log panel only — never a toast. The window
     # shows ONE activity toast at a time, so a package count emitted right
@@ -57,6 +69,13 @@ class AppsPanel(QWidget):
         # a single follow-up listing instead of one adb process per click.
         self._listing = False
         self._refresh_pending = False
+        # The listing that runs: one abandoned as stuck (see refresh) finds
+        # another token here when it ends, and is ignored.
+        self._listing_token = 0
+        self._listing_started = 0.0
+        self._listed_at = None  # monotonic time of the last listing that arrived
+        self._retries_left = self._RETRIES
+        self._expect_new = None  # the packages before an install (see _install)
         self._setting_automotive_default = False
         self._third_user_changed = False
         self._all = []
@@ -217,31 +236,42 @@ class AppsPanel(QWidget):
         if not self._loaded:
             self._loaded = True
             self.refresh()
+        elif (not self._listing and self._listed_at is not None
+              and time.monotonic() - self._listed_at > self._STALE_S):
+            self.refresh(announce=False)
 
     def _device_job(self, fn):
         return self._adb_gate.wrap(fn) if self._adb_gate is not None else fn
 
-    def refresh(self, *, announce: bool = True):
+    def refresh(self, *, announce: bool = True, retry: bool = False):
         """Re-list the packages.
 
         *announce* False keeps the resulting count out of the toast/status
         bar: the action that asked for the refresh has already reported
-        itself, and its message is the one worth showing."""
+        itself, and its message is the one worth showing.  *retry*: asked by
+        the page itself after a failed listing (it keeps the retries left)."""
         if self._closed:
             return
+        if not retry:
+            self._retries_left = self._RETRIES
         self._announce_count = announce
         self.list.clear()
         self._status_row("Loading…", "refresh", "dim")
         self._sync_actions()
         self._list_generation += 1
-        if self._listing:
+        if self._listing and time.monotonic() - self._listing_started < self._STUCK_S:
             self._refresh_pending = True  # listed when the running one ends
             return
+        # Nothing runs, or the running one is stuck: it is left to end by
+        # itself, and its answer is ignored (another token).
         self._start_listing()
 
     def _start_listing(self):
         self._listing = True
         self._refresh_pending = False
+        self._listing_token += 1
+        token = self._listing_token
+        self._listing_started = time.monotonic()
         third = self.third.isChecked()
         generation = self._list_generation
         handler = self.handler
@@ -250,11 +280,13 @@ class AppsPanel(QWidget):
             self._device_job(
                 lambda: _unwrap_packages(handler.list_packages(third_party=third, safe=True))
             ),
-            lambda pkgs, g=generation: self._listing_done(g, pkgs, None),
-            lambda message, g=generation: self._listing_done(g, None, message),
+            lambda pkgs, g=generation, t=token: self._listing_done(g, pkgs, None, t),
+            lambda message, g=generation, t=token: self._listing_done(g, None, message, t),
         )
 
-    def _listing_done(self, generation, pkgs, message):
+    def _listing_done(self, generation, pkgs, message, token=None):
+        if token is not None and token != self._listing_token:
+            return  # abandoned as stuck: a newer listing runs
         self._listing = False
         if self._closed:
             return
@@ -271,7 +303,21 @@ class AppsPanel(QWidget):
             return
         self._all = pkgs
         self._listed = True
+        self._listed_at = time.monotonic()
+        self._retries_left = self._RETRIES
+        new = []
+        if self._expect_new is not None:
+            new = sorted(set(pkgs) - self._expect_new)
+            self._expect_new = None
+        if new and self.filt.text().strip() and not any(
+                self.filt.text().strip().lower() in p.lower() for p in new):
+            self.filt.blockSignals(True)  # the filter would hide what was installed
+            self.filt.clear()
+            self.filt.blockSignals(False)
         self._apply_filter(self.filt.text())
+        if new:
+            self._select_package(new[0])
+            self.trace.emit("[OK] now installed: " + ", ".join(new))
         count = f"[OK] {len(pkgs)} packages"
         if getattr(self, "_announce_count", True):
             self.log.emit(count)
@@ -282,10 +328,30 @@ class AppsPanel(QWidget):
         if self._closed or generation != self._list_generation:
             return
         self.list.clear()
-        self._status_row("Could not list packages — see the log", "alert", "red")
+        if self._retries_left > 0:
+            delay = self._RETRY_MS[self._RETRIES - self._retries_left]
+            self._retries_left -= 1
+            self._status_row("Could not list packages — trying again…", "refresh", "amber")
+            self.trace.emit("[WARNING] packages: " + message)
+            QTimer.singleShot(delay, self._retry_listing)
+        else:
+            self._status_row("Could not list packages — Refresh tries again (see the log)",
+                             "alert", "red")
+            self.log.emit("[ERROR] packages: " + message)
         self._update_count()
         self._sync_actions()
-        self.log.emit("[ERROR] packages: " + message)
+
+    def _retry_listing(self):
+        if not self._closed and not self._listing:
+            self.refresh(announce=False, retry=True)
+
+    def _select_package(self, pkg: str) -> None:
+        for row in range(self.list.count()):
+            item = self.list.item(row)
+            if item.text() == pkg:
+                self.list.setCurrentItem(item)
+                self.list.scrollToItem(item)
+                return
 
     def _on_third_toggled(self, _checked):
         if not self._setting_automotive_default:
@@ -453,6 +519,9 @@ class AppsPanel(QWidget):
 
         def done(message):
             self.log.emit(f"[OK] {label}: {message}")
+            if refresh and label.startswith("install") and self._listed:
+                # what the install adds is shown (known only against a listing)
+                self._expect_new = set(self._all)
             if refresh:
                 # quiet: this action's result is the news, not the new count
                 self.refresh(announce=False)
