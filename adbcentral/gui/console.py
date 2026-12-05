@@ -235,13 +235,19 @@ _SCREEN_KEYS = {
 
 class Completion(str):
     """One Tab option: the text that goes on the line (the string itself), what
-    the list shows (*display*), and where on the line its word begins (*start*)."""
+    the list shows (*display*), where on the line its word begins (*start*),
+    and what it is (*kind*: "dir", "exec" for a program that runs, or "")."""
 
-    def __new__(cls, text, display=None, start=None):
+    def __new__(cls, text, display=None, start=None, kind=""):
         option = super().__new__(cls, text)
         option.display = text if display is None else display
         option.start = start
+        option.kind = kind
         return option
+
+
+# The marks the Tab list puts before an option (a folder, a program).
+COMPLETION_MARKS = {"dir": "📁 ", "exec": "⚙ "}
 
 
 class AnsiConsole(QPlainTextEdit):
@@ -871,8 +877,11 @@ class AnsiConsole(QPlainTextEdit):
         for s in items:
             s_str = getattr(s, "display", str(s))
             clean = s_str.strip('"\'')
-            if clean.endswith("\\") or clean.endswith("/"):
-                display_items.append("📁 " + s_str)
+            kind = getattr(s, "kind", "")
+            if kind in COMPLETION_MARKS:
+                display_items.append(COMPLETION_MARKS[kind] + s_str)
+            elif clean.endswith("\\") or clean.endswith("/"):
+                display_items.append(COMPLETION_MARKS["dir"] + s_str)
             else:
                 display_items.append(s_str)
         max_len = max(len(s) for s in display_items)

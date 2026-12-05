@@ -79,7 +79,7 @@ def test_a_first_word_with_a_slash_is_completed_as_a_path(qapp, line, listing, a
         assert widget._query_android_completion(line, "/") == answer
         assert len(handler.commands) == 1
         assert "/system/bin" not in handler.commands[0]
-        assert f"ls -dp '{line}'*" in handler.commands[0]
+        assert f"ls -dF '{line}'*" in handler.commands[0]
     finally:
         widget.deleteLater()
 

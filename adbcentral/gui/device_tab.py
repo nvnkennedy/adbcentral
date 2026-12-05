@@ -1157,46 +1157,74 @@ class _TerminalWidgetBase(QWidget):
             # device tab's adb slots (DeviceTab sets adb_gate) like every other.
             gate = getattr(self, "adb_gate", None)
             shell = gate.wrap(handler.shell) if gate is not None else handler.shell
-            if word.command:
-                return self._complete_android_command(shell, line, word)
+            if word.command and "/" not in word.text:
+                return self._complete_android_command(shell, line, word, cwd)
             return self._complete_android_path(shell, line, word, cwd)
         except Exception:
             return None, []
 
-    def _complete_android_command(self, shell, line: str, word):
-        """Commands in the bin folders and the shell's own built-ins."""
+    def _complete_android_command(self, shell, line: str, word, cwd: str = ""):
+        """Commands in the bin folders, the shell's own built-ins, and the
+        programs (files it may run) in *cwd*, offered as ``./name``."""
         globs = " ".join(f"{path}/{_shell_literal(word.text)}*" for path in self._BIN_DIRS)
-        result = shell(f"ls -d {globs} 2>/dev/null", timeout=1.5, safe=True)
+        here = ""
+        if cwd:
+            pattern = _shell_literal(word.text) + "*"
+            here = (f"; cd {_shell_literal(cwd)} 2>/dev/null && for f in {pattern}; do "
+                    f"[ -f \"$f\" ] && [ -x \"$f\" ] && echo \"./$f\"; done")
+        result = shell(f"ls -d {globs} 2>/dev/null{here}", timeout=1.5, safe=True)
         if not isinstance(result, OperationResult) or not result.success:
             return None, []
-        names = sorted({
-            os.path.basename(path.rstrip("\r"))
-            for path in result.value.text.split()
-            if path.strip()
-        } | {name for name in _SHELL_BUILTINS if name.startswith(word.text)})
+        commands, programs = set(), set()
+        for entry in result.value.text.split("\n"):
+            entry = entry.rstrip("\r")
+            if entry.startswith("./"):  # (a program here; commands come as /system/bin/...)
+                programs.add(entry)
+            elif entry.strip():
+                commands.update(os.path.basename(p) for p in entry.split())
+        commands |= {name for name in _SHELL_BUILTINS if name.startswith(word.text)}
+        names = sorted(commands) + sorted(programs)
         if not names:
             return None, []
         head = line[:word.start]
         if len(names) == 1:
-            return head + names[0] + " ", []
-        prefix = os.path.commonprefix(names)
+            only = names[0]
+            if only in programs:
+                return head + _word_for_line(only, word.quote, closed=True) + " ", []
+            return head + only + " ", []
+        prefix = os.path.commonprefix(sorted(commands)) if commands else ""
+        if not commands:  # only programs here: complete after the ./
+            prefix = "./" + os.path.commonprefix([p[2:] for p in programs])
         return (
             head + prefix if len(prefix) > len(word.text) else None,
-            [Completion(name, start=word.start) for name in names],
+            [Completion(_word_for_line(name, word.quote, closed=True) if name in programs else name,
+                        name, word.start, "exec" if name in programs else "")
+             for name in names],
         )
 
     def _complete_android_path(self, shell, line: str, word, cwd: str):
         """Files and folders; on the line they are written so the shell reads
         them back as one word, and the list shows only their last part."""
+        # -F marks what each entry is: dir/, program*, link@, fifo|, socket=
         result = shell(
             f"cd {_shell_literal(cwd)} 2>/dev/null; "
-            f"ls -dp {_shell_literal(word.text)}* 2>/dev/null",
+            f"ls -dF {_shell_literal(word.text)}* 2>/dev/null",
             timeout=1.5,
             safe=True,
         )
         if not isinstance(result, OperationResult) or not result.success:
             return None, []
-        entries = [entry.rstrip("\r") for entry in result.value.text.split("\n") if entry.strip()]
+        entries, programs = [], set()
+        for entry in result.value.text.split("\n"):
+            entry = entry.rstrip("\r")
+            if not entry.strip():
+                continue
+            if entry.endswith("*"):
+                entry = entry[:-1]
+                programs.add(entry)
+            elif entry[-1:] in ("@", "|", "="):
+                entry = entry[:-1]
+            entries.append(entry)
         if not entries:
             return None, []
         head = line[:word.start]
@@ -1204,12 +1232,16 @@ class _TerminalWidgetBase(QWidget):
         def written(entry, whole=True):
             return _word_for_line(entry, word.quote, closed=whole and not entry.endswith("/"))
 
+        def kind(entry):
+            return "dir" if entry.endswith("/") else "exec" if entry in programs else ""
+
         if len(entries) == 1:
             return head + written(entries[0]), []
         prefix = os.path.commonprefix(entries)
         return (
             head + written(prefix, whole=False) if len(prefix) > len(word.text) else None,
-            [Completion(written(entry), _last_path_part(entry), word.start) for entry in entries],
+            [Completion(written(entry), _last_path_part(entry), word.start, kind(entry))
+             for entry in entries],
         )
 
     def restart_adb(self):

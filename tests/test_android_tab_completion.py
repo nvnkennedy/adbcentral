@@ -107,7 +107,7 @@ def test_a_name_with_a_space_is_escaped_on_the_line(complete):
 def test_a_typed_escape_is_searched_for_as_the_name_it_means(complete):
     answer = complete(r"cat /sdcard/My\ Fo", "/sdcard/My Folder/\n")
     assert answer == (r"cat /sdcard/My\ Folder/", [])
-    assert "ls -dp '/sdcard/My Fo'*" in complete.device.commands[0]
+    assert "ls -dF '/sdcard/My Fo'*" in complete.device.commands[0]
 
 
 def test_an_open_quote_stays_open_for_a_folder(complete):
@@ -120,12 +120,12 @@ def test_an_open_quote_closes_on_a_file(complete):
 
 def test_a_quote_in_a_name_cannot_break_out_of_the_listing_command(complete):
     complete(r"cat it\'s", "")
-    assert "ls -dp 'it'\\''s'*" in complete.device.commands[0]
+    assert "ls -dF 'it'\\''s'*" in complete.device.commands[0]
 
 
 def test_an_unescaped_apostrophe_opens_a_quote_as_it_does_in_a_shell(complete):
     complete("cat it's", "")
-    assert "ls -dp 'its'*" in complete.device.commands[0]
+    assert "ls -dF 'its'*" in complete.device.commands[0]
 
 
 def test_several_names_with_spaces(complete):
@@ -150,7 +150,7 @@ def test_after_a_separator_the_word_is_a_command(complete, line, completed):
 
 def test_after_a_redirect_the_word_is_a_file(complete):
     assert complete("ls > /sd", "/sdcard/\n") == ("ls > /sdcard/", [])
-    assert "ls -dp '/sd'*" in complete.device.commands[0]
+    assert "ls -dF '/sd'*" in complete.device.commands[0]
 
 
 def test_a_path_as_first_word_is_a_path(complete):
@@ -163,7 +163,7 @@ def test_a_path_as_first_word_is_a_path(complete):
 def test_tab_after_a_space_lists_the_folder(complete):
     line, options = complete("ls ", "Download/\nnotes.txt\n", cwd="/sdcard")
     assert line is None and options == ["Download/", "notes.txt"]
-    assert complete.device.commands[0] == "cd '/sdcard' 2>/dev/null; ls -dp ''* 2>/dev/null"
+    assert complete.device.commands[0] == "cd '/sdcard' 2>/dev/null; ls -dF ''* 2>/dev/null"
     assert {o.start for o in options} == {3}
 
 
@@ -233,3 +233,34 @@ def test_a_second_tab_replaces_the_whole_word(qapp):
         assert console._line == r"ls /sdcard/My\ Folder/"
     finally:
         console.deleteLater()
+
+
+# ---- programs ----------------------------------------------------------------
+def test_a_program_in_the_folder_is_offered_as_dot_slash(complete):
+    """The shell runs a program in its folder only as ./name, and Tab on the
+    first word offered only the commands on PATH."""
+    answer = complete("pdf", "./pdf_Handler\n", cwd="/data/local/tmp")
+    assert answer == ("./pdf_Handler ", [])
+    assert "cd '/data/local/tmp'" in complete.device.commands[0]
+    assert '[ -x "$f" ]' in complete.device.commands[0]
+
+
+def test_programs_follow_the_commands_marked_as_programs(complete):
+    line, options = complete("p", "/system/bin/ping\n./pdf_Handler\n", cwd="/data/local/tmp")
+    assert str(options[-1]) == "./pdf_Handler" and options[-1].kind == "exec"
+    assert "ping" in options and all(o.kind == "" for o in options[:-1])
+
+
+def test_a_listed_program_is_marked_and_written_without_its_star(complete):
+    line, options = complete("ls pd", "pdf_Handler*\npdf_notes.txt\npdfs/\n")
+    assert [(str(o), o.kind) for o in options] == [
+        ("pdf_Handler", "exec"), ("pdf_notes.txt", ""), ("pdfs/", "dir")]
+
+
+def test_the_tab_list_marks_folders_and_programs():
+    from adbcentral.gui.console import AnsiConsole, Completion
+
+    shown = AnsiConsole._format_columns([Completion("pdfs/", kind="dir"),
+                                        Completion("./run", kind="exec"),
+                                        Completion("notes.txt")], width=200)
+    assert "📁 pdfs/" in shown and "⚙ ./run" in shown and " notes.txt" in shown
