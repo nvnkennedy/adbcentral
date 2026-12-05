@@ -145,6 +145,9 @@ def test_a_terminal_tick_is_one_edit_of_its_document(qapp):
     from adbcentral.gui.console import AnsiConsole
 
     con = AnsiConsole()
+    # Time enough to draw it all in one tick, also on a busy machine: a tick
+    # draws for 30 ms at most, and what it drew there is not what is checked.
+    con._TICK_BUDGET = con._SHARED_BUDGET = 10.0
     try:
         con.feed(b"".join(b"line %d\r\n" % i for i in range(500)))
         edits = []

@@ -9,6 +9,7 @@ import os
 import shutil
 import stat
 import subprocess
+import time
 import types
 
 import pytest
@@ -212,7 +213,16 @@ def _set_created(path, when):
     kernel32.SetFileTime.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.FILETIME),
                                      wintypes.LPVOID, wintypes.LPVOID]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    handle = kernel32.CreateFileW(str(path), 0x100, 7, None, 3, 0x80, None)  # write attributes
+    # A script just marked as from the Internet is scanned by the antivirus,
+    # which can hold it a moment: wait for it rather than fail the test.
+    deadline = time.monotonic() + 10
+    while True:
+        handle = kernel32.CreateFileW(str(path), 0x100, 7, None, 3, 0x80, None)  # write attributes
+        error = ctypes.get_last_error()
+        if handle not in (None, 0, wintypes.HANDLE(-1).value) or time.monotonic() > deadline:
+            break
+        time.sleep(0.1)
+    assert handle not in (None, 0, wintypes.HANDLE(-1).value), f"CreateFileW: Windows error {error}"
     stamp = int(when) * 10_000_000 + 116444736000000000  # in 100 ns since 1601
     try:
         assert kernel32.SetFileTime(handle, ctypes.byref(wintypes.FILETIME(
