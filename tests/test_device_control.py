@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 
+import sys
+
 import pytest
 
 pytest.importorskip("PySide6")
@@ -838,6 +840,9 @@ def _one_row(view):
     return mirror.chrome_height() == mirror.chrome_height(mirror.toolbar_width())
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason=(
+    "pixel-exact layout tuned to Windows' fonts and style (Ubuntu's DejaVu Sans and "
+    "Fusion measure a few pixels apart); the Windows GUI job runs it"))
 def test_the_embed_option_re_plans_the_screen_card_for_its_wider_start_label(qapp):
     """Issue: unticking "Show screen inside this tab" made Start read "Start
     separate window", wider than the card; the toolbar wrapped (costing the
@@ -894,6 +899,9 @@ def test_a_changing_frame_rate_never_moves_or_wraps_the_toolbar(qapp):
         _close_view(tab, view)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason=(
+    "pixel-exact layout tuned to Windows' fonts and style (Ubuntu's DejaVu Sans and "
+    "Fusion measure a few pixels apart); the Windows GUI job runs it"))
 @pytest.mark.parametrize("width, height", [(1180, 600), (1500, 560)])
 @pytest.mark.parametrize("backend", ["scrcpy", "screencap"])
 def test_starting_and_stopping_a_screen_never_reflows_the_controls(qapp, width, height, backend):

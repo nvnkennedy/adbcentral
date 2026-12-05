@@ -5403,7 +5403,10 @@ class ADBHandler:
             return error(message, result=result)
 
         reader = None
-        last = -1
+        # what was handed on last: 0 at the start, so a look that finds
+        # nothing copied yet says nothing (it said 0 %, before the first
+        # bytes, on a fast machine)
+        last = 0
         moved = start
         tail, errors = "", []
         stream_closed = False

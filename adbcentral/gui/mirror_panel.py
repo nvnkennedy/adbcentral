@@ -4135,6 +4135,14 @@ class MirrorPanel(QWidget):
         # frame rate is reserved while that renderer is selected, at its widest
         # text, so neither its appearance nor its changing rate does either.
         slotted = (self.btn_mirror, self.btn_stop, self.lbl_renderer, self.btn_record)
+        # every button at its width with its label, whether or not the toolbar
+        # shows its icon alone now: planned from what shows, the card shrank
+        # with each label the toolbar put away (and stayed so)
+        full = getattr(bar, "full_width", None)
+
+        def width(widget):
+            return full(widget) if callable(full) else _hint_width(widget)
+
         widths = []
         for index in range(bar.count()):
             item = bar.itemAt(index)
@@ -4142,14 +4150,15 @@ class MirrorPanel(QWidget):
                 continue
             if item.isEmpty() and item.spacerItem() is None:
                 continue
-            widths.append(item.sizeHint().width())
-        running = _hint_width(self.btn_stop)
+            widths.append(width(item.widget()) if item.widget() is not None
+                          else item.sizeHint().width())
+        running = width(self.btn_stop)
         if not self.lbl_renderer.isHidden() or self.screen_backend() == "screencap":
             running += gap + self._renderer_chip_width()
         if not (self.btn_mirror.isHidden() and self.btn_stop.isHidden()):
-            widths.append(max(_hint_width(self.btn_mirror), running))
+            widths.append(max(width(self.btn_mirror), running))
         if not self.btn_record.isHidden():
-            widths.append(_hint_width(self.btn_shot))
+            widths.append(width(self.btn_shot))
         if not widths:
             return 0
         margins = bar.contentsMargins()

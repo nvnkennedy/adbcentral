@@ -240,12 +240,28 @@ class ToolbarFlowLayout(FlowLayout):
             out[index] = (self._measure(button, False), self._measure(button, True))
         return out
 
+    def full_width(self, widget) -> int:
+        """The width *widget* takes with its label shown, whether or not this
+        layout shows its icon alone right now.  A width planned from what
+        shows (Remote Control's card, from its toolbar) shrank with each
+        label put away, and stayed narrow: on wider fonts a screen started and
+        stopped left the card 44 px narrower than before."""
+        from PySide6.QtWidgets import QWidgetItem
+
+        least = widget.minimumWidth()
+        button = self._labelled(QWidgetItem(widget))
+        if button is None:
+            return max(widget.sizeHint().width(), least)
+        return max(self._measure(button, False), least)
+
     def _measure(self, button, icon_alone: bool) -> int:
         """The width *button* takes with its label or its icon alone, as its
         style and the theme draw it (a minimum width included); measured once
         per label and font."""
         tool = self._is_tool(button)
-        label = button.text() if tool else (button.property("flowLabel") or button.text())
+        # a push button's label: its text, or the one kept while it shows its
+        # icon alone (a text the app gave it since is the label now)
+        label = button.text() if tool or button.text() else button.property("flowLabel")
         style = button.property("flowStyle")
         if tool and style is None:
             style = int(button.toolButtonStyle().value)

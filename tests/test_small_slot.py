@@ -15,10 +15,15 @@ Windows' ones: the window may be larger than the area there, as a host sees
 from its minimum); a profile of its own; no adb, scrcpy or device.
 """
 import subprocess
+import sys
 
 import pytest
 
 pytest.importorskip("PySide6")
+# A host program's small area is a Windows one (ADB Central goes into its
+# window there), and what is cut is measured in Windows' fonts and style.
+pytestmark = pytest.mark.skipif(sys.platform != "win32",
+                                reason="a Windows host's area, in Windows' fonts")
 
 from PySide6.QtCore import QEventLoop, QSize, Qt, QThread, QTimer, Signal  # noqa: E402
 from PySide6.QtGui import QIcon  # noqa: E402

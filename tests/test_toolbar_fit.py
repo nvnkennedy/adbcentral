@@ -53,6 +53,16 @@ def _full_width(host):
     return host.full
 
 
+def _one_group_a_row(host, qapp):
+    """A width that holds the widest group's icons but never two groups, from
+    the buttons' own size in the style they have (Qt's bare buttons are 34 px
+    wide, a theme's 44 px: a fixed 120 px held three of the one, not of the
+    other)."""
+    _fit(host, 1, qapp)  # the labels go
+    icon = max(b.sizeHint().width() for b in host.buttons)
+    return 3 * icon + 2 * 6 + 6  # three icons, their spacing, a little to spare
+
+
 def test_a_row_that_fits_keeps_every_label(bar, qapp):
     rows = _fit(bar, _full_width(bar), qapp)
     assert len(rows) == 1 and [b.text() for b in bar.buttons][:2] == ["Pause", "Clear"]
@@ -66,8 +76,15 @@ def test_labels_go_before_anything_wraps(bar, qapp):
     assert bar.buttons[0].toolTip() == "Pause"  # its name is its tooltip
 
 
-def test_whole_groups_wrap_evenly_and_no_button_is_alone(bar, qapp):
-    rows = _fit(bar, 120, qapp)
+@pytest.mark.parametrize("theme_name", [None, "dark", "light"])
+def test_whole_groups_wrap_evenly_and_no_button_is_alone(bar, qapp, theme_name):
+    if theme_name:
+        from adbcentral.gui import theme
+
+        theme.apply_to_app(qapp, theme_name)  # (conftest gives the look back)
+    else:
+        qapp.setStyleSheet("")  # Qt's own buttons
+    rows = _fit(bar, _one_group_a_row(bar, qapp), qapp)
     assert len(rows) >= 2
     assert all(len(row) >= 2 for row in rows)  # never one icon on a row of its own
     names = [[b.property("flowLabel") for b in row] for row in rows]
@@ -84,7 +101,7 @@ def test_labels_come_back_when_there_is_room(bar, qapp):
 
 
 def test_a_separator_is_drawn_only_between_groups_on_one_row(bar, qapp):
-    _fit(bar, 120, qapp)
+    _fit(bar, _one_group_a_row(bar, qapp), qapp)
     separators = [w for w in bar.findChildren(QFrame) if w.objectName() == "barSeparator"]
     tops = {b.geometry().top() for b in bar.buttons}
     for line in separators:

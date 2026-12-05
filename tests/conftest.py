@@ -200,6 +200,39 @@ def _no_powershell_command_list(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _app_look_restored():
+    """The application's look (a theme's stylesheet and palette, its font)
+    is given back after every test.  A window built on an unstyled app themes
+    it, and a test that switches themes left the last one on: a later test in
+    the same process then measured its widgets in that theme's padding, so
+    whether it passed hung on which tests ran before it."""
+    try:
+        from PySide6.QtGui import QFont, QPalette
+        from PySide6.QtWidgets import QApplication
+
+        from adbcentral.gui import theme
+    except ImportError:  # (no PySide6)
+        yield
+        return
+    app = QApplication.instance()
+    if app is None:
+        yield
+        return
+    sheet, font, name = app.styleSheet(), QFont(app.font()), theme._ACTIVE_NAME
+    palette, tab_bars = QPalette(app.palette()), QPalette(app.palette("QTabBar"))
+    yield
+    if app.styleSheet() != sheet:
+        app.setStyleSheet(sheet)
+    if app.palette() != palette or app.palette("QTabBar") != tab_bars:
+        app.setPalette(palette)  # (this also drops the class palettes)
+        if tab_bars != palette:
+            app.setPalette(tab_bars, "QTabBar")
+    if app.font() != font:
+        app.setFont(font)
+    theme._ACTIVE_NAME = name
+
+
+@pytest.fixture(autouse=True)
 def _fresh_host_lookups():
     """Clear the scrcpy host-lookup memo between tests.
 
