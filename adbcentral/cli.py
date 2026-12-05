@@ -831,7 +831,9 @@ def build_parser() -> argparse.ArgumentParser:
                            default="all", help="which one (default: all)")
 
     p_tools = setup_cmd("tools", "adb and scrcpy: which copies ADB Central runs, their releases, updates")
-    tools_sub = p_tools.add_subparsers(dest="tools_cmd", required=True)
+    # (not required: `tools --json` alone prints the adb and scrcpy that run;
+    # without --json a subcommand is still asked for, see main)
+    tools_sub = p_tools.add_subparsers(dest="tools_cmd")
     p_tstatus = tools_sub.add_parser(
         "status", help="the adb and scrcpy ADB Central runs, their releases, the newest ones, "
                        "every other copy found, the adb server and the automatic update")
@@ -2341,6 +2343,24 @@ def _tools_status_text(report: dict) -> str:
     return "\n".join(lines)
 
 
+def _subparser(parser, name):
+    """The parser of the command *name*."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action.choices[name]
+    raise KeyError(name)
+
+
+def _tools_resolved() -> int:
+    """``adbcentral tools --json``: the adb and scrcpy ADB Central runs, read
+    now (``tools.resolved``); exit 3 when one of them is not found."""
+    from . import tools
+
+    found = tools.resolved()
+    print(json.dumps(found, default=str, indent=2))
+    return 0 if found["adb"]["path"] and found["scrcpy"]["path"] else 3
+
+
 def _tools_status(args) -> int:
     """``adbcentral tools status [--check]``."""
     from . import toolsdl
@@ -2650,6 +2670,9 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     cmd = args.cmd
     _JSON["on"] = bool(getattr(args, "json", False))
+    if cmd == "tools" and getattr(args, "tools_cmd", None) is None and not _JSON["on"]:
+        # as when the subcommand was required: only `tools --json` goes without
+        _subparser(parser, "tools").error("the following arguments are required: tools_cmd")
     if cmd == "gui":
         # Before the CLI's logging and tool fetch. The GUI keeps its own log: a
         # stderr handler echoed every event of the session to the console, and
@@ -2704,6 +2727,8 @@ def main(argv=None) -> int:
             return _version(args)
         if cmd == "tools" and getattr(args, "tools_cmd", None) == "doctor":
             return _tools_doctor(args)
+        if cmd == "tools" and getattr(args, "tools_cmd", None) is None:
+            return _tools_resolved()
         if cmd == "tools":
             return _tools_status(args)
 

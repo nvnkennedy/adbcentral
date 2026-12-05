@@ -16,11 +16,16 @@ or ``{"ok": false, "error": "…"}`` with a matching HTTP status.
     POST /v1/screen                {"serial", "action": "start"|"stop", "display_id"}
     POST /v1/device                {"serial", "method", "args", "kwargs"}: a device command
     POST /v1/ui                    {"menubar", "ribbon", "sidebar", "statusbar", "log",
-                                    "theme": name}
+                                    "settings", "theme": name}
                                    ("toolbar" = "ribbon", "tree" = "sidebar")
     POST /v1/dialog                {"name": "settings"|"new_target"|"connect"|"about"}
     POST /v1/focus                 give ADB Central the keyboard
     POST /v1/quit                  close ADB Central
+    GET  /v1/settings/schema       how a host draws ADB Central's settings (settings_api)
+    GET  /v1/settings              their values (a password only as {"set": true|false})
+    PUT  /v1/settings              {"changes": {key: value}, "persist": true}: checked, then
+                                   all saved or none (400 with "result" when one is wrong)
+    POST /v1/settings/action       {"key": "detect_adb"|…}: values for the settings page
 
 Requests that change the window run on its thread; device commands run on
 the request's own thread, so a long ``shell`` never holds the window up.  A
@@ -52,6 +57,8 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from .. import __version__
 from . import embedding
+from . import settings as settings_mod
+from . import settings_api
 
 API_VERSION = 1
 _MAX_BODY = 1 << 20  # a request is a few hundred bytes; never read a flood
@@ -89,12 +96,14 @@ DEVICE_CALLS = frozenset((
 
 
 class ApiError(Exception):
-    """A request the API answers with *status* and *message*."""
+    """A request the API answers with *status* and *message* (and *result*,
+    when the answer carries one: the settings that were wrong, say)."""
 
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, result=None):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.result = result
 
 
 def jsonable(value, depth: int = 0):
@@ -207,11 +216,14 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ApiError(401, "the token is missing or wrong")
             url = urllib.parse.urlsplit(self.path)
             query = dict(urllib.parse.parse_qsl(url.query))
-            body = self._body() if method == "POST" else {}
+            body = self._body() if method in ("POST", "PUT") else {}
             result = api.dispatch(method, url.path.rstrip("/") or "/", body, query)
             self._reply(200, {"ok": True, "result": result})
         except ApiError as exc:
-            self._reply(exc.status, {"ok": False, "error": exc.message})
+            answer = {"ok": False, "error": exc.message}
+            if exc.result is not None:
+                answer["result"] = exc.result
+            self._reply(exc.status, answer)
         except Exception as exc:  # a bug, or a device command that raised
             self._reply(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
 
@@ -300,10 +312,12 @@ class ControlApi(QObject):
         self._thread.start()
         self._notice()
         self._watch.start()
+        settings_mod.add_listener(self._settings_saved)
         self.events.publish("ready", version=__version__)
 
     def stop(self) -> None:
         self._watch.stop()
+        settings_mod.remove_listener(self._settings_saved)
         self.events.publish("closing")
         self.events.close()
         try:
@@ -362,6 +376,12 @@ class ControlApi(QObject):
             ("POST", "/v1/dialog"): lambda: self.on_ui(lambda: self._dialog(body)),
             ("POST", "/v1/focus"): lambda: self.on_ui(self._focus),
             ("POST", "/v1/quit"): lambda: self.on_ui(self._quit),
+            # settings: the request's own thread (a credential vault may be
+            # slow); only showing a change waits for the window
+            ("GET", "/v1/settings/schema"): settings_api.settings_schema,
+            ("GET", "/v1/settings"): settings_api.get_settings,
+            ("PUT", "/v1/settings"): lambda: self._put_settings(body),
+            ("POST", "/v1/settings/action"): lambda: self._settings_action(body),
         }
         route = routes.get((method, path))
         if route is None:
@@ -410,7 +430,7 @@ class ControlApi(QObject):
             "window": self._window_handle(), "embedded": options.embedded,
             "parent": options.parent, "pages": sorted(PAGES), "ui_parts": list(embedding.HIDE_PARTS),
             "device_calls": sorted(DEVICE_CALLS), "dialogs": sorted(DIALOGS),
-            "events": self.events.last,
+            "settings_schema": settings_api.SCHEMA_VERSION, "events": self.events.last,
         }
 
     # devices and tabs
@@ -505,9 +525,13 @@ class ControlApi(QObject):
                     return i, tab
             raise ApiError(404, f"no device tab at index {body.get('index')}")
         serial = _text(body, "serial")
-        for i, tab in tabs:
-            if self.tab_serial(tab) == serial:
-                return i, tab
+        # the device's first (full) tab before another session of it, whose
+        # tab may come first in the tab row
+        for screenless in (False, True):
+            for i, tab in tabs:
+                if (self.tab_serial(tab) == serial
+                        and bool(getattr(tab, "_screenless", False)) == screenless):
+                    return i, tab
         raise ApiError(404, f"{serial} is not open (POST /v1/open opens it)")
 
     @staticmethod
@@ -577,6 +601,9 @@ class ControlApi(QObject):
         _index, tab = self._find_tab(body)
         action = _text(body, "action")
         panel = getattr(tab, "mirror_tab", None)
+        if getattr(tab, "_screenless", False):
+            raise ApiError(409, "that tab is another session of the device, without the "
+                                "screen; its first tab shows the screen")
         if panel is None:
             raise ApiError(409, "the device has not connected yet")
         if action == "start":
@@ -651,6 +678,45 @@ class ControlApi(QObject):
 
         QTimer.singleShot(0, close)  # after this answer has gone
         return {"quitting": True}
+
+    # settings (see settings_api)
+    def _put_settings(self, body: dict) -> dict:
+        unknown = sorted(set(body) - {"changes", "persist"})
+        if unknown:
+            raise ApiError(400, f'no field called {unknown[0]!r}: give "changes" and "persist"')
+        changes = body.get("changes")
+        if not isinstance(changes, dict):
+            raise ApiError(400, '"changes" must be an object: {"setting": value, …}')
+        persist = body.get("persist", True)
+        if not isinstance(persist, bool):
+            raise ApiError(400, '"persist" must be true or false')
+        result = settings_api.apply_settings(changes, persist=persist, live=self._show_settings)
+        if not result["ok"]:
+            reasons = "; ".join(f"{key}: {why}" for key, why in result["errors"].items())
+            raise ApiError(400, reasons or "the settings were not changed", result=result)
+        return result
+
+    def _show_settings(self, changes: dict, previous: dict):
+        """The window shows settings that changed (or a preview of them)."""
+        show = getattr(self.window, "apply_settings_live", None)
+        if show is None:
+            return []
+        return self.on_ui(lambda: show(changes, previous))
+
+    def _settings_action(self, body: dict) -> dict:
+        key = _text(body, "key")
+        try:
+            return settings_api.run_settings_action(key)
+        except ValueError as exc:
+            raise ApiError(400, str(exc))
+
+    def _settings_saved(self, keys) -> None:
+        """settings.add_listener: a value changed (the Settings dialog, a
+        zoom, this API, …); bookkeeping and remembered lists are not said."""
+        known = settings_api.setting_keys()
+        changed = sorted(k for k in set(keys) if k in known)
+        if changed:
+            self.events.publish("settings_changed", keys=changed)
 
     # events
     def _events(self, query: dict) -> dict:

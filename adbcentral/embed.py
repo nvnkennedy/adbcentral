@@ -10,6 +10,12 @@
         print(event["type"], event)
     tadb.quit()
 
+A program with one Settings page for all its tools starts it with
+``launch(..., hide=("settings",))`` and draws ADB Central's part of that page
+from ``tadb.settings_schema()``, ``tadb.settings()`` and
+``tadb.apply_settings({...})`` (the ``settings_changed`` event says when a
+value changed in ADB Central).
+
 ADB Central runs as a process of its own inside the window you give it, so it
 never mixes with your program's toolkit: PyQt5, PySide6, Tk, wx or no GUI at
 all.  Only the standard library is used here.  :mod:`adbcentral.embed_qt` wraps
@@ -38,11 +44,14 @@ _NO_WINDOW = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
 
 class ADBCentralError(RuntimeError):
     """ADB Central refused a request, or could not be reached or started.
-    :attr:`status` is the HTTP status (0 when there was no answer)."""
+    :attr:`status` is the HTTP status (0 when there was no answer), and
+    :attr:`result` what the refusal carried besides its reason (the settings
+    that were wrong, for :meth:`Client.apply_settings`), else None."""
 
-    def __init__(self, message: str, status: int = 0):
+    def __init__(self, message: str, status: int = 0, result=None):
         super().__init__(message)
         self.status = status
+        self.result = result
 
 
 class Client:
@@ -82,7 +91,8 @@ class Client:
                 answer = json.loads(exc.read().decode("utf-8"))
             except Exception:
                 raise ADBCentralError(f"{method} {path}: HTTP {exc.code}", exc.code) from None
-            raise ADBCentralError(answer.get("error") or f"HTTP {exc.code}", exc.code) from None
+            raise ADBCentralError(answer.get("error") or f"HTTP {exc.code}", exc.code,
+                                  answer.get("result")) from None
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise ADBCentralError(f"ADB Central did not answer {method} {path}: {exc}") from None
         if not answer.get("ok"):
@@ -138,14 +148,44 @@ class Client:
 
     def set_ui(self, **parts) -> dict:
         """Show or hide parts of the window (menubar, ribbon, sidebar,
-        statusbar, log; ``toolbar`` and ``tree`` name the ribbon and the
-        sidebar too), or set ``theme``."""
+        statusbar, log, settings; ``toolbar`` and ``tree`` name the ribbon and
+        the sidebar too), or set ``theme``."""
         return self.request("POST", "/ui", parts)
 
     def dialog(self, name: str) -> dict:
         """Open one of ADB Central's dialogs: settings, new_target, connect or
         about (for a host that hides ADB Central's menu bar)."""
         return self.request("POST", "/dialog", {"name": name})
+
+    # ---- ADB Central's settings, on the host's own Settings page (1.1.0) ----
+    def settings_schema(self) -> dict:
+        """How to draw ADB Central's settings: ``{"schema_version",
+        "tool_version", "sections": [{"key", "title", "help", "fields"}],
+        "actions"}`` (EMBEDDING.md, "Settings")."""
+        return self.request("GET", "/settings/schema")
+
+    def settings(self) -> dict:
+        """``{key: value}`` of every setting; a password only as ``{"set": bool}``."""
+        return self.request("GET", "/settings")
+
+    def apply_settings(self, changes: dict, persist: bool = True) -> dict:
+        """Check *changes* (``{key: value}``) and save all of them, or none:
+        ``{"ok", "applied", "errors": {key: reason}, "next_start"}``.  A value
+        ADB Central refuses comes back in *errors* (``ok`` False), not as an
+        exception.  ``persist=False`` only checks them, and previews those the
+        window can show at once (the theme, the font size, …)."""
+        try:
+            return self.request("PUT", "/settings", {"changes": dict(changes),
+                                                     "persist": bool(persist)})
+        except ADBCentralError as exc:
+            if exc.status == 400 and isinstance(exc.result, dict) and "errors" in exc.result:
+                return exc.result
+            raise
+
+    def run_settings_action(self, key: str) -> dict:
+        """Run an action of the schema (``detect_adb``, ``detect_scrcpy``):
+        ``{"ok", "message", "values": {key: value}}``; it saves nothing."""
+        return self.request("POST", "/settings/action", {"key": key})
 
     def focus(self) -> dict:
         return self.request("POST", "/focus", {})
@@ -413,7 +453,9 @@ def launch(parent: Optional[int] = None, *, exe: Optional[str] = None, hide: Seq
 
     *hide* leaves out parts of its window (menubar, ribbon, sidebar,
     statusbar, log; toolbar and tree are the ribbon's and the sidebar's
-    7.0.0 names).  Raises ADBCentralError when it did not start within
+    7.0.0 names; ``settings``: ADB Central's own ways to its settings, for a
+    program whose Settings page shows them through :meth:`Client.settings_schema`).
+    Raises ADBCentralError when it did not start within
     *timeout* seconds (its first start may fetch adb and scrcpy)."""
     token = secrets.token_urlsafe(32)
     folder = tempfile.mkdtemp(prefix="adbcentral-embed-")

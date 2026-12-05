@@ -13,8 +13,12 @@ Some of its pages need more room than others; :attr:`minimum_changed` says
 how much, and ``follow_minimum=True`` makes it the widget's own minimum size,
 so your layout makes room instead of cutting ADB Central off.
 :attr:`ADBCentralWidget.client` is the :class:`adbcentral.embed.Embedded` client
-for everything else the API offers.  The widget uses the Qt your program has
-already imported (else the first of PyQt5, PySide6, PyQt6, PySide2 found).
+for everything else the API offers: a program with one Settings page for all
+its tools uses ``hide=("settings",)`` and draws ADB Central's part of that page
+from ``client.settings_schema()`` / ``client.settings()``, saves through
+``client.apply_settings()``, and redraws on :attr:`settings_changed`.
+The widget uses the Qt your program has already imported (else the first of
+PyQt5, PySide6, PyQt6, PySide2 found).
 """
 
 from __future__ import annotations
@@ -63,7 +67,9 @@ class ADBCentralWidget(QtWidgets.QWidget):
     :attr:`event_received` (each event of the API), :attr:`finished` (it has
     closed), :attr:`minimum_changed` (width, height: the smallest this widget
     can be, in its own logical pixels, without cutting ADB Central off; also
-    :attr:`adbcentral_minimum`).  With ``follow_minimum=True`` the widget takes
+    :attr:`adbcentral_minimum`), :attr:`settings_changed` (the keys of
+    ADB Central's settings that changed, also an ``event_received`` of type
+    ``settings_changed``).  With ``follow_minimum=True`` the widget takes
     that as its minimum size (never below 320 x 240); without, the widget's
     minimum stays yours to set.  A new minimum counts once it has held for
     :attr:`SETTLE_MS` (ADB Central's minimum jumps for a moment as it starts,
@@ -76,6 +82,7 @@ class ADBCentralWidget(QtWidgets.QWidget):
     event_received = Signal(object)
     finished = Signal()
     minimum_changed = Signal(int, int)
+    settings_changed = Signal(list)
 
     BASE_MINIMUM = (320, 240)
     SETTLE_MS = 300
@@ -147,6 +154,8 @@ class ADBCentralWidget(QtWidgets.QWidget):
             if isinstance(value, dict) and value.get("type") == "min_size":
                 self._take_minimum(value)
             self.event_received.emit(value)
+            if isinstance(value, dict) and value.get("type") == "settings_changed":
+                self.settings_changed.emit(list(value.get("keys") or []))
         elif kind == "minimum":
             self._take_minimum(value)
         elif kind == "finished":

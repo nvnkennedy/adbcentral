@@ -729,6 +729,29 @@ def locate(name: str, explicit: str | None = None) -> dict:
     return _choose(name, explicit)
 
 
+def resolved() -> dict:
+    """The adb and scrcpy ADB Central runs, for a program that holds it and
+    wants one adb for everything (``adbcentral tools --json`` prints it):
+    ``{"adb": {"path", "version", "source", "error"}, "scrcpy": {…}}``.
+
+    The GUI's order, read now (no ADB Central window needs to run):
+    ``ADBCENTRAL_ADB`` / ``ADBCENTRAL_SCRCPY``, then the newest release of the
+    Settings path's copy and ADB Central's own (the Settings one alone when
+    "Use exactly this copy" is on), then the bundled, PATH and SDK copies (see
+    :func:`locate`).  *path* and *version* are None where none is found (or
+    its release can't be read), *source* is a key of :data:`SOURCE_TEXT`, and
+    *error* says why a path set on purpose is not used.  The versions come from
+    ``adb version`` and ``scrcpy --version``, which start no adb server."""
+    out = {}
+    for name in ("adb", "scrcpy"):
+        where = locate(name)
+        path = where.get("path")
+        out[name] = {"path": path, "version": tool_version(name, path) if path else None,
+                     "source": where.get("source") if path else None,
+                     "error": where.get("error")}
+    return out
+
+
 def all_copies(name: str) -> list:
     """``[(path, source)]`` of every copy of *name* auto-detection can see, in
     the order it looks (ADB Central's own first), each once.  For reports: none

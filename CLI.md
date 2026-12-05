@@ -290,11 +290,35 @@ scrcpy can't be updated from here by any way. `--json`: `targets` (each with
 `ratelimit_remaining`, `ratelimit_reset`, `proxy`, `location` where there are),
 `proxy`, `winget`, `verdict` (lines) and `ok`.
 
+`adbcentral tools --json` (since 1.1.0; no subcommand): only the adb and scrcpy
+ADB Central runs, read now, for a program that holds ADB Central and runs adb itself
+too (one adb for everything: two adb releases keep restarting each other's
+server). The same order as ADB Central's window: `ADBCENTRAL_ADB` /
+`ADBCENTRAL_SCRCPY`, then the newest release of the Settings path's copy and
+ADB Central's own (the Settings one alone with "Use exactly this copy"), then one
+on `PATH` or in the Android SDK. It needs no ADB Central window, and reads the
+releases with `adb version` and `scrcpy --version`, which start no adb server. In
+Python: `adbcentral.tools.resolved()`. Exit code `3` when adb or scrcpy is not
+found. Without `--json`, `adbcentral tools` still asks for `status` or `doctor`.
+
+```json
+{"adb": {"path": "C:\\Users\\me\\.adbcentral\\tools\\platform-tools\\adb.exe",
+         "version": "36.0.0", "source": "adbcentral", "error": null},
+ "scrcpy": {"path": "C:\\Users\\me\\.adbcentral\\tools\\scrcpy\\scrcpy.exe",
+            "version": "3.3.1", "source": "adbcentral", "error": null}}
+```
+
+`path` and `version` are `null` where none is found (`version` also when the
+release can't be read), `source` says where the copy is (`env`, `setting`,
+`adbcentral`, `winget`, `scrcpy-adb`, `bundled`, `path`, `sdk`), and `error` why a
+path set on purpose (`ADBCENTRAL_ADB`) is not used.
+
 ```bash
 adbcentral tools status
 adbcentral tools status --check --json
 adbcentral tools doctor
 adbcentral tools doctor --json
+adbcentral tools --json
 ```
 
 ### `adbcentral self-update`
@@ -345,7 +369,7 @@ same options.
 | `--embed-into HWND` | Live inside this window of another program (its handle, decimal or `0x` hex): fill its client area, follow its size, close when it goes. |
 | `--api-port PORT` | Start the control API on 127.0.0.1 at this port (`0`: any free one). |
 | `--handshake-file FILE` | Write the control API's address and token to FILE once the window is up (as JSON). |
-| `--hide PARTS` | Leave out parts of the window, comma separated: `menubar`, `ribbon` (the tab row's commands: New, Quick connect and ⛶; also `toolbar`), `sidebar` (the session tree; also `tree`), `statusbar`, `log`. |
+| `--hide PARTS` | Leave out parts of the window, comma separated: `menubar`, `ribbon` (the tab row's commands: New, Quick connect and ⛶; also `toolbar`), `sidebar` (the session tree; also `tree`), `statusbar`, `log`, `settings` (since 1.1.0: Tools › Settings…, the Themes menu and the theme toggle, for a program that shows ADB Central's settings on its own page; see EMBEDDING.md, "Settings"). |
 | `--json` | Accepted for symmetry; the GUI prints nothing. |
 
 ```bash

@@ -92,13 +92,16 @@ DEFAULTS = {
     # Ask whether a second open of the same device should create a terminal-only
     # tab.  The terminal session owns independent Android Shell/CMD/PowerShell
     # processes but does not duplicate the full device workspace.
-    "duplicate_device_action": "ask",  # ask | terminal | focus
+    "duplicate_device_action": "full",  # full (no screen) | terminal | focus; "ask" reads as full
     # Add a device to Saved targets once its tab connects (USB by serial,
     # network by host:port, remote by server + serial), unless already saved.
     "auto_save_targets": True,
     # Closing ADB Central closes what it started: any scrcpy window, and the adb
     # server (unless this PC is sharing its devices with `adbcentral serve`).
     "stop_adb_on_exit": True,
+    # ...but the adb server stays for the next start (starting it takes about
+    # 5 s: adb's own start and USB scan), as after Android Studio.
+    "keep_adb_server": True,
     "recent_network_hosts": [],
     "recent_remote_hosts": [],
     # remembered admin login for the remote 'serve' deploy (ADB Server button).
@@ -150,6 +153,42 @@ def set_deploy_password(value: str) -> None:
                 pass
     except Exception:
         pass
+    else:
+        notify(("deploy_password",))
+
+
+# ---- who is told when settings change (the control API's settings_changed) ----
+_listeners: list = []
+
+
+def add_listener(fn):
+    """Call ``fn(keys)`` with the keys whose values a save changed, right after
+    the file is written: :func:`set`, :func:`update`, :func:`save`, the
+    debounced writes, and ``deploy_password`` once the vault has taken one.
+    Called on the thread that saved, maybe with the settings lock held: keep
+    it short and never wait for another thread.  Returns *fn*."""
+    if fn not in _listeners:
+        _listeners.append(fn)
+    return fn
+
+
+def remove_listener(fn) -> None:
+    try:
+        _listeners.remove(fn)
+    except ValueError:
+        pass
+
+
+def notify(keys) -> None:
+    """Tell every listener that *keys* changed (nothing for none)."""
+    keys = list(keys)
+    if not keys:
+        return
+    for fn in list(_listeners):
+        try:
+            fn(list(keys))
+        except Exception:  # a listener never fails a save
+            pass
 
 
 
@@ -500,7 +539,7 @@ def save(data: dict) -> None:
         merged[key] = _coerce(key, value) if key in DEFAULTS else value
     path = settings_file()
     with _LOCK, _file_lock(path):
-        _load_cached()  # notices a file that stopped parsing since it was read
+        before = _load_cached()  # notices a file that stopped parsing since it was read
         bad = _unreadable
         if bad is not None and bad[0] == path and os.path.exists(path):
             if keep_unreadable(path, bad[2]) is None:
@@ -510,6 +549,8 @@ def save(data: dict) -> None:
         _atomic_write_json(path, merged)
         _cache = (path, _signature(path), _copy(merged))
         _unreadable = None
+    notify([k for k in merged if k not in before or before[k] != merged[k]]
+           + [k for k in before if k not in merged])
 
 
 def get(key: str, default=None):
