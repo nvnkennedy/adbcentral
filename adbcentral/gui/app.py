@@ -516,15 +516,31 @@ def _close_for_host(window) -> None:
     QApplication.instance().quit()
 
 
-def _close_unused_window(app, window) -> None:
-    """A window that never showed (its host was not there): closed as the
-    window's own Close does, so its workers stop before Python and Qt tear
-    down (a QThread still running when it is destroyed ends the process)."""
+def _end_unused(app, window, code: int):
+    """A window that never showed (its API could not start, or its host
+    window was not there): closed as the window's own Close does, then the
+    process ends with *code* at once.  A worker thread still running when
+    Python tears down (adb starting, say, where adb is installed) made Qt
+    abort the process (0xC0000409) instead of exiting with the code the host
+    reads; nothing is left to save at this point."""
     try:
         window.close()
         app.processEvents()
     except Exception:  # (the exit code says what went wrong)
         pass
+    try:
+        from . import settings as settings_mod
+
+        settings_mod.flush_pending()
+    except Exception:
+        pass
+    logging.shutdown()
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:
+            pass
+    os._exit(code)
 
 
 def main(argv=None):
@@ -572,8 +588,7 @@ def main(argv=None):
         _window.set_ui_parts(**{part: False for part in options.hide})
     api = _start_control_api(_window, options) if options.api else None
     if options.api and api is None:
-        _close_unused_window(app, _window)
-        return 3
+        return _end_unused(app, _window, 3)
     if options.embedded:
         embedder = embedding.Embedder(_window, options.parent)
         embedder.host_closed.connect(lambda: _close_for_host(_window))
@@ -581,8 +596,7 @@ def main(argv=None):
             _handshake_failure(options, f"there is no window {options.parent} to go into")
             if api is not None:
                 api.stop()
-            _close_unused_window(app, _window)
-            return 4
+            return _end_unused(app, _window, 4)
         _window._embedder = embedder
     else:
         # The taskbar's icon for the Windows mode, and what a pin shows and
