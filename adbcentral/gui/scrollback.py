@@ -182,6 +182,7 @@ class Scrollback:
         self._dropped_lines = 0
         self._rotations = 0      # older parts dropped so far (readers retry on a change)
         self._writer = None
+        self._retired_writers = []  # writers told to stop, maybe still finishing
         self._writer_error = None
         self._closed = False
         self._delete_when_finished = False
@@ -644,6 +645,9 @@ class Scrollback:
             old_queue = self._queue
             old_path = self._path
             self._generation += 1
+            if self._writer is not None:
+                self._retired_writers = [t for t in self._retired_writers if t.is_alive()]
+                self._retired_writers.append(self._writer)
             self._writer = None
             self._queue = None
             self._fh = None
@@ -674,6 +678,26 @@ class Scrollback:
         """Forget archived history while leaving the panel ready for new output."""
         self._discard_current(close=False)
 
+    # How long close() waits for the spill writers to finish (they only flush
+    # and remove their files once told to stop).
+    CLOSE_WAIT_S = 2.0
+
     def close(self):
-        """Discard history when the owning terminal/log panel is closing."""
+        """Discard history when the owning terminal/log panel is closing.
+
+        Waits (at most CLOSE_WAIT_S) for the spill writers to end.  A writer
+        runs a method of this object, so while it finishes it holds this
+        object, and with it the text widget: when its reference was the last,
+        Python destroyed the widget on the writer's thread, and Qt widgets may
+        only be destroyed on the GUI thread (an intermittent crash at the next
+        garbage collection)."""
         self._discard_current(close=True)
+        import time
+
+        deadline = time.monotonic() + self.CLOSE_WAIT_S
+        me = threading.current_thread()
+        for writer in list(self._retired_writers):
+            if writer is me:
+                continue
+            writer.join(max(0.0, deadline - time.monotonic()))
+        self._retired_writers = [t for t in self._retired_writers if t.is_alive()]

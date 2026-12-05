@@ -144,6 +144,28 @@ def test_archive_keeps_one_carriage_return_per_line(qapp):
         sb.close()
 
 
+def test_closing_waits_for_the_spill_writers(qapp):
+    """A writer still finishing after close() held the scrollback, and so its
+    text widget; when that was the last reference, the widget was destroyed on
+    the writer's thread (an intermittent crash in the next garbage collection)."""
+    from PySide6.QtWidgets import QPlainTextEdit
+    from adbcentral.gui.scrollback import Scrollback
+
+    sb = Scrollback(QPlainTextEdit())
+    sb._MEMORY_LIMIT = 8  # spill to the history file: a writer starts
+    for index in range(20):
+        sb.archive(f"line {index}\n")
+    first = sb._writer
+    assert first is not None and first.is_alive()
+    sb.reset()  # that writer is told to stop; a new one starts with new output
+    sb.archive("after the reset\n" * 5)
+    second = sb._writer
+    assert second is not None and second is not first
+    sb.close()
+    assert not first.is_alive() and not second.is_alive()
+    assert sb._retired_writers == []
+
+
 def test_archive_on_disk_keeps_one_carriage_return_per_line(qapp, tmp_path):
     from PySide6.QtWidgets import QPlainTextEdit
     from adbcentral.gui.scrollback import Scrollback
