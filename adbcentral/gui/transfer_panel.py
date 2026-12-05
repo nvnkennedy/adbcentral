@@ -410,7 +410,9 @@ class TransferPanel(QFrame):
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.doubleClicked.connect(self._on_double_click)
-        QShortcut(QKeySequence.Delete, self.table, self._remove_selected,
+        # activated= by keyword: PySide6 ignores the context when the slot is
+        # passed by position, and Delete then took the whole window's Delete
+        QShortcut(QKeySequence.Delete, self.table, activated=self._remove_selected,
                   context=Qt.WidgetShortcut)
         details.addWidget(self.table, 1)
         self.details.hide()

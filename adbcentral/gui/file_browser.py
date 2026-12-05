@@ -2081,8 +2081,8 @@ class FileBrowser(QWidget):
         qbar.addWidget(self._hint_button)
         # Not Ctrl+T/Ctrl+W: the main window owns those (new session / close
         # tab), and a second binding would make both ambiguous.
-        QShortcut(QKeySequence("Ctrl+Shift+T"), self, self._request_new_tab,
-                  context=Qt.WidgetWithChildrenShortcut)
+        QShortcut(QKeySequence("Ctrl+Shift+T"), self, activated=self._request_new_tab,
+                  context=Qt.WidgetWithChildrenShortcut)  # (keyword: see transfer_panel)
         lay.addWidget(toolbar)
 
         body = QVBoxLayout()
