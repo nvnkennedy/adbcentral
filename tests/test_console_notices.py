@@ -486,16 +486,52 @@ def test_android_disconnect_and_reconnect_leave_no_blank_lines(qapp, monkeypatch
         _out(term, "log line\n")
         widget._on_reader_closed()
         _render(term)
-        assert term.toPlainText().endswith(f"{ANDROID}logcat\nlog line\n[shell disconnected]\n")
+        assert term.toPlainText().endswith(f"{ANDROID}logcat\nlog line\n[shell disconnected: Shift+R reconnects]\n")
         widget.reconnect(focus=False)
         _render(term)
-        assert term.toPlainText().endswith(f"log line\n[shell disconnected]\n{ANDROID}")
+        assert term.toPlainText().endswith(f"log line\n[shell disconnected: Shift+R reconnects]\n{ANDROID}")
         widget.pause_for_adb_restart()
         _render(term)
         assert term.toPlainText().endswith(
-            f"[shell disconnected]\n{ANDROID}\n"
+            f"[shell disconnected: Shift+R reconnects]\n{ANDROID}\n"
             "  ↻  ADB server restarting — this shell will reconnect automatically.\n"
         )
     finally:
         widget.close_panel()
         widget.deleteLater()
+
+
+def test_enter_with_text_selected_copies_it_and_runs_nothing(qapp):
+    """As in a Windows console: select, Enter copies.  It ran the empty line,
+    and PowerShell drew a second prompt that seemed to come from nowhere."""
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent, QTextCursor
+    from PySide6.QtWidgets import QApplication
+
+    from adbcentral.gui.console import AnsiConsole
+
+    con = AnsiConsole()
+    sent = []
+    try:
+        con._alive = True
+        con._send = lambda data: sent.append(data) or True
+        con.feed(b"Mode   Name\r\nd----  AppData\r\nPS C:/x> ")
+        import time
+        deadline = time.monotonic() + 5
+        while "AppData" not in con.toPlainText() and time.monotonic() < deadline:
+            qapp.processEvents()  # (the terminal draws fed text a moment later)
+            time.sleep(0.01)
+        cursor = con.textCursor()
+        cursor.setPosition(0)
+        cursor.movePosition(QTextCursor.EndOfLine, QTextCursor.KeepAnchor)
+        con.setTextCursor(cursor)
+        con.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier, "\r"))
+        assert QApplication.clipboard().text() == "Mode   Name"
+        assert sent == [] and not con.textCursor().hasSelection()
+        # with nothing selected, Enter runs the line as before
+        for ch in "ls":
+            con.keyPressEvent(QKeyEvent(QEvent.KeyPress, 0, Qt.NoModifier, ch))
+        con.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier, "\r"))
+        assert sent and sent[-1].startswith(b"ls")  # (ls, in columns: ls -C)
+    finally:
+        con.deleteLater()

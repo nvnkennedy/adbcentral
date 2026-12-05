@@ -259,19 +259,29 @@ class LogPanel(QGroupBox):
 
     def _save(self):
         """Save the levels that are shown (every line the record has of them),
-        off the UI thread, reporting real errors."""
-        from .fileutil import save_output, write_text_file
+        off the UI thread, reporting real errors, in the format picked (see
+        log_export.save_log): plain, or in the view's colours."""
+        from . import log_export
 
-        text = "".join(
-            f"{ts} {_LEVELS[level][1].strip().upper():4} {msg}\n"
-            for ts, level, msg in self._entries
-            if _LEVELS[level][0] >= self._min_rank
-        )
-        save_output(
+        entries = [entry for entry in self._entries if _LEVELS[entry[1]][0] >= self._min_rank]
+        font = self.view.font()
+        page = log_export.Page(theme.LOG_TEXT, theme.TERM_BG, font.family(),
+                               font.pointSize() if font.pointSize() > 0 else 9)
+        stamp = (theme.LOG_TIMESTAMP, None, False)
+
+        def items():
+            # "12:00:01 WARN message", in the tones _render draws
+            for ts, level, msg in entries:
+                _rank, badge, badge_col, msg_col = _LEVELS[level]
+                badge = badge.strip().upper()
+                yield [(ts, stamp), (" ", None), (badge, (badge_col, None, True)),
+                       (" " * (5 - len(badge)), None), (msg, (msg_col, None, False))], "\n"
+
+        log_export.save_log(
             self,
             "Save log",
-            "adbcentral-log-" + time.strftime("%Y%m%d-%H%M%S") + ".log",
-            lambda path: write_text_file(path, text, newline=None),
+            "adbcentral-log-" + time.strftime("%Y%m%d-%H%M%S"),
+            lambda path, fmt: log_export.export(path, fmt, items(), page, newline=None),
             what="log",
             on_saved=lambda path: self.append(f"[OK] Log saved to {path}"),
         )

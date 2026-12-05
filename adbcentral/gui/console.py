@@ -73,13 +73,20 @@ def _prompt_sgr(part: str) -> str:
 
 
 # Complete escape sequences (CSI, OSC/DCS/APC/PM/SOS strings, nF/Fp/Fe escapes)
-# removed from the plain-text archive.
+# removed from the archive, all but the colour codes (SGR, at most
+# shell_colors.SGR_KEEP_MAX characters of parameters): the history keeps
+# those for a coloured save, and a plain one leaves them out.
+_KEPT_SGR = r"\[[0-9;:]{0,%d}m" % shell_colors.SGR_KEEP_MAX
 _ARCHIVE_ESC_RE = re.compile(
-    r"\x1b(?:\[[0-?]*[ -/]*[@-~]"
+    r"\x1b(?!" + _KEPT_SGR + r")(?:\[[0-?]*[ -/]*[@-~]"
     r"|\][^\x07\x1b]*(?:\x07|\x1b\\)"
     r"|[PX^_][^\x1b]*\x1b\\"
-    r"|[ -/]*[0-~])"
+    r"|[ -/]*[0-~])?"  # ... or an ESC that starts nothing
 )
+# Control characters the archive leaves out (strip_ansi's), ESC aside.
+_ARCHIVE_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]")
+# Where the console's colours start again after a stream boundary.
+_ARCHIVE_RESET = "\x1b[0m"
 # An escape sequence cut off at the end of a chunk (its rest arrives next read).
 _ESC_TAIL_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*"
@@ -295,8 +302,9 @@ class AnsiConsole(QPlainTextEdit):
         self.setUndoRedoEnabled(False)
         self.setAcceptDrops(False)
         # generous on-screen scrollback (Qt drops oldest blocks efficiently);
-        # EVERYTHING is also streamed to disk so Save writes the complete log
-        self._sb = Scrollback(self, display_cap=80000)
+        # EVERYTHING is also streamed to disk so Save writes the complete log,
+        # with the colour codes and prompt marks a coloured save needs
+        self._sb = Scrollback(self, display_cap=80000, styled=True)
         fam = settings_mod.get("term_font") or "Consolas"
         size = int(settings_mod.get("term_font_size") or settings_mod.DEFAULTS["term_font_size"])
         # Qt reports the inherited widget font after a stylesheet is applied,
@@ -333,6 +341,7 @@ class AnsiConsole(QPlainTextEdit):
         self._skip_break = False      # a form feed cleared the screen: drop the next line break
         self._cr_pending = False      # a CR not applied yet (see _process)
         self._archive_carry = ""      # an escape split across output chunks
+        self._archive_reset = False   # a stream ended: its colours end in the history too
         self._feed_at_line_start = True
         # cooked line-editing state
         self._line = ""
@@ -885,9 +894,16 @@ class AnsiConsole(QPlainTextEdit):
         while len(self._typed_ahead) > self._TYPED_AHEAD_MAX:
             self._typed_ahead.popleft()
 
-    def set_completion_fn(self, fn):
-        """fn(line) -> (completed_line_or_None, options_list). Bound to Tab."""
+    def set_completion_fn(self, fn, *, bash: bool = False):
+        """fn(line) -> (completed_line_or_None, options_list). Bound to Tab.
+
+        *bash*: Tab as bash (and a device's shell) has it.  The first Tab
+        completes as far as the options agree and shows nothing more; a
+        second Tab in a row lists them, once for a line.  Otherwise (PowerShell,
+        CMD) the first Tab lists them too and the next ones go through them."""
         self._completion_fn = fn
+        self._bash_tab = bool(bash)
+        self._clear_tab_cycle()
 
     def set_prompt_provider_fn(self, fn):
         """fn() -> prompt string (e.g. for local shells)."""
@@ -935,10 +951,11 @@ class AnsiConsole(QPlainTextEdit):
         return super().event(event)
 
     # Ctrl with these keys does something in line mode: the clipboard, select
-    # all, clear (L), delete a word (W) and the text size
+    # all, clear (L), delete a word (W), the line up to or from the caret
+    # (U, K, as in bash) and the text size
     _LINE_CTRL_KEYS = frozenset((
         Qt.Key_C, Qt.Key_V, Qt.Key_X, Qt.Key_A, Qt.Key_Insert, Qt.Key_L, Qt.Key_W,
-        Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus,
+        Qt.Key_U, Qt.Key_K, Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus,
     ))
 
     def _claims_key(self, event) -> bool:
@@ -954,6 +971,11 @@ class AnsiConsole(QPlainTextEdit):
         ctrl = bool(mods & Qt.ControlModifier)
         if self._screen_takes_keys():
             return ctrl or bool(mods & Qt.AltModifier) or key in _SCREEN_KEYS
+        if (self._alive and not ctrl and not mods & Qt.AltModifier
+                and event.text() and event.text().isprintable()):
+            # a character typed on a live line is the line's: the device
+            # tab's Shift+R (reconnect) is for when the shell is gone
+            return True
         return (ctrl and key in self._LINE_CTRL_KEYS) or (
             bool(mods & Qt.ShiftModifier) and key == Qt.Key_Insert
         )
@@ -1005,6 +1027,11 @@ class AnsiConsole(QPlainTextEdit):
         self._tab_cycle_idx = -1
         self._tab_replace_idx = 0
         self._tab_base_line = ""
+        # bash's Tab: presses in a row, the options of the last answer (with
+        # the line they are for) and the line whose list is showing
+        self._tab_streak = 0
+        self._tab_seen = None
+        self._tab_listed_line = None
 
     def _clear_viewport(self, keep_prompt_line=False):
         """Clear the screen (``ESC[2J``, a form feed, cls); the saved history keeps everything.
@@ -1052,8 +1079,20 @@ class AnsiConsole(QPlainTextEdit):
         if not self._completion_fn or not self._alive:
             return
 
+        if getattr(self, "_bash_tab", False):
+            # bash: a second Tab in a row lists what the first found (a Tab
+            # pressed while the device is still answering waits for it, and
+            # the list shows once for a line however often Tab is pressed)
+            if self._line != getattr(self, "_tab_after", None):
+                self._tab_streak = 0  # the line changed since (typed, history): a first Tab
+            self._tab_streak = getattr(self, "_tab_streak", 0) + 1
+            self._tab_after = self._line
+            seen = getattr(self, "_tab_seen", None)
+            if self._tab_streak >= 2 and seen is not None and seen[0] == self._line:
+                self._list_once(seen[1])
+                return
         # 1. If user presses Tab repeatedly, cycle through previous matches
-        if self._tab_cycle_opts:
+        elif self._tab_cycle_opts:
             step = -1 if reverse else 1
             self._tab_cycle_idx = (self._tab_cycle_idx + step) % len(self._tab_cycle_opts)
             cand = self._tab_cycle_opts[self._tab_cycle_idx]
@@ -1069,6 +1108,28 @@ class AnsiConsole(QPlainTextEdit):
 
         self._apply_completion_result(newline, opts)
 
+    def _list_once(self, opts) -> None:
+        """bash's list of Tab's options, under the line, once for a line."""
+        if getattr(self, "_tab_listed_line", None) == self._line:
+            return
+        self._show_completion_list(opts)
+        self._tab_listed_line = self._line
+
+    def _show_completion_list(self, opts) -> None:
+        """The options in columns under the line; as in bash, the prompt and
+        the line stay above the list and are drawn again below it."""
+        had_prompt = bool(self._prompt_len)
+        self._commit_edit("\n")
+        self._echo(self._format_columns(opts) + "\n")
+        if self._emulate_prompt:
+            if had_prompt:
+                self._prompt_if_needed()
+        elif self._prompt_provider_fn:
+            prompt = self._prompt_provider_fn()
+            if prompt:
+                self._echo(prompt, self._prompt_color)
+        self._redraw_line()
+
     def apply_completion_result(self, query: str, newline, opts) -> bool:
         """Apply an asynchronous completion only if its input is still current.
 
@@ -1083,6 +1144,17 @@ class AnsiConsole(QPlainTextEdit):
 
     def _apply_completion_result(self, newline, opts):
         """Render one completion-provider result for the current input line."""
+
+        if getattr(self, "_bash_tab", False) and opts and len(opts) > 1:
+            # bash: complete as far as the options agree; list them only if
+            # Tab was pressed again meanwhile (see _do_complete)
+            if newline is not None and newline != self._line:
+                self._set_line(newline)
+            self._tab_seen = (self._line, list(opts))
+            self._tab_after = self._line  # (the next Tab is one in a row)
+            if getattr(self, "_tab_streak", 0) >= 2:
+                self._list_once(opts)
+            return
 
         if not opts and newline is not None and newline != self._line:
             self._set_line(newline)
@@ -1113,19 +1185,7 @@ class AnsiConsole(QPlainTextEdit):
             if newline is not None and newline != self._line:
                 self._set_line(newline)
 
-            # Display options cleanly: as in bash, the prompt and the line stay
-            # above the list and are drawn again below it.
-            had_prompt = bool(self._prompt_len)
-            self._commit_edit("\n")
-            self._echo(self._format_columns(opts) + "\n")
-            if self._emulate_prompt:
-                if had_prompt:
-                    self._prompt_if_needed()
-            elif self._prompt_provider_fn:
-                prompt = self._prompt_provider_fn()
-                if prompt:
-                    self._echo(prompt, self._prompt_color)
-            self._redraw_line()
+            self._show_completion_list(opts)
 
             # Store options for cycling on subsequent tabs
             self._tab_cycle_opts = list(opts)
@@ -1173,7 +1233,7 @@ class AnsiConsole(QPlainTextEdit):
             self._line = ""
             self._cpos = 0
             if show_disconnect_notice:
-                self.notice("[shell disconnected]", theme.ECHO_ERROR)
+                self.notice("[shell disconnected: Shift+R reconnects]", theme.ECHO_ERROR)
 
     def set_emulate_prompt(self, enabled: bool):
         """Enable or disable synthetic Android shell prompt emulation."""
@@ -1258,8 +1318,19 @@ class AnsiConsole(QPlainTextEdit):
         self._feed_at_line_start = text.endswith("\n")
         return styled
 
+    @staticmethod
+    def _archived(text: str) -> str:
+        """*text* as the history keeps it: plain text and its colour codes
+        (see _ARCHIVE_ESC_RE), without CRs, other control characters and
+        escapes; a plain save then leaves the colour codes out as well."""
+        if "\x1b" in text:
+            text = _ARCHIVE_ESC_RE.sub("", text)
+        if "\r" in text:
+            text = text.replace("\r", "")
+        return _ARCHIVE_CTRL_RE.sub("", text)
+
     def _archive_text(self, text: str) -> str:
-        """Plain text for the history archive, escape-safe across chunks.
+        """Text for the history archive (see _archived), escape-safe across chunks.
 
         ``strip_ansi`` per chunk leaked the halves of an escape sequence that
         was split between two reads into the saved log."""
@@ -1276,7 +1347,11 @@ class AnsiConsole(QPlainTextEdit):
         if tail is not None:
             self._archive_carry = text[tail.start():]
             text = text[: tail.start()]
-        return strip_ansi(_ARCHIVE_ESC_RE.sub("", text))
+        text = self._archived(text)
+        if self._archive_reset and text:
+            self._archive_reset = False
+            text = _ARCHIVE_RESET + text  # the old stream's colours end here
+        return text
 
     def banner(self, text):
         """Show a pre-formatted welcome banner after what is already on screen or queued.
@@ -1286,7 +1361,7 @@ class AnsiConsole(QPlainTextEdit):
         text = (text or "").lstrip("\r\n")
         if not text:
             return
-        self._sb.archive(strip_ansi(text))
+        self._sb.archive(self._archived(text) + _ARCHIVE_RESET)
         self._write_text(self._styled_runs(text), fresh_line=True)
 
     def show_prompt(self):
@@ -1321,6 +1396,7 @@ class AnsiConsole(QPlainTextEdit):
         self.clear_pending_echo()
         self._decoder.reset()
         self._archive_carry = ""
+        self._archive_reset = True
         self._feed_at_line_start = True
         self._drop_held()
         self._enqueue(_Marker("reset"))
@@ -1433,6 +1509,9 @@ class AnsiConsole(QPlainTextEdit):
         Ctrl+C shows now, if the terminal never echoed it."""
         if self._held_until:
             self._release_held()
+        # a coloured save draws it in the prompt colours too (shell_colors.terminal_runs)
+        if self._sb.has_history():
+            self._sb.archive(shell_colors.PROMPT_MARK)
         if self._inq:
             self._enqueue(_Marker("prompt"))
         else:
@@ -3509,6 +3588,18 @@ class AnsiConsole(QPlainTextEdit):
             self._paste_type_ahead(event)
             return
 
+        if key in (Qt.Key_Return, Qt.Key_Enter) and self.textCursor().hasSelection():
+            # As in a Windows console: Enter copies what is selected, and runs
+            # nothing.  It ran the empty line, and PowerShell and CMD drew a
+            # second prompt that seemed to come from nowhere.  (A key typed
+            # first takes the selection away, so a command typed still runs.)
+            self._copy_selection()
+            cursor = self.textCursor()
+            cursor.clearSelection()
+            self.setTextCursor(cursor)
+            self._move_caret_end()
+            return
+
         if key in (Qt.Key_Return, Qt.Key_Enter):
             ends_paste = self._paste_tail_open
             self._paste_tail_open = False
@@ -3564,6 +3655,17 @@ class AnsiConsole(QPlainTextEdit):
                 p -= 1
             self._line = self._line[:p] + self._line[self._cpos:]
             self._cpos = p
+            self._redraw_line()
+            return
+
+        if ctrl and key == Qt.Key_U:  # as in bash: the line up to the caret goes
+            self._line = self._line[self._cpos:]
+            self._cpos = 0
+            self._redraw_line()
+            return
+
+        if ctrl and key == Qt.Key_K:  # as in bash: the line from the caret on goes
+            self._line = self._line[:self._cpos]
             self._redraw_line()
             return
 
@@ -3715,7 +3817,8 @@ class AnsiConsole(QPlainTextEdit):
         prompt = self._shown_prompt if self._prompt_len else ""
         if shown:
             self._commit_edit("\n")
-            self._sb.archive(prompt + cmd + "\n")
+            # the mark: the line is typed, its prompt (if any) in the prompt colours
+            self._sb.archive(prompt + shell_colors.PROMPT_MARK + cmd + "\n")
             if cmd and not at_prompt and not emulate:
                 # input for the running command, unless the shell reads it
                 # later as a command: then its echo shows it (see forget_typed_line)
@@ -4031,20 +4134,70 @@ class AnsiConsole(QPlainTextEdit):
         return m
 
     def _save_output(self):
-        """Save the complete history off the UI thread (toast or real error)."""
-        from .fileutil import save_output
+        """Save the complete history off the UI thread (toast or real error),
+        in the format picked (see log_export.save_log): plain, or with the
+        colours the terminal shows."""
+        from . import log_export
 
-        save_output(
+        log_export.save_log(
             self,
             "Save terminal output",
-            "adbcentral-shell-" + time.strftime("%Y%m%d-%H%M%S") + ".log",
-            self._sb.save_job(),
+            "adbcentral-shell-" + time.strftime("%Y%m%d-%H%M%S"),
+            self.save_job(),
             what="terminal output",
         )
 
-    def save_output(self, path):
-        """Synchronously write the complete history to *path* (raises OSError)."""
-        self._sb.save_to(path)
+    def save_job(self):
+        """``write(path, fmt)``, writing the complete history to *path* in
+        the log_export format *fmt*.  Call this on the UI thread and the
+        returned callable anywhere: it only reads the history and the disk."""
+        from . import log_export
+
+        plain = self._sb.save_job()
+        lines = self._sb.lines_job()
+        palette = self.export_palette()
+        page = self.export_page()
+
+        def write(path, fmt):
+            if fmt in ("txt", "log"):
+                plain(path)
+            else:
+                log_export.export(path, fmt, shell_colors.terminal_runs(lines(), palette), page)
+
+        return write
+
+    def export_palette(self) -> dict:
+        """The colours the terminal draws with (see shell_colors.terminal_runs)."""
+        levels = {}
+        for level in shell_colors.COLOURED_LEVELS:
+            colour = theme.LOGCAT_LEVELS.get("F" if level == "A" else level, theme.LOGCAT_DEFAULT)
+            levels[level] = (colour, level in ("F", "A"))
+        return {
+            "fg": self._fg_default,
+            "fg16": dict(_ANSI),
+            "bg16": dict(_BG_ANSI),
+            "prompt": dict(theme.TERM_PROMPT_COLORS),
+            "meaning": dict(theme.TERM_MEANING_COLORS),
+            "levels": levels,
+        }
+
+    def export_page(self):
+        """The terminal's background, text colour and font, for a coloured save."""
+        from . import log_export
+
+        return log_export.Page(
+            self._fg_default, self._term_bg, self.font().family() or "Consolas", self._font_size,
+            ansi_fg={colour: code for code, colour in _ANSI.items()},
+            ansi_bg={colour: code for code, colour in _BG_ANSI.items()},
+        )
+
+    def save_output(self, path, fmt="log"):
+        """Synchronously write the complete history to *path* (raises OSError),
+        in the log_export format *fmt* (plain text unless it says otherwise)."""
+        if fmt in ("txt", "log"):
+            self._sb.save_to(path)
+        else:
+            self.save_job()(path, fmt)
 
     def clear(self, *, keep_prompt=True):
         """Clear the terminal and forget its saved history (Clear, Ctrl+L).

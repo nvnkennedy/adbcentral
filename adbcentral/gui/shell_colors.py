@@ -16,12 +16,17 @@ Only lines that clearly are logcat lines count: each of logcat's formats
 (threadtime, time, brief, tag, process, thread and long, with the uid,
 year, usec/nsec, zone, epoch and monotonic variants) has its own exact
 shape, so ``ls -l``, ``dmesg`` or an ``I/O error:`` message is left alone.
+
+A saved history keeps these colours too (:func:`terminal_runs`): the
+console's history file holds the colour codes programs sent (``ls``'s, a
+coloured prompt's) and :data:`PROMPT_MARK` where a prompt ends; the rules
+above are applied again to its lines, as the console applied them.
 """
 
 from __future__ import annotations
 
 import re
-from typing import List, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 # logcat's priority letters (A: an assert, from older Androids).
 LEVELS = "VDIWEFA"
@@ -263,3 +268,263 @@ def prompt_spans(line: str) -> Optional[List[Tuple[int, int, str]]]:
                 name = "root"
             spans.append((match.start(part), match.end(part), name))
     return spans
+
+
+# ------------------------------------------------------------ saved history
+# What the console's history file keeps besides the text (see console.py's
+# _archive_text): the SGR colour codes a program sent, at most this many
+# characters of parameters each, and PROMPT_MARK where a prompt the console
+# coloured ends (or where a line typed into the terminal starts).  OSC 133's
+# "B" is what a terminal's shell integration writes there.  A plain read
+# leaves both out (STYLE_ESC_RE).
+SGR_KEEP_MAX = 64
+PROMPT_MARK = "\x1b]133;B\x07"
+STYLE_ESC_RE = re.compile(r"\x1b(?:\[[0-9;:]*m|\]133;B\x07)")
+STYLE_ESC_BYTES_RE = re.compile(rb"\x1b(?:\[[0-9;:]*m|\]133;B\x07)")
+_TOKEN_RE = re.compile(r"\x1b\[([0-9;:]*)m|\x1b\]133;B\x07")
+
+# A run's look: ``(foreground, background, bold)``, colours as "#rrggbb" or
+# None for the terminal's own; None is the default look.
+Style = Optional[Tuple[Optional[str], Optional[str], bool]]
+Runs = List[Tuple[str, Style]]
+
+# xterm 256-colour cube levels (indices 16-231), as the console uses them.
+_CUBE = (0, 95, 135, 175, 215, 255)
+
+
+def _hex(red: int, green: int, blue: int) -> str:
+    return "#%02x%02x%02x" % (red, green, blue)
+
+
+def _sgr_int(value):
+    if value in ("", None):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+class SgrColours:
+    """Follows SGR codes as AnsiConsole draws them (its ``_sgr_params``):
+    bold, the 16 colours in the theme's shades, 256 colours and true colour,
+    in their ``;`` and ``:`` forms.  Other attributes are not drawn, so they
+    are not followed either.  *palette*: see :func:`terminal_runs`."""
+
+    def __init__(self, palette: dict):
+        self._default = (palette.get("fg") or "").lower()
+        self._fg16 = palette.get("fg16", {})
+        self._bg16 = palette.get("bg16", {})
+        self.style: Style = None
+        self._seen = {}  # (look, params) -> the look after them: a listing repeats a few codes
+
+    def _colour256(self, index: int, background: bool):
+        if index < 16:
+            if index < 8:
+                key = (40 if background else 30) + index
+            else:
+                key = (100 if background else 90) + index - 8
+            return (self._bg16 if background else self._fg16).get(key)
+        if index < 232:
+            index -= 16
+            return _hex(_CUBE[index // 36], _CUBE[(index // 6) % 6], _CUBE[index % 6])
+        level = 8 + (index - 232) * 10
+        return _hex(level, level, level)
+
+    def apply(self, params: str) -> Style:
+        """The look after the SGR code with *params* (``"1;34"``)."""
+        key = (self.style, params)
+        style = self._seen.get(key, self)
+        if style is self:
+            style = self._seen[key] = self._apply(params)
+            if len(self._seen) > 4096:
+                self._seen.clear()
+        self.style = style
+        return style
+
+    def _apply(self, params: str) -> Style:
+        fg, bg, bold = self.style or (None, None, False)
+        parts = params.split(";") if params else ["0"]
+        i = 0
+        while i < len(parts):
+            part = parts[i]
+            target, mode, values = None, None, ()
+            if ":" in part:
+                fields = part.split(":")
+                head = _sgr_int(fields[0])
+                i += 1
+                if head in (38, 48, 58) and len(fields) >= 3:
+                    target, mode = head, _sgr_int(fields[1])
+                    values = fields[2:3] if mode == 5 else (fields[-3:] if len(fields) >= 5 else ())
+                elif head is not None:
+                    fg, bg, bold = self._one(head, fg, bg, bold)
+                    continue
+            else:
+                n = _sgr_int(part)
+                if n in (38, 48, 58):
+                    mode = _sgr_int(parts[i + 1]) if i + 1 < len(parts) else None
+                    if mode == 5 and i + 2 < len(parts):
+                        target, values = n, parts[i + 2:i + 3]
+                        i += 3
+                    elif mode == 2 and i + 4 < len(parts):
+                        target, values = n, parts[i + 2:i + 5]
+                        i += 5
+                    else:
+                        i += 2  # malformed: skipped, as the console skips it
+                        continue
+                else:
+                    if n is not None:
+                        fg, bg, bold = self._one(n, fg, bg, bold)
+                    i += 1
+                    continue
+            numbers = [_sgr_int(v) for v in values]
+            if target in (38, 48) and numbers and None not in numbers:
+                colour = None
+                if mode == 5 and len(numbers) == 1 and 0 <= numbers[0] <= 255:
+                    colour = self._colour256(numbers[0], target == 48)
+                elif mode == 2 and len(numbers) == 3:
+                    colour = _hex(*(max(0, min(255, v)) for v in numbers))
+                if colour is not None:
+                    if target == 48:
+                        bg = colour
+                    else:
+                        fg = colour
+        if fg is not None and fg.lower() == self._default:
+            fg = None  # the terminal's own colour (the console draws it plain)
+        return None if (fg is None and bg is None and not bold) else (fg, bg, bold)
+
+    def _one(self, n: int, fg, bg, bold):
+        if n == 0:
+            return None, None, False
+        if n == 1:
+            return fg, bg, True
+        if n == 22:
+            return fg, bg, False
+        if n == 39:
+            return None, bg, bold
+        if n == 49:
+            return fg, None, bold
+        if n in self._fg16:
+            return self._fg16[n], bg, bold
+        if n in self._bg16:
+            return fg, self._bg16[n], bold
+        return fg, bg, bold
+
+
+def _styles(table: Dict[str, Tuple[str, bool]]) -> Dict[str, Style]:
+    return {key: (colour, None, bool(bold)) for key, (colour, bold) in table.items()}
+
+
+def _with_prompt(text: str, end: int, prompt_styles) -> Runs:
+    """*text* with the prompt that ends at *end* (if it is one) in its colours."""
+    spans = prompt_spans(text[:end])
+    if not spans:
+        return [(text, None)]
+    runs, pos = [], 0
+    for start, stop, part in spans:
+        if start > pos:
+            runs.append((text[pos:start], None))
+        runs.append((text[start:stop], prompt_styles[part]))
+        pos = stop
+    runs.append((text[pos:], None))
+    return runs
+
+
+def terminal_runs(lines: Iterable[str], palette: dict) -> Iterator[Tuple[Runs, str]]:
+    """``(runs, line break)`` for each line of a console's history file, as
+    the console showed it: *runs* are ``(text, style)`` (see :data:`Style`),
+    the line break is ``"\\n"``, ``"\\r\\n"`` or ``""`` for a last line that
+    never ended.  *lines* come with their line breaks.
+
+    Colours a program sent are kept; a line without any is coloured by the
+    console's own rules: a prompt that ends at :data:`PROMPT_MARK` in the
+    prompt colours (the text after the mark was typed, and no words of the
+    line are coloured), a warning, error or fatal logcat line in its
+    priority's colour, else the words that say what happened.
+
+    *palette*: ``fg`` (the terminal's text colour), ``fg16`` / ``bg16`` (SGR
+    code -> colour), and ``(colour, bold)`` for each of ``prompt``'s parts
+    (:data:`PROMPT_PARTS` and ``"root"``), ``meaning``'s kinds
+    (:data:`MEANING_KINDS`) and ``levels`` (the priorities coloured, see
+    :data:`COLOURED_LEVELS`)."""
+    sgr = SgrColours(palette)
+    prompt_styles = _styles(palette.get("prompt", {}))
+    meaning = _styles(palette.get("meaning", {}))
+    levels = _styles(palette.get("levels", {}))
+    logcat = LogcatLines()
+    for line in lines:
+        if line.endswith("\n"):
+            eol = "\r\n" if line.endswith("\r\n") else "\n"
+            text = line[:-len(eol)]
+        else:
+            eol, text = "", line
+        mark = None
+        if "\x1b" in text:
+            pieces, pos, length = [], 0, 0
+            for match in _TOKEN_RE.finditer(text):
+                if match.start() > pos:
+                    pieces.append((text[pos:match.start()], sgr.style))
+                    length += match.start() - pos
+                if match.group(1) is None:
+                    if mark is None:
+                        mark = length
+                else:
+                    sgr.apply(match.group(1))
+                pos = match.end()
+            if pos < len(text):
+                pieces.append((text[pos:], sgr.style))
+            if any(style is not None for _text, style in pieces):
+                logcat.reset()  # a line with colours of its own (the console's rule)
+                if mark is not None and all(style is None for _t, style in _head(pieces, mark)):
+                    head = "".join(t for t, _style in _head(pieces, mark))
+                    pieces = _with_prompt(head, mark, prompt_styles) + _tail(pieces, mark)
+                yield pieces, eol
+                continue
+            text = "".join(t for t, _style in pieces)
+        elif sgr.style is not None:
+            logcat.reset()
+            yield [(text, sgr.style)], eol
+            continue
+        # plain text in the default look: the console's own colours
+        if mark is not None:
+            logcat.reset()
+            yield _with_prompt(text, mark, prompt_styles), eol
+            continue
+        level = logcat.level(text)
+        if level is not None:
+            yield [(text, levels.get(level))], eol
+            continue
+        if eol and prompt_spans(text) is None:
+            spans = meaning_spans(text)
+            if spans:
+                runs, pos = [], 0
+                for start, stop, kind in spans:
+                    if start > pos:
+                        runs.append((text[pos:start], None))
+                    runs.append((text[start:stop], meaning[kind]))
+                    pos = stop
+                runs.append((text[pos:], None))
+                yield runs, eol
+                continue
+        yield [(text, None)], eol
+
+
+def _head(pieces, end):
+    """The pieces of a line up to character *end*."""
+    out, pos = [], 0
+    for text, style in pieces:
+        if pos >= end:
+            break
+        out.append((text[:end - pos], style))
+        pos += len(text)
+    return out
+
+
+def _tail(pieces, start):
+    """The pieces of a line from character *start* on."""
+    out, pos = [], 0
+    for text, style in pieces:
+        if pos + len(text) > start:
+            out.append((text[max(0, start - pos):], style))
+        pos += len(text)
+    return out

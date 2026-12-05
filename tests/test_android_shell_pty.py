@@ -452,7 +452,11 @@ def test_a_completion_list_draws_the_device_prompt_again(qapp):
     try:
         term = widget.term
         _ready(qapp, widget)
+        assert term._bash_tab  # Tab as the device's shell has it
         _type(term, "ls s")
+        term.set_completion_fn(lambda line: (None, []), bash=True)  # (the answer comes below)
+        term._do_complete()
+        term._do_complete()  # bash: the second Tab in a row lists
         term.apply_completion_result("ls s", None, ["sdcard", "system"])
         assert term.toPlainText().endswith("PD2318:/ $ ls s\nsdcard   system\nPD2318:/ $ ls s")
     finally:

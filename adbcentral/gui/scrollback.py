@@ -23,7 +23,12 @@ capture is kept to :attr:`Scrollback.HISTORY_LIMIT_MB` (``history_limit_mb`` in
 settings.json changes it, 0 lifts it), and to less while the disk is nearly
 full, so an unattended ``adb logcat`` or ``ping -t`` can't fill the disk over a
 weekend.  The file is kept in two parts; once the newer one is full the older
-one goes, and every save starts with a line saying how much was dropped."""
+one goes, and every save starts with a line saying how much was dropped.
+
+A *styled* history (the terminal's) also keeps the colour codes and prompt
+marks the console archives (see ``shell_colors.STYLE_ESC_RE``): every plain
+read (``full_text``, ``save_job``, ``archived_lines``) leaves them out, and
+``lines_job`` reads them for a coloured save."""
 
 from __future__ import annotations
 
@@ -37,12 +42,52 @@ import tempfile
 import threading
 
 from ..config import user_path
+from .shell_colors import SGR_KEEP_MAX, STYLE_ESC_BYTES_RE, STYLE_ESC_RE
 
 # CRs before a line feed: adb.exe writes its stdout in text mode, so a device
 # terminal's CR LF arrives as CR CR LF, which some editors show as an extra
 # blank line after every line of a saved log.
 _CRS_LF_RE = re.compile(r"\r+\n")
 _MB = 1024 * 1024
+# A plain save of a styled history is copied this much at a time; an escape
+# may start in the last _ESC_TAIL bytes of a piece and end in the next.
+_COPY_CHUNK = _MB
+_ESC_TAIL = SGR_KEEP_MAX + 16
+
+
+def _copy_plain(src, out) -> None:
+    """Copy the history file *src* to *out* without its style escapes."""
+    carry = b""
+    while True:
+        chunk = src.read(_COPY_CHUNK)
+        if not chunk:
+            break
+        data = carry + chunk if carry else chunk
+        cut = data.rfind(b"\x1b", max(0, len(data) - _ESC_TAIL))
+        if cut >= 0:
+            data, carry = data[:cut], data[cut:]
+        else:
+            carry = b""
+        out.write(STYLE_ESC_BYTES_RE.sub(b"", data) if b"\x1b" in data else data)
+    if carry:
+        out.write(STYLE_ESC_BYTES_RE.sub(b"", carry))
+
+
+def _split_kept(pieces):
+    """The lines of the text in *pieces* (strings, in order), each with its
+    line break; the last one without, when the text does not end in one."""
+    tail = ""
+    for piece in pieces:
+        if not piece:
+            continue
+        if tail:
+            piece = tail + piece
+        parts = piece.split("\n")
+        tail = parts.pop()
+        for part in parts:
+            yield part + "\n"
+    if tail:
+        yield tail
 
 # The history files of this process are named adbcentral-<OWNER>-xxxxxxxx.log,
 # and the process holds <logs>/.adbcentral-<OWNER>.lock for as long as it runs.
@@ -163,8 +208,9 @@ class Scrollback:
     # (the UI thread) drops what does not fit and the history says so there.
     _QUEUE_LIMIT = 64 * _MB
 
-    def __init__(self, edit, display_cap: int = 100000):
+    def __init__(self, edit, display_cap: int = 100000, *, styled: bool = False):
         self._edit = edit
+        self._styled = styled  # the history keeps style escapes (see the module docstring)
         # Qt drops the oldest blocks for us — efficient and hitch-free.
         edit.setMaximumBlockCount(max(2000, display_cap))
         self._path = None       # the history file being written
@@ -453,6 +499,11 @@ class Scrollback:
             self._queued += len(text)
             self._at_line_start = text.endswith("\n")
 
+    def has_history(self) -> bool:
+        """Whether anything was archived since the start or the last reset."""
+        with self._lock:
+            return self._writer is not None or bool(self._memory)
+
     def wait_for_room(self, size: int, cancelled=None) -> None:
         """Wait until the writer has room for *size* more characters, or
         *cancelled()* says to stop waiting.  For a producer off the UI thread,
@@ -485,6 +536,19 @@ class Scrollback:
         with self._lock:
             return self._writer is not None, self._path, "".join(self._memory)
 
+    def history_bytes(self) -> int:
+        """About how big :meth:`full_text` is, in bytes, without reading it:
+        the history files' sizes (0 while nothing was written to disk)."""
+        with self._lock:
+            paths = [p for p in (self._old_path, self._path) if p]
+        total = 0
+        for path in paths:
+            try:
+                total += os.path.getsize(path)
+            except OSError:
+                pass
+        return total
+
     def _open_archive(self):
         """``(files, dropped_bytes, dropped_lines)``: the history files opened
         for reading, oldest first, and what older parts took with them.
@@ -513,19 +577,26 @@ class Scrollback:
             for fh in files:
                 fh.close()
 
+    def _plain(self, text: str) -> str:
+        """*text* of the history without its style escapes (see *styled*)."""
+        if self._styled and "\x1b" in text:
+            return STYLE_ESC_RE.sub("", text)
+        return text
+
     def full_text(self) -> str:
         spilled, _, memory = self._snapshot()
         if not spilled:
-            return memory if memory else self._edit.toPlainText()
+            return self._plain(memory) if memory else self._edit.toPlainText()
         if not self._flush():
             raise ScrollbackSaveError("the terminal history writer did not finish in time")
         files, dropped_bytes, dropped_lines = self._open_archive()
         try:
-            text = "".join(fh.read().decode("utf-8", "replace") for fh in files)
+            text = self._plain("".join(fh.read().decode("utf-8", "replace") for fh in files))
         finally:
             for fh in files:
                 fh.close()
         _, _, fallback = self._snapshot()
+        fallback = self._plain(fallback)
         note = self._memory_note()
         end = self._end_note()
         if files:
@@ -555,7 +626,7 @@ class Scrollback:
         spilled, _, memory = self._snapshot()
         if not spilled:
             with open(path, "w", encoding="utf-8", newline="") as out:
-                out.write(memory if memory else (visible or ""))
+                out.write(self._plain(memory) if memory else (visible or ""))
             return
         if not self._flush():
             raise ScrollbackSaveError(
@@ -569,9 +640,58 @@ class Scrollback:
                 if files:
                     out.write(self._history_note(dropped_bytes, dropped_lines).encode("utf-8"))
                     for fh in files:
-                        shutil.copyfileobj(fh, out)
+                        if self._styled:
+                            _copy_plain(fh, out)
+                        else:
+                            shutil.copyfileobj(fh, out)
                 # else the writer failed before creating its file: everything is in memory
-                out.write((note + fallback + self._end_note()).encode("utf-8", "replace"))
+                out.write((note + self._plain(fallback) + self._end_note()).encode("utf-8", "replace"))
+        finally:
+            for fh in files:
+                fh.close()
+
+    def lines_job(self):
+        """Return ``lines()``: an iterator over the complete history that
+        :meth:`save_job` writes, one line at a time with its line break (the
+        last one without, when the history does not end in one), and in a
+        styled history with its style escapes.
+
+        Call this on the UI thread (see :meth:`save_job`) and ``lines()`` on
+        a worker; it raises :class:`ScrollbackSaveError` when the writer does
+        not finish in time, as a save does."""
+        spilled, _, memory = self._snapshot()
+        visible = None
+        if not spilled and not memory:
+            visible = self._edit.toPlainText()
+
+        def lines():
+            return self._complete_lines(visible)
+
+        return lines
+
+    def _complete_lines(self, visible):
+        spilled, _, memory = self._snapshot()
+        if not spilled:
+            yield from _split_kept([memory if memory else (visible or "")])
+            return
+        if not self._flush():
+            raise ScrollbackSaveError(
+                "the terminal history writer did not finish in time; nothing was saved"
+            )
+        files, dropped_bytes, dropped_lines = self._open_archive()
+        try:
+            _, _, fallback = self._snapshot()
+            note = self._memory_note()
+
+            def pieces():
+                if files:
+                    yield self._history_note(dropped_bytes, dropped_lines)
+                    for fh in files:
+                        yield from io.TextIOWrapper(fh, encoding="utf-8", errors="replace",
+                                                    newline="\n")
+                yield note + fallback + self._end_note()
+
+            yield from _split_kept(pieces())
         finally:
             for fh in files:
                 fh.close()
@@ -588,7 +708,7 @@ class Scrollback:
         Never touches the disk and never waits, so the UI thread may call it;
         once the history has spilled, read it with :meth:`iter_lines`."""
         spilled, _, memory = self._snapshot()
-        return None if spilled else memory
+        return None if spilled else self._plain(memory)
 
     def archived_lines(self):
         """``(skipped, lines)``: how many lines older parts of the history took
@@ -600,11 +720,12 @@ class Scrollback:
         ``"\\n"`` ends a line, as in the archive itself."""
         spilled, _, memory = self._snapshot()
         if not spilled:
-            return 0, iter(self._split_lines(memory))
+            return 0, iter(self._split_lines(self._plain(memory)))
         if not self._flush():
             raise ScrollbackSaveError("the history writer did not finish in time")
         files, _dropped_bytes, dropped_lines = self._open_archive()
         _, _, fallback = self._snapshot()
+        plain = self._plain
 
         def lines():
             tail = ""
@@ -613,7 +734,7 @@ class Scrollback:
                     reader = io.TextIOWrapper(fh, encoding="utf-8", errors="replace", newline="\n")
                     for line in reader:
                         if line.endswith("\n"):
-                            yield tail + line[:-1]
+                            yield plain(tail + line[:-1])
                             tail = ""
                         else:
                             tail += line  # the line goes on in the next part
@@ -621,8 +742,8 @@ class Scrollback:
                 for fh in files:
                     fh.close()
             if tail:
-                yield tail
-            yield from self._split_lines(fallback)
+                yield plain(tail)
+            yield from self._split_lines(plain(fallback))
 
         return dropped_lines, lines()
 

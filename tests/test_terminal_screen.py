@@ -457,9 +457,10 @@ def test_over_a_pipe_there_is_no_screen_and_no_answer(qapp):
 # --------------------------------------------------------------------------- #
 # the Android shell
 # --------------------------------------------------------------------------- #
-def test_the_android_shells_first_line_names_the_terminal_and_leaves_colours_alone(qapp):
-    """ls and grep are not made to colour their output: the console colours
-    the words that say what happened, and nothing else."""
+def test_the_android_shells_first_line_colours_ls_and_names_the_terminal(qapp):
+    """ls colours a listing as on Linux where the device's ls can (toybox's
+    --color=auto; Android 16's toybox, which has --color turned around, lists
+    through cat); grep is left alone."""
     from test_android_shell_pty import _Handler, _Mksh, _close as close_widget, _ready, _widget
 
     class Named(_Mksh):
@@ -475,7 +476,16 @@ def test_the_android_shells_first_line_names_the_terminal_and_leaves_colours_alo
     try:
         _ready(qapp, widget)
         line = handler.sessions[0].init_line
-        assert "--color" not in line and "alias " not in line and "ls()" not in line
+        assert "case $(ls --color=never -d / 2>/dev/null) in *\"$(printf '\\033')\"*) ls() {" in line
+        assert "*) if ls --color=always -d / >/dev/null 2>&1; then ls() {" in line
+        # through the pipe, only what runs in colour: green (and a broken
+        # link red) kept, every other colour dropped, scripts green by name
+        assert "command ls $_tc $_tb --color=auto \"$@\" | sed -E " in line
+        assert "command ls $_tc $_tb --color=always \"$@\" | sed -E " in line
+        assert "s/$_e\\[0*1;32m/${_k}G/g" in line and "s/$_e\\[[0-9;]*[1-9][0-9;]*m//g" in line
+        assert "\\.(sh|bash|exe|bat|cmd|ps1|py))" in line
+        assert "alias ls" not in line
+        assert "grep" not in line
         assert line.endswith("printf '\\033]7718;ready;%s\\007' \"$(tty 2>/dev/null)\"")
         assert widget._tty_name == "/dev/pts/3"
         assert "7718" not in widget.term.toPlainText()

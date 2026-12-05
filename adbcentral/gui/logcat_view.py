@@ -2283,17 +2283,47 @@ class LogcatPanel(QWidget):
         cur.insertText(line[pos:] + "\n", base_fmt)
 
     def _save(self):
-        """Save the COMPLETE log (not just the tail) off the UI thread."""
-        from .fileutil import save_output
+        """Save the COMPLETE log (not just the tail) off the UI thread, in the
+        format picked (see log_export.save_log): plain, or with each line in
+        its priority's colour, as the view shows it."""
+        from . import log_export
 
-        save_output(
+        log_export.save_log(
             self,
             "Save logcat",
-            "adbcentral-logcat-" + time.strftime("%Y%m%d-%H%M%S") + ".log",
-            self._sb.save_job(),
+            "adbcentral-logcat-" + time.strftime("%Y%m%d-%H%M%S"),
+            self.save_job(),
             what="logcat",
             on_saved=lambda path: self.log.emit(f"[OK] logcat saved to {path}"),
         )
+
+    def save_job(self):
+        """``write(path, fmt)``: the complete log to *path* in the log_export
+        format *fmt*.  Call this on the UI thread, the callable anywhere."""
+        from . import log_export
+
+        plain = self._sb.save_job()
+        lines = self._sb.lines_job()
+        font = self.view.font()
+        page = log_export.Page(theme.LOGCAT_DEFAULT, theme.TERM_BG, font.family(),
+                               font.pointSize() if font.pointSize() > 0 else 10)
+
+        def coloured(items):
+            # the colours _insert_lines draws (its search marks aside); the
+            # class stands in for the panel: _line_color reads its table only
+            carry = None
+            for runs, eol in items:
+                text = runs[0][0]
+                color, carry = LogcatPanel._line_color(LogcatPanel, text, carry)
+                yield [(text, None if color == theme.LOGCAT_DEFAULT else (color, None, False))], eol
+
+        def write(path, fmt):
+            if fmt in ("txt", "log"):
+                plain(path)
+            else:
+                log_export.export(path, fmt, coloured(log_export.plain_lines(lines())), page)
+
+        return write
 
     @staticmethod
     def _restyle(w):

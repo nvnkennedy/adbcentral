@@ -86,7 +86,7 @@ def test_a_closed_tab_asks_for_nothing(qapp):
 
 def test_files_tab_menus_are_unchanged(tab, monkeypatch):
     labels, _actions = _right_click(tab, tab._lazy_pages["files"], monkeypatch)
-    assert labels == ["New Files tab here"]
+    assert labels == ["New Transfer tab here"]
     assert _right_click(tab, tab.combo_view, monkeypatch)[0] is None
 
 
