@@ -179,10 +179,17 @@ def match_host_dpi(hwnd: int, environ=None) -> Optional[int]:
 
     Windows does not let a window of one DPI awareness hold a child of
     another one well: a Delphi or WinForms program that is not per-monitor
-    aware showed ADB Central scaled wrongly or not at all.  Returns the awareness
-    set (0 unaware, 1 system, 2 per monitor), or None when it was left alone:
-    off Windows, on a Windows before 10 1607, or when QT_QPA_PLATFORM was set
-    on purpose."""
+    aware showed ADB Central scaled wrongly or not at all.  Returns the value
+    given to Qt's ``dpiawareness`` (0 unaware, 1 system, 2 per monitor V1,
+    3 per monitor V2), or None when it was left alone: off Windows, on a
+    Windows before 10 1607, or when QT_QPA_PLATFORM was set on purpose (a host
+    that passes ``windows:dpiawareness=3`` itself keeps it).
+
+    Windows reports both per-monitor kinds as awareness 2, but Qt 6 reads
+    ``dpiawareness=2`` as V1: a V2 host (the usual one, Qt 6's own default)
+    had ADB Central run V1 inside it, V2 on its own, and its screen mirror
+    looked blurry only when embedded.  The host's context is compared with
+    V2 itself, so a V2 host gets 3."""
     environ = os.environ if environ is None else environ
     if os.name != "nt" or environ.get("QT_QPA_PLATFORM"):
         return None
@@ -199,12 +206,32 @@ def match_host_dpi(hwnd: int, environ=None) -> Optional[int]:
         if not context:
             return None
         awareness = int(u.GetAwarenessFromDpiAwarenessContext(context))
+        if awareness == 2 and _is_per_monitor_v2(u, context):
+            awareness = 3
     except Exception:
         return None
-    if awareness not in (0, 1, 2):
+    if awareness not in (0, 1, 2, 3):
         return None
     environ["QT_QPA_PLATFORM"] = f"windows:dpiawareness={awareness}"
     return awareness
+
+
+#: DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+_PER_MONITOR_V2 = -4
+
+
+def _is_per_monitor_v2(user32, context) -> bool:
+    """Whether the DPI awareness *context* is per monitor V2 (Windows 10 1703
+    and later; False where Windows cannot tell)."""
+    import ctypes
+
+    try:
+        equal = user32.AreDpiAwarenessContextsEqual
+        equal.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+        equal.restype = ctypes.c_int
+        return bool(equal(context, ctypes.c_void_p(_PER_MONITOR_V2)))
+    except Exception:
+        return False
 
 
 _WS_EX_NOPARENTNOTIFY = 0x00000004

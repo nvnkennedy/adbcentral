@@ -1029,7 +1029,10 @@ class PhonePanel(QWidget):
         if wide:
             self._columns.setDirection(QBoxLayout.LeftToRight)
             self.dialler_card.setMinimumWidth(330)
-            self.dialler_card.setMaximumWidth(380)
+            # 380 px, or what its keys and fields need in this font (a wider
+            # one squeezed them by a few pixels)
+            self.dialler_card.setMaximumWidth(16777215)
+            self.dialler_card.setMaximumWidth(max(380, self.dialler_card.minimumSizeHint().width()))
             self.history_card.setMinimumHeight(0)
             self._dialler_inner.setMaximumWidth(16777215)
         else:

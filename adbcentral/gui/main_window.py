@@ -1759,6 +1759,28 @@ class MainWindow(QMainWindow):
         except RuntimeError:
             pass  # (queued before the window closed)
 
+    def _keep_room_for_welcome(self) -> None:
+        """With no device tab open, the page area is at least as big as the
+        start page in its most compact arrangement (it lies over the tab
+        widget, outside any layout, so the window's minimum, and what a host
+        was told, left it out: 375 x 98 where the page needed more)."""
+        tabs = getattr(self, "tabs", None)
+        welcome = getattr(self, "welcome", None)
+        if tabs is None or welcome is None or not hasattr(welcome, "least_size"):
+            return
+        try:
+            if tabs.count() == 0:
+                least = welcome.least_size()
+                row = tabs.tabBar().sizeHint().height()
+                want = QSize(max(least.width(), tabs.minimumSizeHint().width()),
+                             least.height() + row)
+            else:
+                want = QSize(0, 0)  # the device tab's page says what it needs
+            if tabs.minimumSize() != want:
+                tabs.setMinimumSize(want)
+        except RuntimeError:
+            pass  # (queued before the window closed)
+
     def _on_main_tab_changed(self, index):
         """Max view belongs to the device tab on screen: restore the docks for
         every other tab first, then let the current one re-apply its own."""
@@ -1774,6 +1796,7 @@ class MainWindow(QMainWindow):
         """Show the welcome landing page while no device tab is open, and the tab
         area as soon as one is."""
         self._place_welcome()
+        self._keep_room_for_welcome()
         stack = getattr(self, "_center", None)
         if stack is None or not hasattr(stack, "setCurrentWidget"):
             return
@@ -4655,6 +4678,15 @@ class _RowTabBar(QTabBar):
             self._last_height = hint.height()
             return hint
         height = self._last_height or self.fontMetrics().height() + 16
+        # the commands beside it (Quick connect's field) keep their height:
+        # with no tab yet, the row was a guess from the font, 2 px short
+        tabs = self.parentWidget()
+        corner = getattr(tabs, "cornerWidget", None)
+        if callable(corner):
+            for where in (Qt.TopLeftCorner, Qt.TopRightCorner):
+                widget = corner(where)
+                if widget is not None and not widget.isHidden():
+                    height = max(height, widget.minimumSizeHint().height())
         return QSize(hint.width(), height)
 
 

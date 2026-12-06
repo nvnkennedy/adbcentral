@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
-                               QPushButton, QScrollArea, QFrame, QSizePolicy, QToolButton)
+                               QLayout, QPushButton, QScrollArea, QFrame, QSizePolicy,
+                               QToolButton)
 
 from .icons import icon
 
@@ -33,6 +34,23 @@ def _glyph(name: str, tone: str, icon_size: int, box: int, badge: bool = False) 
     return b
 
 
+class _Spacing:
+    """A gap in a box layout that can be taken away (a QSpacerItem has no
+    hide): its height while shown, nothing while not."""
+
+    def __init__(self, item, height: int):
+        self.item, self.height = item, height
+
+    def show(self, shown: bool) -> None:
+        self.item.changeSize(0, self.height if shown else 0,
+                             QSizePolicy.Minimum, QSizePolicy.Fixed)
+
+
+def _spacing(layout, height: int) -> _Spacing:
+    layout.addSpacing(height)
+    return _Spacing(layout.itemAt(layout.count() - 1).spacerItem(), height)
+
+
 class _WelcomeTile(QPushButton):
     """A two-line action tile: a tinted icon badge, a bold title and a subtitle."""
 
@@ -48,6 +66,7 @@ class _WelcomeTile(QPushButton):
         hl = QHBoxLayout(self)
         hl.setContentsMargins(14, 12, 16, 12)
         hl.setSpacing(12)
+        self._row = hl
 
         # The badge's wash comes from the theme's tone rules, so it restyles
         # itself on a live theme switch (no multicolour emoji in the chrome).
@@ -69,14 +88,43 @@ class _WelcomeTile(QPushButton):
         vl.addWidget(t_lbl)
         vl.addWidget(sub_lbl)
         hl.addLayout(vl, 1)
+        self.title_label, self.sub_label = t_lbl, sub_lbl
+        self.compact = False
+
+    def set_compact(self, compact: bool) -> None:
+        """Icon and name only (*compact*), the subtitle kept as the tooltip;
+        else the full tile with its subtitle under the name."""
+        compact = bool(compact)
+        if compact == self.compact:
+            return
+        self.compact = compact
+        self.sub_label.setHidden(compact)
+        self.badge.setFixedSize(*((28, 28) if compact else (40, 40)))
+        self.badge.setIconSize(QSize(16, 16) if compact else QSize(22, 22))
+        self._row.setContentsMargins(*((10, 6, 12, 6) if compact else (14, 12, 16, 12)))
+        self._row.setSpacing(8 if compact else 12)
+        self.setMinimumHeight(self._least_height())
+        self.updateGeometry()
+
+    def _least_height(self) -> int:
+        return 40 if self.compact else 68
 
     def sizeHint(self):
         lay = self.layout()
         if lay:
             hint = lay.sizeHint()
-            hint.setHeight(max(hint.height(), 68))
+            hint.setHeight(max(hint.height(), self._least_height()))
             return hint
         return super().sizeHint()
+
+    def minimumSizeHint(self):  # noqa: N802 (Qt's name)
+        """As narrow as the name allows: the subtitle wraps (QPushButton's own
+        minimum is its full width, which kept the start page wide)."""
+        lay = self.layout()
+        if not lay:
+            return super().minimumSizeHint()
+        least = lay.totalMinimumSize()
+        return QSize(least.width(), max(least.height(), self._least_height()))
 
 
 class WelcomeScreen(QScrollArea):
@@ -110,16 +158,17 @@ class WelcomeScreen(QScrollArea):
         outer = QVBoxLayout(host)
         outer.setContentsMargins(24, 24, 24, 24)
         outer.addStretch(1)
+        self._outer = outer
 
         card = QWidget()
         card.setObjectName("welcomeCard")
         # a plain QWidget only paints its #welcomeCard fill/border with this
         card.setAttribute(Qt.WA_StyledBackground, True)
-        card.setMinimumWidth(480)
         card.setMaximumWidth(720)
         cl = QVBoxLayout(card)
         cl.setContentsMargins(32, 28, 32, 24)
         cl.setSpacing(8)
+        self.card, self._card_layout = card, cl
 
         brand = QHBoxLayout()
         brand.setSpacing(10)
@@ -136,22 +185,24 @@ class WelcomeScreen(QScrollArea):
         tag.setObjectName("welcomeTag")
         tag.setWordWrap(True)
         cl.addWidget(tag)
-        cl.addSpacing(16)
+        self._tag = tag
+        self._tag_gap = _spacing(cl, 16)
 
         sec = QLabel("QUICK START")
         sec.setObjectName("welcomeSection")
         cl.addWidget(sec)
-        cl.addSpacing(4)
+        self._quick_label = sec
+        self._quick_gap = _spacing(cl, 4)
 
         grid = QGridLayout()
         grid.setSpacing(12)
+        self._grid = grid
         self.tiles = []
-        for i, (icon_name, tone, title, sub, action) in enumerate(self.TILES):
+        for icon_name, tone, title, sub, action in self.TILES:
             tile = _WelcomeTile(icon_name, tone, title, sub, self._action(action), card)
             self.tiles.append(tile)
-            grid.addWidget(tile, i // 2, i % 2)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        self._columns = 0
+        self._arrange(2)
         cl.addLayout(grid)
         links = QHBoxLayout()
         links.setSpacing(6)
@@ -166,14 +217,22 @@ class WelcomeScreen(QScrollArea):
             links.addWidget(link)
             self.links.append(link)
         links.addStretch(1)
-        cl.addSpacing(2)
+        self._links_gap = _spacing(cl, 2)
         cl.addLayout(links)
 
-        cl.addSpacing(16)
+        # GETTING STARTED: its heading, gaps and lines, the first to go when
+        # the page has too little room (the tiles stay)
+        hints = QWidget()
+        hints.setObjectName("welcomeHints")
+        hl = QVBoxLayout(hints)
+        hl.setContentsMargins(0, 16, 0, 0)
+        hl.setSpacing(8)
         sec2 = QLabel("GETTING STARTED")
         sec2.setObjectName("welcomeSection")
-        cl.addWidget(sec2)
-        cl.addSpacing(2)
+        hl.addWidget(sec2)
+        hl.addSpacing(2)
+        self._hints = hints
+        cl.addWidget(hints)
         for icon_name, tone, line in (
             ("usb", "green",
              "Plug in a device (or turn on wireless debugging): it appears under "
@@ -193,9 +252,9 @@ class WelcomeScreen(QScrollArea):
             txt.setWordWrap(True)
             row.addWidget(_glyph(icon_name, tone, 16, 20), 0, Qt.AlignTop)
             row.addWidget(txt, 1)
-            cl.addLayout(row)
+            hl.addLayout(row)
 
-        cl.addSpacing(16)
+        self._foot_gap = _spacing(cl, 16)
         self._foot = QLabel()
         self._foot.setObjectName("welcomeFoot")
         self._foot.setWordWrap(True)
@@ -209,6 +268,118 @@ class WelcomeScreen(QScrollArea):
         centre.addStretch(1)
         outer.addLayout(centre)
         outer.addStretch(3)  # sit in the upper third, not floating mid-canvas
+        self.mode = None
+        self._fitting = False
+        self._apply(self.MODES[0])
+
+    # ---- the page in the room it has -------------------------------------
+    # From the full page to the most compact, the first that fits is shown:
+    # (tiles' columns, icon and name only, GETTING STARTED, tagline and
+    # footer, the adb && scrcpy link and the QUICK START heading).  Below
+    # the last one the page scrolls, and the window's minimum is that one's.
+    MODES = (
+        dict(columns=2, compact=False, hints=True, extras=True, links=True),
+        dict(columns=2, compact=False, hints=False, extras=True, links=True),
+        dict(columns=2, compact=False, hints=False, extras=False, links=True),
+        dict(columns=4, compact=False, hints=False, extras=False, links=True),
+        dict(columns=2, compact=True, hints=False, extras=False, links=True),
+        dict(columns=4, compact=True, hints=False, extras=False, links=True),
+        dict(columns=2, compact=True, hints=False, extras=False, links=False),
+        dict(columns=4, compact=True, hints=False, extras=False, links=False),
+        dict(columns=1, compact=True, hints=False, extras=False, links=False),
+    )
+    #: the one whose size is the window's minimum: the most compact 2 x 2
+    LEAST = 6
+
+    def _arrange(self, columns: int) -> None:
+        """The tiles in *columns* columns (2: 2 x 2, 4: one row, 1: one column)."""
+        if columns == self._columns:
+            return
+        grid = self._grid
+        for tile in self.tiles:
+            grid.removeWidget(tile)
+        for i, tile in enumerate(self.tiles):
+            grid.addWidget(tile, i // columns, i % columns)
+        for column in range(4):
+            grid.setColumnStretch(column, 1 if column < columns else 0)
+        self._columns = columns
+
+    def _apply(self, mode: dict) -> None:
+        self._arrange(mode["columns"])
+        for tile in self.tiles:
+            tile.set_compact(mode["compact"])
+        self._hints.setHidden(not mode["hints"])
+        for part in (self._tag, self._foot):
+            part.setHidden(not mode["extras"])
+        for part in [self._quick_label] + self.links:
+            part.setHidden(not mode["links"])
+        for gap, shown in ((self._tag_gap, mode["extras"]), (self._foot_gap, mode["extras"]),
+                           (self._quick_gap, mode["links"]), (self._links_gap, mode["links"])):
+            gap.show(shown)
+        roomy = not mode["compact"]
+        self._card_layout.setContentsMargins(*((32, 28, 32, 24) if roomy else (16, 12, 16, 12)))
+        self._outer.setContentsMargins(*((24, 24, 24, 24) if roomy else (8, 8, 8, 8)))
+        # one row of full tiles is wider than the 2 x 2 card
+        self.card.setMaximumWidth(1040 if mode["columns"] == 4 else 720)
+        for layout in [self._card_layout] + self.card.findChildren(QLayout):
+            layout.invalidate()
+        self.mode = mode
+
+    def _needs(self, width: int) -> tuple:
+        """The room the page takes as it is now: its least width, and its
+        height at *width* (or at its least width when that is wider)."""
+        card = self._card_layout
+        margins = self._outer.contentsMargins()
+        across = margins.left() + margins.right()
+        least = card.totalMinimumSize().width()
+        # the width the card gets: the stretches either side of it leave it
+        # its preferred width (not the room's), less where the room is less
+        preferred = card.totalSizeHint().width()
+        inner = max(least, min(preferred, width - across, self.card.maximumWidth()))
+        if card.hasHeightForWidth():
+            tall = card.totalHeightForWidth(inner)
+        else:
+            tall = card.totalSizeHint().height()
+        tall = max(tall, card.totalMinimumSize().height())
+        return least + across, tall + margins.top() + margins.bottom()
+
+    def _fit(self) -> None:
+        """Show the fullest arrangement that fits the page's room."""
+        if self._fitting:
+            return
+        self._fitting = True
+        try:
+            self.card.ensurePolished()  # (the theme's fonts, before measuring)
+            room = self.maximumViewportSize()
+            for mode in self.MODES:
+                self._apply(mode)
+                wide, tall = self._needs(room.width())
+                if wide <= room.width() and tall <= room.height():
+                    break
+            else:
+                self._apply(self.MODES[self.LEAST])
+            self.widget().updateGeometry()
+        finally:
+            self._fitting = False
+
+    def least_size(self) -> QSize:
+        """The smallest room the page shows whole in (the most compact 2 x 2,
+        with nothing else): what the window asks for as its minimum."""
+        current = self.mode
+        self.card.ensurePolished()
+        self._apply(self.MODES[self.LEAST])
+        wide, tall = self._needs(0)
+        if current is not None and current is not self.MODES[self.LEAST]:
+            self._apply(current)
+        return QSize(wide, tall)
+
+    def resizeEvent(self, event):  # noqa: N802 (Qt's name)
+        super().resizeEvent(event)
+        self._fit()
+
+    def showEvent(self, event):  # noqa: N802 (Qt's name)
+        super().showEvent(event)
+        self._fit()
 
     def _set_brand_icon(self) -> None:
         from PySide6.QtGui import QIcon
@@ -228,6 +399,20 @@ class WelcomeScreen(QScrollArea):
 
         if event.type() in (QEvent.StyleChange, QEvent.PaletteChange):
             self._set_brand_icon()  # a theme switch: the matching icon
+        if event.type() in (QEvent.StyleChange, QEvent.FontChange):
+            # another theme or font: other sizes, so another fit and minimum
+            from PySide6.QtCore import QTimer
+
+            QTimer.singleShot(0, self._restyled)
+
+    def _restyled(self) -> None:
+        try:
+            self._fit()
+            keep = getattr(self._win, "_keep_room_for_welcome", None)
+            if callable(keep):
+                keep()
+        except RuntimeError:
+            pass  # (closed meanwhile)
 
     def _action(self, name):
         """A click on a tile or link: the window's action *name*, looked up

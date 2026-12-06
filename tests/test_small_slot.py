@@ -36,6 +36,9 @@ from adbcentral.gui import embedding  # noqa: E402
 from adbcentral.results import OperationResult  # noqa: E402
 
 SLOTS = {"100%": (930, 520), "125%": (718, 386)}
+# what a host gives the embedded window, in logical px: 1920 x 1080 at 125 %,
+# 1366 x 768 at 100 % and at 125 %
+HOST_SLOTS = ((1049, 562), (930, 522), (704, 379))
 # (Remote Control, key "controls": see test_remote_control_shows_whole_at_every_width;
 # File Transfer's key is "files")
 PAGES = ("shell", "logcat", "files", "apps", "phone")
@@ -97,6 +100,32 @@ class _NoAdb(_real_popen):
 def window(qapp, tmp_path, monkeypatch):
     """ADB Central's window as a host holds it (menu bar, log and settings
     hidden), a phone's tab open on a made-up device."""
+    win = _host_window(tmp_path, monkeypatch)
+    win._add_device_tab({"name": "Pixel 8 Pro", "type": "usb", "serial": "R58M12345"},
+                        "Pixel 8 Pro")
+    tab = win.tabs.currentWidget()
+    tab._started_connect = True
+    tab._on_connected(_Handler("R58M12345"), {"_probe_pending": True, "_quick_identity": True,
+                                              "manufacturer": "Google", "model": "Pixel 8 Pro"})
+    _wait(300)
+    win.phone = tab
+    yield win
+    win.close()
+    win.deleteLater()
+    _wait(50)
+
+
+@pytest.fixture
+def start_window(qapp, tmp_path, monkeypatch):
+    """The same window with no device open: its start page."""
+    win = _host_window(tmp_path, monkeypatch)
+    yield win
+    win.close()
+    win.deleteLater()
+    _wait(50)
+
+
+def _host_window(tmp_path, monkeypatch):
     import adbcentral.gui.main_window as mw
 
     for name, value in (("HOME", tmp_path), ("USERPROFILE", tmp_path),
@@ -118,18 +147,7 @@ def window(qapp, tmp_path, monkeypatch):
     win.resize(*SLOTS["100%"])
     win.show()
     _wait(200)
-    win._add_device_tab({"name": "Pixel 8 Pro", "type": "usb", "serial": "R58M12345"},
-                        "Pixel 8 Pro")
-    tab = win.tabs.currentWidget()
-    tab._started_connect = True
-    tab._on_connected(_Handler("R58M12345"), {"_probe_pending": True, "_quick_identity": True,
-                                              "manufacturer": "Google", "model": "Pixel 8 Pro"})
-    _wait(300)
-    win.phone = tab
-    yield win
-    win.close()
-    win.deleteLater()
-    _wait(50)
+    return win
 
 
 def _settle(win, steady=4, most=30):
@@ -157,6 +175,18 @@ def _in_slot(win, slot):
         _settle(win)
 
 
+def _names_shown(win) -> bool:
+    """Whether a page list shows its pages' names (Standard with room) in
+    the offscreen platform's stand-in font, far wider than Windows' (run on
+    the real platform, the names are checked too)."""
+    from PySide6.QtGui import QGuiApplication
+
+    if QGuiApplication.platformName() not in ("offscreen", "minimal"):
+        return False
+    return any(bar.isVisible() and not bar.icons_only()
+               for bar in win.findChildren(QWidget, "pageBar") if hasattr(bar, "icons_only"))
+
+
 def _cut(win, *, page_list=True):
     """What shows cut, the session tree left out (see the report: it needs
     main_window.py to scroll).  *page_list* False leaves out the page list
@@ -170,8 +200,11 @@ def _cut(win, *, page_list=True):
     return cutcheck.describe(issues) if issues else ""
 
 
-@pytest.mark.parametrize("scale, theme_name", [("100%", "light"), ("125%", "dark")])
-def test_every_page_shows_whole_in_a_small_area_and_at_its_minimum(qapp, window, scale,
+@pytest.mark.parametrize("slot, theme_name", [
+    (SLOTS["100%"], "light"), (SLOTS["125%"], "dark"),
+    (HOST_SLOTS[0], "dark"), (HOST_SLOTS[1], "light"), (HOST_SLOTS[2], "dark"),
+])
+def test_every_page_shows_whole_in_a_small_area_and_at_its_minimum(qapp, window, slot,
                                                                     theme_name):
     from adbcentral.gui import theme
 
@@ -180,8 +213,10 @@ def test_every_page_shows_whole_in_a_small_area_and_at_its_minimum(qapp, window,
         for page in PAGES:
             window.phone.show_subtab(page)
             _wait(300)
-            _in_slot(window, SLOTS[scale])
-            assert not _cut(window), f"{page} at {scale}:\n{_cut(window)}"
+            _in_slot(window, slot)
+            names = not _names_shown(window)  # (see _cut: the stand-in font's names)
+            assert not _cut(window, page_list=names), (
+                f"{page} at {slot}:\n{_cut(window, page_list=names)}")
             report = embedding.minimum_report(window)
             least = QSize(report["min_width"], report["min_height"])
             window.resize(least)
@@ -241,7 +276,10 @@ def test_the_hidden_tab_row_takes_no_room(qapp):
         shown = tabs.minimumSizeHint()
         tabs.tabBar().hide()
         hidden = tabs.minimumSizeHint()
-        assert hidden.height() <= 100 + 4 and hidden.height() < shown.height()
+        # (the frame the style draws around the pages still counts: 4 px in
+        # Fusion, 6 in Windows' own style; the row is far more)
+        row = tabs.tabBar().sizeHint().height()
+        assert hidden.height() < 100 + row and hidden.height() < shown.height()
         assert hidden.width() >= 300  # (every page's width still counts)
         tabs.setCurrentWidget(tall)
         assert tabs.minimumSizeHint().height() >= 260
@@ -416,9 +454,9 @@ def test_remote_control_shows_whole_at_every_width(qapp, window):
 def _remote_control_cut(window) -> str:
     window.phone.show_subtab("controls")
     _wait(300)
-    for slot in (SLOTS["125%"], SLOTS["100%"], (1100, 600), SLOTS["125%"]):
+    for slot in (SLOTS["125%"], SLOTS["100%"], (1100, 600), SLOTS["125%"]) + HOST_SLOTS:
         _in_slot(window, slot)
-        names = slot != (1100, 600)  # (see _cut)
+        names = not _names_shown(window)  # (see _cut)
         if _cut(window, page_list=names):
             return f"{slot}: " + _cut(window, page_list=names)
         report = embedding.minimum_report(window)
@@ -446,6 +484,62 @@ def _head_unit_cut(window) -> str:
     car._add_ivi_tab()
     car.show_subtab("ivi")
     _wait(300)
-    _in_slot(window, SLOTS["125%"])
-    return _cut(window)
+    for slot in (SLOTS["125%"],) + HOST_SLOTS:
+        _in_slot(window, slot)
+        if _cut(window):
+            return f"{slot}: " + _cut(window)
+    return ""
 
+
+
+@pytest.mark.parametrize("theme_name", ["dark", "light"])
+def test_the_start_page_fits_a_hosts_area_without_scrolling(qapp, start_window, theme_name):
+    """The start page (logo, QUICK START, GETTING STARTED) ran past the bottom
+    of a host's area with a scroll bar of its own, and the host was told a
+    minimum of 375 x 98.  It now shows less as the room shrinks (GETTING
+    STARTED first, then the tagline, then the tiles' second lines), whole
+    and without a scroll bar, down to the minimum the window reports."""
+    from adbcentral.gui import theme
+
+    theme.apply_to_app(qapp, theme_name)
+    win = start_window
+    welcome = win.welcome
+    try:
+        seen = []
+        for slot in ((1600, 900),) + HOST_SLOTS:
+            _in_slot(win, slot)
+            _wait(100)
+            assert welcome.isVisible()
+            assert not welcome.verticalScrollBar().isVisible(), f"a scroll bar at {slot}"
+            assert not welcome.horizontalScrollBar().isVisible(), f"a scroll bar at {slot}"
+            assert not _cut(win), f"start page at {slot}:\n{_cut(win)}"
+            seen.append(welcome.MODES.index(welcome.mode))
+        assert seen[0] == 0  # the whole page where there is room
+        assert seen == sorted(seen) and seen[-1] > seen[0]  # less as the room shrinks
+        assert all(tile.isVisible() for tile in welcome.tiles)  # the tiles always stay
+        report = embedding.minimum_report(win)
+        least = QSize(report["min_width"], report["min_height"])
+        assert least.width() > 375 and least.height() > 98  # (the page counts now)
+        win.resize(least)
+        _settle(win)
+        assert not welcome.verticalScrollBar().isVisible()
+        assert not _cut(win), f"start page at its minimum {least}:\n{_cut(win)}"
+    finally:
+        theme.apply_to_app(qapp, "dark")
+
+
+def test_a_device_tab_gives_the_start_pages_room_back(qapp, start_window):
+    """The start page's minimum holds only while it shows."""
+    win = start_window
+    with_start = win.tabs.minimumSize()
+    assert with_start.height() > 0
+    win._add_device_tab({"name": "Pixel 8 Pro", "type": "usb", "serial": "R58M12345"},
+                        "Pixel 8 Pro")
+    _wait(100)
+    assert win.tabs.minimumSize() == QSize(0, 0)
+    win._close_tab(0)
+    _wait(100)
+    # back, the tab row now as tall as a real tab made it
+    row = win.tabs.tabBar().sizeHint().height()
+    assert win.tabs.minimumSize().width() == with_start.width()
+    assert win.tabs.minimumSize().height() == win.welcome.least_size().height() + row

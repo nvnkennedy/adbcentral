@@ -103,10 +103,22 @@ def _prewarm_gui_adb_server() -> None:
         pass
 
 
+def _plain_command(prog: str, description: str, argv) -> None:
+    """A command without options of its own: ``-h``/``--help`` prints its help
+    and anything else is refused with its usage (exit 2), before it does
+    anything (``adbcentral-shortcut --help`` remade the shortcuts and
+    ``adbcentral-docs --help`` opened the browser: they read no arguments)."""
+    parser = argparse.ArgumentParser(prog=prog, description=description)
+    parser.parse_args(sys.argv[1:] if argv is None else [str(a) for a in argv])
+
+
 def open_docs(argv=None) -> int:
     """`adbcentral-docs`: open the rendered docs, falling back to the bundled README."""
     import webbrowser
     from pathlib import Path
+
+    _plain_command("adbcentral-docs", "Open ADB Central's documentation in the browser "
+                   f"({DOCS_URL}), or the README that comes with it.", argv)
 
     try:
         if webbrowser.open(DOCS_URL):
@@ -435,6 +447,8 @@ def ensure_shortcuts(name: str = "ADB Central", force: bool = False) -> dict:
 
 def create_shortcut(argv=None) -> int:
     """`adbcentral-shortcut`: (re)create the Desktop + Start-menu shortcuts."""
+    _plain_command("adbcentral-shortcut", "Create or refresh the 'ADB Central' shortcuts "
+                   "on the Desktop and in the Start menu (Windows).", argv)
     if os.name != "nt":
         print("Shortcut creation is Windows-only.", file=sys.stderr)
         return 2
