@@ -3,6 +3,32 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.1.1
+
+### Fixed
+
+- **The start page fits the room it has**, in a program that holds ADB Central in a small
+  area too: below its full height GETTING STARTED goes first, then the tagline and the
+  footer, then the QUICK START tiles show their icon and name only (2 × 2, one row where it
+  is wide, one column where it is narrow). It no longer runs past the bottom with a scroll
+  bar of its own, and the window's minimum counts its most compact form (it reported
+  375 × 98 with no device open).
+- **Sharp inside a per-monitor V2 program**: Windows reports per-monitor V1 and V2 alike,
+  and Qt 6 reads `dpiawareness=2` as V1, so inside a V2 program ADB Central ran V1 (on its
+  own V2) and its screen mirror looked soft. A V2 program's window now gives
+  `dpiawareness=3`; a `QT_QPA_PLATFORM` the program sets is kept.
+- Every page checked whole at 1049 × 562, 930 × 522 and 704 × 379 (1920 × 1080 at 125 %,
+  1366 × 768 at 100 % and 125 %), in Windows' fonts at 100 % and 125 % and in both themes.
+- With no device open, the tab row is as tall as the commands beside it (Quick connect's
+  field lost 2 px).
+- The Phone page's dialler is as wide as its keys need in a wider font (it was capped at
+  380 px).
+- `adbcentral-shortcut --help` and `adbcentral-docs --help` print their help: they read no
+  arguments, so the first remade the shortcuts and the second opened the browser. A wrong
+  argument is refused with the usage.
+- The tests give the application's look back after each one, so none depends on the
+  tests run before it.
+
 ## 1.1.0
 
 ### New

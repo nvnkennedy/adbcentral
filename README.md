@@ -62,7 +62,7 @@ Pick whichever fits — both give you the full GUI.
 
 ### A · Windows app — no Python needed
 
-1. Download **`ADBCentral-1.1.0-win64.exe`** from the
+1. Download **`ADBCentral-1.1.1-win64.exe`** from the
    **[latest GitHub Release](https://github.com/NVNKENNEDY/adbcentral/releases/latest)**
    (also linked from the [website](https://nvnkennedy.github.io/adbcentral/)).
 2. Double-click it. The first run installs `adb` and `scrcpy` through winget, with

@@ -34,7 +34,7 @@ HTTP on `127.0.0.1`, protected by a token.
    variable `ADBCENTRAL_API_TOKEN` (so the token never appears on a command line):
 
    ```text
-   ADBCentral-1.1.0-win64.exe --embed-into <HWND> --api-port 0 --handshake-file <file>
+   ADBCentral-1.1.1-win64.exe --embed-into <HWND> --api-port 0 --handshake-file <file>
    ```
 
    With ADB Central installed in a Python (`pip install "adbcentral[gui]"`), start
@@ -52,7 +52,7 @@ HTTP on `127.0.0.1`, protected by a token.
 
    ```json
    {"api": "http://127.0.0.1:52817/v1", "port": 52817, "token": "…", "pid": 18320,
-    "version": "1.1.0", "api_version": 1, "window": 3540230, "embedded": true}
+    "version": "1.1.1", "api_version": 1, "window": 3540230, "embedded": true}
    ```
 
    If it cannot start, the file says why instead: `{"error": "there is no window 5 to go into", "pid": 18320}`.
@@ -117,7 +117,7 @@ ADB Central itself runs on PySide6, in a process of its own. In a program whose
 Python has no PySide6 (a PyQt5 program, say), the widget starts the executable that
 ADB Central's Windows wheel carries, so nothing needs to be installed for it. Elsewhere,
 point the widget at the standalone app:
-`ADBCentralWidget(exe=r"C:\Tools\ADBCentral-1.1.0-win64.exe")`.
+`ADBCentralWidget(exe=r"C:\Tools\ADBCentral-1.1.1-win64.exe")`.
 
 [`examples/embed_in_qt.py`](examples/embed_in_qt.py) is a complete program with its
 own toolbar above an embedded ADB Central: `python examples/embed_in_qt.py`, or add
@@ -179,7 +179,7 @@ Shown += async (_, _) =>
 {
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     var handshake = Path.Combine(Path.GetTempPath(), $"tadb-{Guid.NewGuid()}.json");
-    var start = new ProcessStartInfo(@"C:\Tools\ADBCentral-1.1.0-win64.exe",
+    var start = new ProcessStartInfo(@"C:\Tools\ADBCentral-1.1.1-win64.exe",
         $"--embed-into {area.Handle} --api-port 0 --handshake-file \"{handshake}\" --hide menubar")
         { UseShellExecute = false };
     start.Environment["ADBCENTRAL_API_TOKEN"] = token;
@@ -231,7 +231,7 @@ Create a child window as the area, and start ADB Central with its handle:
 HWND area = CreateWindowExW(0, L"STATIC", nullptr, WS_CHILD | WS_VISIBLE,
                             0, 40, width, height - 40, hMainWnd, nullptr, hInst, nullptr);
 SetEnvironmentVariableW(L"ADBCENTRAL_API_TOKEN", token.c_str());
-std::wstring cmd = L"\"C:\\Tools\\ADBCentral-1.1.0-win64.exe\" --embed-into "
+std::wstring cmd = L"\"C:\\Tools\\ADBCentral-1.1.1-win64.exe\" --embed-into "
     + std::to_wstring((UINT_PTR)area) + L" --api-port 0 --handshake-file \"" + handshake + L"\"";
 CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
 SetEnvironmentVariableW(L"ADBCENTRAL_API_TOKEN", nullptr);
@@ -406,7 +406,7 @@ result = central.apply_settings({"term_font_size": 14, "theme": "light"})
 **The schema** (`GET /v1/settings/schema`):
 
 ```json
-{"schema_version": 1, "tool": "ADB Central", "tool_version": "1.1.0",
+{"schema_version": 1, "tool": "ADB Central", "tool_version": "1.1.1",
  "sections": [
   {"key": "appearance", "title": "Appearance", "help": "Terminals and the Android shell.",
    "fields": [
@@ -613,7 +613,10 @@ PySide6 the executable of the Windows wheel is started (see
   quits.
 - **Size and DPI.** ADB Central fills the area and follows it, and takes the DPI
   awareness of your window, so it is sized right whether or not your program is
-  per-monitor aware.
+  per-monitor aware. A per-monitor V2 program (Qt 6's default) gets V2, which Qt 6
+  calls `windows:dpiawareness=3` (before 1.1.1 it got `2`, V1 in Qt 6, and the screen
+  mirror looked soft only inside your program). To choose yourself, start ADB Central
+  with `QT_QPA_PLATFORM` set, for example `windows:dpiawareness=3`; it is kept.
 - **Give it room.** ADB Central's window has a minimum size, which depends on the page
   it shows. In an area smaller than that, its window stays at its minimum and the
   part outside the area is cut off. `GET /v1/ui` has the minimum, and the `min_size`
@@ -632,7 +635,11 @@ PySide6 the executable of the Windows wheel is started (see
   597 × 368 of its own pixels; one that works at 1.0 needs 747 × 460.
   `ADBCentralWidget(follow_minimum=True)` does this for a Qt program. On a 1366 × 768
   screen at 125 %, an area of 718 × 386 holds every page with the menu bar hidden; with
-  it, Remote Control needs 397 px of height.
+  it, Remote Control needs 397 px of height. Areas of 1049 × 562, 930 × 522 and
+  704 × 379 (1920 × 1080 at 125 %, 1366 × 768 at 100 % and 125 %) show every page whole.
+  The start page (no device open) shows less as the room shrinks: Getting started
+  goes first, then the tagline, then the tiles' second lines, with no scroll bar; its
+  most compact form is part of the minimum.
 - **Several at once.** Each area can hold its own ADB Central, and the normal ADB Central
   window can run beside them. They share the adb server and `~/.adbcentral`.
 - **Updates.** Inside your program, ADB Central does not restart itself after an update.
