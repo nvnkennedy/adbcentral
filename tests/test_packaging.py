@@ -98,6 +98,9 @@ def test_the_current_version_has_release_notes():
     assert "\n### " not in notes and notes.startswith("## ")
     assert f"ADBCentral-{adbcentral.__version__}-win64.exe" in notes
     assert f"releases/download/v{adbcentral.__version__}/adbcentral-{adbcentral.__version__}-py3" in notes
+    # PyPI one click away, with what to type
+    assert f"https://pypi.org/project/adbcentral/{adbcentral.__version__}/" in notes
+    assert f'pip install "adbcentral[gui]=={adbcentral.__version__}"' in notes
     _body, previous = rn.changelog_section(rn.CHANGELOG.read_text(encoding="utf-8"),
                                            adbcentral.__version__)
     if previous:

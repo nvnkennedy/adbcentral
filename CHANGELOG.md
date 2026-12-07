@@ -3,6 +3,33 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.1.2
+
+### Changed
+
+- **Connect a device, Save a target, Pair a device and Discover Wi-Fi devices look like
+  desktop dialogs**: a title and one line on what each is for, the fields in one aligned
+  form, and at the bottom right the action (Connect, Save, Pair) as the default button
+  with Cancel beside it at one size: Enter is the action wherever the focus is, Esc is
+  Cancel. Cancel was bare text beside a filled Connect, and with the focus in a field
+  Enter could press Refresh or Scan instead.
+- **Connect a device** is as tall as the page shown (the Network page's two fields sat
+  over an empty area as tall as the device lists), its Remote page lists that PC's devices
+  with Scan under them as the USB page does, and Share this PC's devices comes last with
+  what it is for.
+- **Save a target** shows only the fields of the chosen connection (all three showed, two
+  greyed, their placeholders reading like values).
+- **Pair a device** is one dialog with the pairing address and the 6-digit code, which
+  says what is wrong (it was two text prompts in a row). **Discover Wi-Fi devices** lists
+  every device it found, ready or waiting to be paired, with Connect or Pair for the one
+  picked (it was a Yes / No box naming only the first); Pair from there fills in the
+  address.
+- **Spin boxes** have real up / down buttons with arrows (the theme drew two empty boxes);
+  port fields are typed, without them. **Checkboxes** have an edge you can see in both
+  themes (7:1 on the dark field, 6:1 on the light one; it was 3.5:1 and 4.2:1), and a
+  dialog's buttons an edge on its footer.
+- The README links PyPI at the top.
+
 ## 1.1.1
 
 ### Fixed

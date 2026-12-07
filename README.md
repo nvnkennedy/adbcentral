@@ -7,11 +7,12 @@
   CLI, and a desktop GUI. Built for Android Automotive / IVI head units and
   regular phones alike.**
 
+  [![PyPI](https://img.shields.io/pypi/v/adbcentral.svg?label=PyPI)](https://pypi.org/project/adbcentral/)
   [![Release](https://img.shields.io/github/v/release/NVNKENNEDY/adbcentral.svg)](https://github.com/NVNKENNEDY/adbcentral/releases/latest)
   [![Python](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/)
   [![License: GPL v3](https://img.shields.io/badge/license-GPL%20v3-blue.svg)](https://github.com/NVNKENNEDY/adbcentral/blob/main/LICENSE)
 
-  **[🌐 Website](https://nvnkennedy.github.io/adbcentral/) · [⤓ Download for Windows](https://github.com/NVNKENNEDY/adbcentral/releases/latest) · [💬 Discussions](https://github.com/NVNKENNEDY/adbcentral/discussions)**
+  **[📦 PyPI](https://pypi.org/project/adbcentral/) · [🌐 Website](https://nvnkennedy.github.io/adbcentral/) · [⤓ Download for Windows](https://github.com/NVNKENNEDY/adbcentral/releases/latest) · [💬 Discussions](https://github.com/NVNKENNEDY/adbcentral/discussions)**
 </div>
 
 ---
@@ -62,7 +63,7 @@ Pick whichever fits — both give you the full GUI.
 
 ### A · Windows app — no Python needed
 
-1. Download **`ADBCentral-1.1.1-win64.exe`** from the
+1. Download **`ADBCentral-1.1.2-win64.exe`** from the
    **[latest GitHub Release](https://github.com/NVNKENNEDY/adbcentral/releases/latest)**
    (also linked from the [website](https://nvnkennedy.github.io/adbcentral/)).
 2. Double-click it. The first run installs `adb` and `scrcpy` through winget, with

@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG = ROOT / "CHANGELOG.md"
 INIT = ROOT / "adbcentral" / "__init__.py"
 REPO = "https://github.com/NVNKENNEDY/adbcentral"
+PYPI = "https://pypi.org/project/adbcentral"
 
 _HEADING = re.compile(r"(?m)^## +v?(\d+\.\d+\.\d+)\s*$")
 
@@ -67,8 +68,10 @@ def release_notes(version: str, text: str | None = None) -> str:
         "",
         "## Install",
         "",
+        # PyPI one click away (1.1.2): the page, and what to type
+        f"- **PyPI:** {PYPI}/{version}/ : `pip install \"adbcentral[gui]=={version}\"`",
         f"- **Windows app:** download `ADBCentral-{version}-win64.exe` below and run it.",
-        f"- **pip:** `pip install {REPO}/releases/download/v{version}/adbcentral-{version}-py3-none-any.whl`",
+        f"- **The wheel from here:** `pip install {REPO}/releases/download/v{version}/adbcentral-{version}-py3-none-any.whl`",
     ]
     if previous:
         lines += ["", f"**Full changes:** {REPO}/compare/v{previous}...v{version}"]
