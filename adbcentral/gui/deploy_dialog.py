@@ -8,7 +8,7 @@ import threading
 
 from PySide6.QtCore import QSize, Qt, QThread, Signal
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QPlainTextEdit,
-                               QLineEdit, QCheckBox, QSpinBox, QPushButton, QLabel, QMenu,
+                               QLineEdit, QCheckBox, QPushButton, QLabel, QMenu,
                                QMessageBox, QToolButton, QWidget)
 
 from . import settings as settings_mod
@@ -163,9 +163,9 @@ class DeployDialog(QDialog):
         port_row = QHBoxLayout()
         port_row.setContentsMargins(0, 0, 0, 0)
         port_row.setSpacing(12)
-        self.port = QSpinBox()
-        self.port.setRange(1, 65535)
-        self.port.setValue(5037)
+        from .dialog_parts import port_box
+
+        self.port = port_box(5037)  # (a typed port: no spin buttons)
         self.port.setFixedWidth(90)
         self.chk_update = QCheckBox("Update adbcentral on each host first")
         self.chk_update.setChecked(True)

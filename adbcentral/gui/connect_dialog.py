@@ -16,8 +16,8 @@ import os
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
-                               QLineEdit, QMessageBox, QSpinBox, QPushButton, QListWidget,
-                               QListWidgetItem, QStackedWidget, QDialogButtonBox, QSizePolicy,
+                               QLineEdit, QMessageBox, QPushButton, QListWidget,
+                               QListWidgetItem, QSizePolicy,
                                QWidget, QCheckBox, QFrame)
 
 from ..config import format_host_port
@@ -29,6 +29,7 @@ from ..config import parse_host_port as _split_host_port
 from ..scrcpy import TUNNEL_PORT_FIREWALL_RANGE
 from . import settings as settings_mod
 from .adb_path import gui_adb_path
+from . import dialog_parts as parts
 from .icons import icon
 from .qtutil import disconnect_signals, park_thread, thread_running
 
@@ -226,6 +227,52 @@ class _ServeThread(QThread):
                 self.server_up = False
 
 
+class PageStack(QWidget):
+    """Pages, one shown at a time, as tall as the page shown.  A
+    QStackedWidget is as tall as its tallest page whatever their size
+    policies, and the layout around it kept that height cached: the Network
+    page's two fields sat over an empty area as tall as the device lists.
+    Here the other pages are hidden, which a layout leaves out."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._pages = []
+        self._current = -1
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+
+    def addWidget(self, page):  # noqa: N802 (QStackedWidget's name)
+        self._pages.append(page)
+        self.layout().addWidget(page, 1)
+        if self._current < 0:
+            self._current = 0
+        page.setVisible(len(self._pages) - 1 == self._current)
+        return len(self._pages) - 1
+
+    def count(self) -> int:
+        return len(self._pages)
+
+    def widget(self, index):
+        return self._pages[index] if 0 <= index < len(self._pages) else None
+
+    def currentIndex(self) -> int:  # noqa: N802 (QStackedWidget's name)
+        return self._current
+
+    def currentWidget(self):  # noqa: N802 (QStackedWidget's name)
+        return self.widget(self._current)
+
+    def setCurrentIndex(self, index: int) -> None:  # noqa: N802 (QStackedWidget's name)
+        if not 0 <= index < len(self._pages):
+            return
+        self._current = index
+        for i, page in enumerate(self._pages):
+            if i != index:
+                page.hide()
+        self._pages[index].show()
+        self.updateGeometry()
+
+
 class ConnectDialog(QDialog):
     def __init__(self, parent=None, *, devices=None, device_feed=None):
         """*devices*: this PC's devices as known now, listed at once on the
@@ -234,8 +281,7 @@ class ConnectDialog(QDialog):
         follows while the dialog is open.  Without them the page shows what
         a scan finds, and Refresh scans again."""
         super().__init__(parent)
-        self.setWindowTitle("Connect to a device")
-        self.resize(560, 520)
+        self.setWindowTitle("Connect a device")
         self._feed = device_feed
         self._feed_reports = 0      # lists the feed has delivered
         self._usb_since = 0         # ... when the USB scan running started
@@ -255,61 +301,66 @@ class ConnectDialog(QDialog):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         lay = QVBoxLayout()
-        lay.setContentsMargins(16, 16, 16, 12)
-        lay.setSpacing(12)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(14)
         root.addLayout(lay, 1)
+        self.head = parts.header(
+            "Connect a device",
+            "Choose how the device is connected. ADB Central connects to it, and can "
+            "keep it as a saved target for the next time.", "plug", "green")
+        lay.addWidget(self.head)
 
-        top = _form_layout()
+        top = parts.form()
         self.mode = QComboBox()
         for (glyph, tone), label in zip(
             TRANSPORT_ICONS,
             (
-                "USB — device plugged into this PC",
-                "Network — device reachable by IP (Wi-Fi/Ethernet)",
-                "Remote — device on ANOTHER PC's adb server",
+                "USB: plugged into this PC",
+                "Network: reachable by its IP address (Wi-Fi, Ethernet)",
+                "Remote: plugged into another PC (its adb server)",
             ),
         ):
             self.mode.addItem(icon(glyph, tone), label)
+        parts.choice_box(self.mode)
         self.mode.currentIndexChanged.connect(self._on_mode)
-        top.addRow("How is it connected?", self.mode)
+        top.addRow("Connection", self.mode)
         lay.addLayout(top)
+        self._top_form = top
 
-        self.stack = QStackedWidget()
+        self.stack = PageStack()
         self.stack.addWidget(self._usb_page())
         self.stack.addWidget(self._net_page())
         self.stack.addWidget(self._remote_page())
         lay.addWidget(self.stack, 1)
 
-        save = QHBoxLayout()
-        save.setSpacing(8)
-        self.save_chk = QCheckBox("Save this target")
+        save = parts.form()
+        self.save_chk = QCheckBox("Save as target")
         self.save_chk.setChecked(True)
         self.save_chk.setToolTip(
-            "Saved targets appear in the sidebar — double-click to reconnect any time."
+            "Saved targets are listed in Sessions: a double-click connects again."
         )
         self.save_name = QLineEdit()
-        self.save_name.setPlaceholderText("name (auto)")
+        self.save_name.setPlaceholderText("a name (made from the address)")
         self.save_name.textEdited.connect(lambda *_: setattr(self, "_name_locked", True))
-        save.addWidget(self.save_chk)
-        save.addWidget(QLabel("as"))
-        save.addWidget(self.save_name, 1)
+        self.save_chk.toggled.connect(self.save_name.setEnabled)
+        # in the fields' column, under them: its box at their left edge
+        keep = QHBoxLayout()
+        keep.setSpacing(12)
+        keep.addWidget(self.save_chk)
+        keep.addWidget(self.save_name, 1)
+        save.addRow(QLabel(""), keep)
         lay.addLayout(save)
+        self._save_form = save
 
         footer = _dialog_footer(root)
-        footer.addStretch(1)
-        btns = QDialogButtonBox()
-        self.connect_btn = btns.addButton("Connect", QDialogButtonBox.AcceptRole)
-        self.connect_btn.setProperty("role", "ok")
-        self.connect_btn.setIcon(icon("plug", "on-accent"))
-        self.connect_btn.setDefault(True)
-        cancel = btns.addButton(QDialogButtonBox.Cancel)
-        cancel.setProperty("role", "ghost")
-        cancel.setIcon(icon("x"))
+        btns, self.connect_btn, self.cancel_btn = parts.buttons(footer, "Connect", glyph="plug")
         btns.accepted.connect(self._accept)
         btns.rejected.connect(self.reject)
-        footer.addWidget(btns)
+        parts.align_labels(top, self._net_form, self._rem_form, save)
+        self.setMinimumWidth(560)
 
         self._on_mode(0)
+        parts.enter_presses(self, self.connect_btn)
         if devices is not None:
             self._show_usb(list(devices))
         if device_feed is not None:
@@ -322,48 +373,57 @@ class ConnectDialog(QDialog):
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
-        v.addWidget(QLabel("Devices plugged into this PC"))
+        title = QLabel("Devices on this PC")
+        title.setObjectName("dialogSection")
+        v.addWidget(title)
         self.usb_list = QListWidget()
+        self.usb_list.setMinimumHeight(120)
         self.usb_list.currentItemChanged.connect(self._usb_picked)
         self.usb_list.itemDoubleClicked.connect(lambda _: self._accept())
         v.addWidget(_list_card(self.usb_list), 1)
         row = QHBoxLayout()
         row.setSpacing(8)
         r = QPushButton("Refresh")
-        r.setProperty("role", "ghost")
         r.setIcon(icon("refresh", "green"))
         r.clicked.connect(self._scan_usb)
+        parts.even_widths(r)
         self.usb_status = _StatusLine()
         row.addWidget(r)
         row.addWidget(self.usb_status, 1)
         v.addLayout(row)
         v.addWidget(
-            _muted("No device? Enable USB debugging on the phone. Pick none to use the only device.")
+            _muted("A device not listed: turn on USB debugging on it (Developer options). "
+                   "With none picked, the only device is used.")
         )
         return w
 
     def _net_page(self):
         w = QWidget()
-        f = _form_layout(w)
+        page = QVBoxLayout(w)
+        page.setContentsMargins(0, 0, 0, 0)
+        page.setSpacing(8)
+        f = parts.form()
+        page.addLayout(f)
+        self._net_form = f
         self.net_host = QComboBox()
         self.net_host.setEditable(True)
+        parts.choice_box(self.net_host)
         self.net_host.addItems(settings_mod.get("recent_network_hosts") or [])
         self.net_host.setCurrentText("")
-        self.net_host.lineEdit().setPlaceholderText("192.168.1.50  or  my-headunit.local")
+        self.net_host.lineEdit().setPlaceholderText("IP address or name: 192.168.1.50")
         self.net_host.editTextChanged.connect(lambda *_: self._autoname())
-        self.net_port = QSpinBox()
-        self.net_port.setRange(1, 65535)
-        self.net_port.setValue(5555)
+        self.net_port = parts.port_box(5555)
         self.net_port.valueChanged.connect(lambda *_: self._autoname())
-        f.addRow("Device IP / hostname", self.net_host)
+        f.addRow("Address", self.net_host)
         f.addRow("Port", self.net_port)
         f.addRow(
             "",
             _muted(
-                "Enable wireless first: on the device (over USB once)\n"
-                "run  adb tcpip 5555  — or use Android 11+ Wireless debugging."
+                "Wireless adb has to be on: Wireless debugging (Android 11 and later), "
+                "or once over USB: adb\u00a0tcpip\u00a05555."
             ),
         )
+        page.addStretch(1)
         return w
 
     def _remote_page(self):
@@ -371,30 +431,52 @@ class ConnectDialog(QDialog):
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
-        f = _form_layout()
+        f = parts.form()
+        self._rem_form = f
         self.rem_host = QComboBox()
         self.rem_host.setEditable(True)
+        parts.choice_box(self.rem_host)
         self.rem_host.addItems(settings_mod.get("recent_remote_hosts") or [])
         self.rem_host.setCurrentText("")
-        self.rem_host.lineEdit().setPlaceholderText("192.168.1.20  or  rdp-pc.corp.local")
+        self.rem_host.lineEdit().setPlaceholderText("that PC's IP address or name")
         self.rem_host.editTextChanged.connect(lambda *_: self._autoname())
-        self.rem_port = QSpinBox()
-        self.rem_port.setRange(1, 65535)
-        self.rem_port.setValue(5037)
+        self.rem_port = parts.port_box(5037)
         self.rem_port.valueChanged.connect(lambda *_: self._autoname())
-        f.addRow("That PC's IP / hostname", self.rem_host)
+        f.addRow("PC address", self.rem_host)
         f.addRow("adb server port", self.rem_port)
         v.addLayout(f)
-        v.addWidget(
-            _muted("Hostnames work — they're resolved automatically for the mirror tunnel.")
-        )
+
+        # the devices that PC has: as on the USB page, the list and under it
+        # what scans it again
+        title = QLabel("Devices on that PC")
+        title.setObjectName("dialogSection")
+        v.addWidget(title)
+        self.rem_list = QListWidget()
+        self.rem_list.setMinimumHeight(96)
+        self.rem_list.currentItemChanged.connect(lambda *_: self._autoname())
+        self.rem_list.itemDoubleClicked.connect(lambda _: self._accept())
+        v.addWidget(_list_card(self.rem_list), 1)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        scan = QPushButton("Scan")
+        scan.setIcon(icon("search", "accent"))
+        scan.setToolTip("List the devices that PC's adb server has")
+        scan.clicked.connect(self._scan_remote)
+        parts.even_widths(scan)
+        self.rem_status = _StatusLine()
+        row.addWidget(scan)
+        row.addWidget(self.rem_status, 1)
+        v.addLayout(row)
 
         # If you're sitting at (or RDP'd into) the PC that has the device, this
         # starts its shared adb server for you — no more typing the nodaemon
-        # command. Tick "at login" to make it permanent.
+        # command. Tick the login box to make it permanent.
+        v.addSpacing(4)
+        v.addWidget(_muted("Is the device plugged into THIS PC? Share it here, then connect "
+                           "from the other PC."))
         srv = QHBoxLayout()
-        srv.setSpacing(8)
-        self.btn_serve = QPushButton("Start shared server on THIS PC")
+        srv.setSpacing(12)
+        self.btn_serve = QPushButton("Share this PC's devices")
         self.btn_serve.setIcon(icon("server", "purple"))
         self.btn_serve.setToolTip(
             "Run this ON the machine that has the device. "
@@ -403,7 +485,7 @@ class ConnectDialog(QDialog):
             "manual 'adb -a nodaemon server start'."
         )
         self.btn_serve.clicked.connect(self._start_shared)
-        self.chk_login = QCheckBox("at login")
+        self.chk_login = QCheckBox("Also at sign-in")
         self.chk_login.setToolTip(
             "Also start it automatically every Windows login, so it never has to be done again."
         )
@@ -416,32 +498,32 @@ class ConnectDialog(QDialog):
         srv.addStretch(1)
         v.addLayout(srv)
         # What the share did.  It has a line of its own: the scan that follows
-        # a share reports on the one below, and used to replace it at once.
+        # a share reports on the list's line, and used to replace it at once.
         self.serve_status = _StatusLine()
         self.serve_status.hide()
         v.addWidget(self.serve_status)
-
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        scan = QPushButton("Scan devices there")
-        scan.setIcon(icon("search", "accent"))
-        scan.clicked.connect(self._scan_remote)
-        self.rem_status = _StatusLine()
-        row.addWidget(scan)
-        row.addWidget(self.rem_status, 1)
-        v.addLayout(row)
-        self.rem_list = QListWidget()
-        self.rem_list.currentItemChanged.connect(lambda *_: self._autoname())
-        self.rem_list.itemDoubleClicked.connect(lambda _: self._accept())
-        v.addWidget(_list_card(self.rem_list), 1)
         return w
 
     # ---- mode ----
     def _on_mode(self, idx):
         self.stack.setCurrentIndex(idx)
+        self._fit_page()
         if idx == 2 and self.rem_host.currentText().strip():
             self._scan_remote()  # auto-scan a known remote host
         self._autoname()
+
+    def _fit_page(self) -> None:
+        """The dialog as tall as the page shown needs: the Network page's two
+        fields sat over an empty area as tall as the device lists' pages."""
+        self.stack.updateGeometry()
+        layout = self.layout()
+        if layout is not None:
+            layout.invalidate()
+            layout.activate()
+        width = max(self.width(), self.minimumWidth())
+        tall = self.heightForWidth(width) if self.hasHeightForWidth() else -1
+        self.resize(width, max(tall, self.sizeHint().height() if tall < 0 else tall,
+                               self.minimumSizeHint().height()))
 
     # ---- auto name ----
     def _autoname(self):
@@ -748,3 +830,171 @@ class ConnectDialog(QDialog):
             "adb_port": port,
             "serial": it.data(Qt.UserRole) or "",
         }
+
+
+class PairDialog(QDialog):
+    """Pair a device over Wi-Fi (Android 11 and later): its pairing address
+    and the six-digit code it shows, in one dialog (it was two text prompts
+    in a row), with what is wrong said under the fields."""
+
+    def __init__(self, parent=None, address: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle("Pair a device")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        lay = QVBoxLayout()
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(14)
+        root.addLayout(lay, 1)
+        lay.addWidget(parts.header(
+            "Pair a device",
+            "Android 11 and later. On the device: Developer options › Wireless debugging › "
+            "Pair device with pairing code, then type what it shows.", "link", "purple"))
+        form = parts.form()
+        self.address = QLineEdit(address)
+        self.address.setPlaceholderText("192.168.1.50:37425")
+        self.address.setToolTip("The IP address and port under \"Wi-Fi pairing code\"")
+        self.code = QLineEdit()
+        self.code.setPlaceholderText("6 digits")
+        self.code.setMaxLength(6)
+        from PySide6.QtCore import QRegularExpression
+        from PySide6.QtGui import QRegularExpressionValidator
+
+        self.code.setValidator(QRegularExpressionValidator(QRegularExpression(r"\d{0,6}"), self))
+        form.addRow("IP address and port", self.address)
+        form.addRow("Pairing code", self.code)
+        self.error = QLabel("")
+        self.error.setObjectName("dialogError")
+        self.error.setWordWrap(True)
+        self.error.hide()
+        form.addRow("", self.error)
+        lay.addLayout(form)
+        parts.align_labels(form)
+        footer = _dialog_footer(root)
+        box, self.pair_btn, self.cancel_btn = parts.buttons(footer, "Pair", glyph="link")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        for field in (self.address, self.code):
+            field.textChanged.connect(self._changed)
+        self._changed()
+        parts.enter_presses(self, self.pair_btn)
+        self.setMinimumWidth(480)
+        (self.code if address else self.address).setFocus()
+
+    def _changed(self, *_):
+        self.error.hide()
+        self.pair_btn.setEnabled(bool(self.address.text().strip()) and len(self.code.text()) == 6)
+
+    def target(self):
+        """``(host, port)`` of the pairing address, or ``(None, None)``."""
+        host, port = _split_host_port(self.address.text().strip(), None)
+        return (host, port) if host and port is not None else (None, None)
+
+    def pairing_code(self) -> str:
+        return self.code.text().strip()
+
+    def accept(self):
+        host, _port = self.target()
+        if host is None:
+            self.error.setText("The address is the IP address and port the device shows, "
+                               "as 192.168.1.50:37425 (an IPv6 one in brackets: [fe80::1]:37425).")
+            self.error.show()
+            self.address.setFocus()
+            self.address.selectAll()
+            return
+        if len(self.pairing_code()) != 6:
+            self.error.setText("The pairing code is the 6 digits the device shows.")
+            self.error.show()
+            self.code.setFocus()
+            return
+        super().accept()
+
+
+class DiscoverDialog(QDialog):
+    """What a search for Wi-Fi devices found: the ones ready to connect and
+    the ones that need pairing first, with Connect (or Pair) for the one
+    picked.  With none found, what to turn on, and Pair a device.  (It was a
+    Yes / No message box naming only the first device.)"""
+
+    def __init__(self, parent=None, found=(), saved: bool = True):
+        super().__init__(parent)
+        self.setWindowTitle("Discover Wi-Fi devices")
+        self._choice = None
+        found = list(found or ())
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        lay = QVBoxLayout()
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(14)
+        root.addLayout(lay, 1)
+        ready = [d for d in found if d.get("service") == "connect"]
+        pairing = [d for d in found if d.get("service") == "pairing"]
+        if found:
+            lead = (f"{len(ready)} ready to connect" if ready else "None ready to connect yet")
+            if pairing:
+                lead += f", {len(pairing)} waiting to be paired"
+            lead += (". Those ready were added to Saved targets." if ready and saved else ".")
+            lay.addWidget(parts.header("Wi-Fi devices found", lead, "wifi", "teal"))
+            self.list = QListWidget()
+            self.list.setMinimumHeight(110)
+            for entry in ready + pairing:
+                needs_pair = entry.get("service") == "pairing"
+                text = f"{entry['address']}    {entry.get('name') or ''}".rstrip()
+                if needs_pair:
+                    text += "    (needs pairing)"
+                item = QListWidgetItem(icon("link" if needs_pair else "wifi",
+                                            "purple" if needs_pair else "teal"), text)
+                item.setData(Qt.UserRole, entry)
+                self.list.addItem(item)
+            self.list.setCurrentRow(0)
+            self.list.currentItemChanged.connect(self._picked)
+            self.list.itemDoubleClicked.connect(lambda _item: self.accept())
+            lay.addWidget(_list_card(self.list), 1)
+            primary = "Connect" if ready else "Pair…"
+        else:
+            self.list = None
+            lay.addWidget(parts.header(
+                "No Wi-Fi devices found",
+                "On the device, turn on Developer options › Wireless debugging, on the same "
+                "network as this PC. A device new to this PC needs pairing once.",
+                "wifi", "amber"))
+            primary = "Pair a device…"
+        footer = _dialog_footer(root)
+        box, self.action_btn, self.close_btn = parts.buttons(
+            footer, primary, cancel="Close", glyph="plug" if ready else "link")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        if self.list is not None:
+            self._picked()
+        parts.enter_presses(self, self.action_btn)
+        self.setMinimumWidth(500)
+
+    def _picked(self, *_):
+        entry = self._entry()
+        if entry is None:
+            return
+        pair = entry.get("service") == "pairing"
+        self.action_btn.setText("Pair…" if pair else "Connect")
+        self.action_btn.setIcon(icon("link" if pair else "plug", "on-accent"))
+        parts.even_widths(self.action_btn, self.close_btn)
+
+    def _entry(self):
+        if self.list is None or self.list.currentItem() is None:
+            return None
+        return self.list.currentItem().data(Qt.UserRole)
+
+    def accept(self):
+        entry = self._entry()
+        if entry is None:
+            self._choice = ("pair", None)
+        elif entry.get("service") == "pairing":
+            self._choice = ("pair", entry)
+        else:
+            self._choice = ("connect", entry)
+        super().accept()
+
+    def choice(self):
+        """``("connect", entry)``, ``("pair", entry or None)``, or None (Close)."""
+        return self._choice if self.result() == QDialog.Accepted else None

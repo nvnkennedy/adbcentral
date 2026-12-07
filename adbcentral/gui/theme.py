@@ -892,6 +892,16 @@ def stylesheet(name: str = "dark") -> str:
     dot = _image(_dot_png, c["on_accent"])
     arrow = _image(_arrow_png, c["dim"])
     close = _image(_close_png, c["dim"])
+    # a spin box's up / down buttons: chevrons, in the text's colour (and the
+    # frame's where a step is not possible: at the end of its range, disabled)
+    spin_arrows = []
+    for direction in ("up", "down"):
+        for state, colour in (("", c["text"]), (":disabled", c["frame"]), (":off", c["frame"])):
+            image = _image(partial(_arrow_png, direction=direction), colour)
+            spin_arrows.append(
+                f"QAbstractSpinBox::{direction}-arrow{state} {{ "
+                + (f"image: url({image}); " if image else "") + "width: 10px; height: 7px; }")
+    spin_arrow_rules = "\n    ".join(spin_arrows)
     # A missing PNG (no QGuiApplication, or an unwritable cache) must drop the
     # image property entirely: "image: url()" is invalid and Qt then paints its
     # own fallback arrow/cross on top of the rule.
@@ -1013,6 +1023,25 @@ def stylesheet(name: str = "dark") -> str:
     QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{
         background: {c["panel"]}; color: {c["dim"]}; border-color: {c["panel"]};
     }}
+    /* A spin box's up / down buttons, stacked in a column of their own at its
+       right edge, divided from the number by a line (with no rules, the theme
+       left two empty boxes there).  A typed number (a port) has none. */
+    QAbstractSpinBox {{ padding-right: 26px; }}
+    QAbstractSpinBox[typed="true"] {{ padding-right: 8px; }}
+    QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
+        subcontrol-origin: border; width: 20px; border: none;
+        border-left: 1px solid {c["border"]}; background: {c["button"]}; }}
+    QAbstractSpinBox::up-button {{ subcontrol-position: top right;
+        border-top-right-radius: 6px; }}
+    QAbstractSpinBox::down-button {{ subcontrol-position: bottom right;
+        border-bottom-right-radius: 6px; border-top: 1px solid {c["border"]}; }}
+    QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{
+        background: {c["button_hover"]}; }}
+    QAbstractSpinBox::up-button:pressed, QAbstractSpinBox::down-button:pressed {{
+        background: {c["sel"]}; }}
+    QAbstractSpinBox::up-button:disabled, QAbstractSpinBox::down-button:disabled {{
+        background: {c["panel"]}; }}
+    {spin_arrow_rules}
     QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right;
         border: none; width: 22px; }}
     QComboBox::down-arrow, QComboBox::down-arrow:disabled {{ {arrow_image} width: 12px;
@@ -1039,7 +1068,7 @@ def stylesheet(name: str = "dark") -> str:
         background: {c["sel"]}; color: {c["sel_text"]}; }}
     QListWidget::indicator, QTreeWidget::indicator, QTreeView::indicator,
     QListView::indicator {{
-        width: 14px; height: 14px; border: 1px solid {c["line"]};
+        width: 15px; height: 15px; border: 1px solid {c["dim"]};
         border-radius: 4px; background: {c["input"]}; margin-right: 4px;
     }}
     QListWidget::indicator:hover, QTreeWidget::indicator:hover,
@@ -1127,15 +1156,23 @@ def stylesheet(name: str = "dark") -> str:
     QTabWidget#terminalTabs::pane {{ border: none; border-radius: 0; background: {c["input"]}; }}
 
     QCheckBox {{ background: transparent; color: {c["text"]}; spacing: 6px; font-size: 9pt; }}
-    QCheckBox::indicator, QGroupBox::indicator {{ width: 15px; height: 15px;
-        border: 1px solid {c["line"]}; border-radius: 4px; background: {c["input"]}; }}
-    QCheckBox::indicator:hover {{ border-color: {c["accent_text"]}; }}
+    /* A box that reads at a glance: its edge in the secondary text's colour
+       (7:1 on the dark field, 6:1 on the light one; the line colour was 3.5:1
+       and 4.2:1, and hard to see), a filled box with a tick when ticked. */
+    QCheckBox {{ spacing: 8px; }}
+    QCheckBox::indicator, QGroupBox::indicator {{ width: 16px; height: 16px;
+        border: 1px solid {c["dim"]}; border-radius: 4px; background: {c["input"]}; }}
+    QCheckBox::indicator:hover, QGroupBox::indicator:hover {{
+        border-color: {c["accent_text"]}; background: {c["button"]}; }}
     QCheckBox::indicator:checked, QGroupBox::indicator:checked {{
         background: {c["accent"]}; border-color: {c["accent"]}; {check_image} }}
-    QCheckBox::indicator:disabled {{ border-color: {c["border"]}; }}
-    QRadioButton {{ background: transparent; color: {c["text"]}; spacing: 6px; font-size: 9pt; }}
-    QRadioButton::indicator {{ width: 15px; height: 15px;
-        border: 1px solid {c["line"]}; border-radius: 8px; background: {c["input"]}; }}
+    QCheckBox::indicator:checked:hover {{ background: {c["accent_hover"]};
+        border-color: {c["accent_hover"]}; }}
+    QCheckBox::indicator:disabled {{ border-color: {c["border"]}; background: {c["panel"]}; }}
+    QCheckBox::indicator:checked:disabled {{ background: {c["frame"]}; border-color: {c["frame"]}; }}
+    QRadioButton {{ background: transparent; color: {c["text"]}; spacing: 8px; font-size: 9pt; }}
+    QRadioButton::indicator {{ width: 16px; height: 16px;
+        border: 1px solid {c["dim"]}; border-radius: 9px; background: {c["input"]}; }}
     QRadioButton::indicator:hover {{ border-color: {c["accent_text"]}; }}
     QRadioButton::indicator:checked {{ background: {c["accent"]}; border-color: {c["accent"]};
         {dot_image} }}
@@ -1235,6 +1272,20 @@ def stylesheet(name: str = "dark") -> str:
     QLabel#cardTitle {{ color: {c["section_text"]}; font-size: 9pt; font-weight: 700; }}
     QFrame#videoWell {{ background: #000; border: 1px solid {c["border"]}; border-radius: 8px; }}
     QWidget#dialogFooter {{ background: {c["chrome"]}; border-top: 1px solid {c["border"]}; }}
+    /* A dialog's buttons read as buttons on the footer: an edge round each
+       (Cancel's fill all but vanished on the light footer), the action's in
+       its own colour; one padding less for the edge, so the height holds. */
+    QWidget#dialogFooter QPushButton {{ border: 1px solid {_mix(c["border"], c["frame"], 0.55)};
+        padding: 4px 12px; }}
+    QWidget#dialogFooter QPushButton:hover {{ border-color: {c["frame"]}; }}
+    QWidget#dialogFooter QPushButton[role="ok"] {{ border-color: {c["accent"]}; }}
+    QWidget#dialogFooter QPushButton[role="ok"]:hover {{ border-color: {c["accent_hover"]}; }}
+    QWidget#dialogFooter QPushButton:disabled {{ border-color: {c["border"]}; }}
+    QWidget#dialogHeader {{ background: transparent; }}
+    QLabel#dialogTitle {{ color: {c["text"]}; font-size: 12pt; font-weight: 700; }}
+    QLabel#dialogLead {{ color: {c["dim"]}; font-size: 9pt; }}
+    QLabel#dialogSection {{ color: {c["section_text"]}; font-size: 9pt; font-weight: 700; }}
+    QLabel#dialogError {{ color: {c["danger_text"]}; font-size: 9pt; }}
     QToolBar#ribbon {{ padding: 0 2px; spacing: 2px; border: none;
         border-bottom: 1px solid {c["border"]}; background: {c["ribbon"]}; }}
     QLabel#treeBranchTitle {{ color: {c["text"]}; font-size: 9pt; font-weight: 600;

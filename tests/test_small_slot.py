@@ -369,9 +369,11 @@ def test_a_low_page_list_shows_its_icons_and_scrolls(qapp):
 
 
 def test_the_target_dialog_fits_a_short_screen(qapp, tmp_path, monkeypatch):
-    """Its three cards are taller than 1366 x 768 at 125 % leaves: they
-    scroll and OK / Cancel stay on the screen; on a tall screen it opens as
-    tall as before, nothing to scroll."""
+    """Lower than its fields (it had three cards, 1366 x 768 at 125 % left
+    too little room), they scroll and Save / Cancel stay on the screen; on a
+    tall screen it opens as tall as its fields, nothing to scroll.  (Since
+    1.1.2 it shows only the chosen connection's fields: the remote server's,
+    the most, are squeezed here.)"""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     from adbcentral.gui import session_dialog
@@ -379,10 +381,13 @@ def test_the_target_dialog_fits_a_short_screen(qapp, tmp_path, monkeypatch):
     screen = qapp.primaryScreen().availableGeometry()
     dialog = session_dialog.SessionDialog()
     try:
+        assert dialog.height() == min(
+            dialog._body.sizeHint().height() + dialog._footer.sizeHint().height(),
+            screen.height() - 60)
+        dialog.mode.setCurrentIndex(2)  # the remote server: the most fields
         need = dialog._body.sizeHint().height() + dialog._footer.sizeHint().height()
-        assert dialog.height() == min(need, screen.height() - 60)
         assert dialog.minimumSizeHint().height() < need  # it may be lower than its fields
-        dialog.resize(dialog.width(), 300)
+        dialog.resize(dialog.width(), need - 80)
         dialog.show()
         _wait(100)
         assert dialog._scroll.verticalScrollBar().isVisible()

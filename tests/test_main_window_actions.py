@@ -524,22 +524,24 @@ def test_an_edit_that_cannot_be_saved_is_reported_plainly(window, monkeypatch):
 
 
 def test_discovered_devices_that_cannot_be_saved_can_still_be_opened(window, monkeypatch):
-    asked = []
-    monkeypatch.setattr(mw.QMessageBox, "question", staticmethod(
-        lambda *args, **_kw: asked.append(args[2]) or mw.QMessageBox.No))
+    asked, opened = [], []
+    monkeypatch.setattr(window, "_offer_discovered",
+                        lambda found, saved: asked.append((found, saved)) or ("connect", found[0]))
+    monkeypatch.setattr(window, "_open_session", lambda s, name: opened.append(s))
     monkeypatch.setattr(window.store, "remember", _unreadable)
     window._on_discovered([{"service": "connect", "address": "10.0.0.7:41555",
                             "host": "10.0.0.7", "port": 41555, "name": "adb-HU"}])
     assert "[WARNING] Could not add 10.0.0.7:41555 to Saved targets: " in window.logged[-2]
     assert window.logged[-1] == "[OK] Found 1 Wireless-debugging device(s)"
-    assert asked and "saved to the sidebar" not in asked[0]
+    assert asked and asked[0][1] is False  # (the dialog does not say they were saved)
+    assert opened == [{"name": "10.0.0.7:41555", "type": "network", "host": "10.0.0.7",
+                       "port": 41555}]
 
 
 def test_a_device_discovered_on_a_new_port_updates_its_saved_target(window, monkeypatch):
     """Wireless debugging picks a new port each time it starts, and every
     discovery saved another "IP:PORT" target."""
-    monkeypatch.setattr(mw.QMessageBox, "question",
-                        staticmethod(lambda *args, **_kw: mw.QMessageBox.No))
+    monkeypatch.setattr(window, "_offer_discovered", lambda found, saved: None)  # (Close)
     for port in (41555, 37123, 37123):
         window._on_discovered([{"service": "connect", "address": f"10.0.0.7:{port}",
                                 "host": "10.0.0.7", "port": port,

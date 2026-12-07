@@ -176,6 +176,17 @@ def _no_open_message_box(monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_k: QMessageBox.No)
     for name in ("information", "warning", "critical"):
         monkeypatch.setattr(QMessageBox, name, lambda *_a, **_k: QMessageBox.Ok)
+    # the Pair and Discover dialogs (1.1.2) are answered as Cancel / Close too
+    try:
+        from PySide6.QtWidgets import QDialog
+
+        from adbcentral.gui import connect_dialog
+    except ImportError:
+        return
+    for name in ("PairDialog", "DiscoverDialog"):
+        dialog = getattr(connect_dialog, name, None)
+        if dialog is not None:
+            monkeypatch.setattr(dialog, "exec", lambda self: QDialog.Rejected)
 
 
 @pytest.fixture(autouse=True)

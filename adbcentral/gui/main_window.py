@@ -3217,12 +3217,7 @@ class MainWindow(QMainWindow):
             self._log("[INFO] no Wireless-debugging devices found. "
                       "On the device: Settings → Developer options → "
                       "Wireless debugging (same Wi-Fi as this PC).")
-            QMessageBox.information(
-                self, "Discover Wi-Fi devices",
-                "No Android 11+ Wireless-debugging devices were found on the "
-                "LAN.\n\nOn the device, turn on Settings → Developer options → "
-                "Wireless debugging, and make sure it's on the same network as "
-                "this PC. New devices usually need Pair (with a code) once first.")
+            self._act_on_discovered(self._offer_discovered([], True))
             return
         if pairing and not connectable:
             self._log("[INFO] found only PAIRING entries — use "
@@ -3248,16 +3243,30 @@ class MainWindow(QMainWindow):
             self.refresh_sessions()
             self._log(f"[OK] Found {len(connectable)} Wireless-debugging device(s)"
                       + ("; saved to Saved targets" if saved else ""))
-            first = connectable[0]
-            if QMessageBox.question(
-                    self, "Discover Wi-Fi devices",
-                    f"Found {len(connectable)} connectable device(s). Connect to "
-                    f"{first['address']} now?"
-                    + ("\n\n(All were saved to the sidebar.)" if saved else "")
-                    ) == QMessageBox.Yes:
-                self._open_session({"name": first["address"], "type": "network",
-                                    "host": first["host"], "port": first["port"]},
-                                   first["address"])
+        self._act_on_discovered(self._offer_discovered(connectable + pairing, saved))
+
+    def _offer_discovered(self, found, saved):
+        """What the search found, with Connect (or Pair) for the one picked:
+        ``("connect", entry)``, ``("pair", entry or None)`` or None.  (It was a
+        Yes / No question naming only the first device found.)"""
+        from .connect_dialog import DiscoverDialog
+
+        dlg = DiscoverDialog(self, found, saved=saved)
+        dlg.exec()
+        choice = dlg.choice()
+        dlg.deleteLater()
+        return choice
+
+    def _act_on_discovered(self, choice) -> None:
+        if not choice:
+            return
+        what, entry = choice
+        if what == "connect" and entry:
+            self._open_session({"name": entry["address"], "type": "network",
+                                "host": entry["host"], "port": entry["port"]},
+                               entry["address"])
+        elif what == "pair":
+            self.pair_device(address=(entry or {}).get("address", ""))
 
     def broadcast_command(self):
         """Run a single adb shell command on EVERY connected device at once."""
@@ -3304,20 +3313,18 @@ class MainWindow(QMainWindow):
         else:
             self._log(f"[OK] Broadcast finished on {total} device(s)")
 
-    def pair_device(self):
-        addr, ok = QInputDialog.getText(
-            self, "Pair device (Android 11+)",
-            "Pairing address shown on the device (host:pairing_port):")
-        if not ok or not addr.strip():
-            return
-        code, ok = QInputDialog.getText(self, "Pair device (Android 11+)",
-                                        "6-digit pairing code shown on the device:")
-        if not ok or not code.strip():
-            return
-        host, port = parse_host_port(addr, None)
-        if not host or port is None:
-            self._log("[ERROR] pairing address must be host:port "
-                      "(an IPv6 address in brackets: [fe80::1]:37000)")
+    def pair_device(self, *_args, address: str = ""):
+        """Pair over Wi-Fi: the pairing address and code in one dialog, which
+        checks them (it was two text prompts in a row); *address* filled in
+        when a search found the device waiting to be paired."""
+        from .connect_dialog import PairDialog
+
+        dlg = PairDialog(self, address=address if isinstance(address, str) else "")
+        accepted = dlg.exec() == QDialog.Accepted
+        host, port = dlg.target()
+        code = dlg.pairing_code()
+        dlg.deleteLater()
+        if not accepted or not host or port is None or not code:
             return
         from ..core import ADBHandler
         from ..config import ADBConfig
@@ -3326,7 +3333,7 @@ class MainWindow(QMainWindow):
             self._log("[INFO] Pairing is already in progress.")
             return
         adb_path = gui_adb_path()
-        pair_code = code.strip()
+        pair_code = code
 
         def work():
             # `adb pair` can block for its full 30 s timeout on a wrong address.

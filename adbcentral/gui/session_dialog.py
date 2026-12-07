@@ -1,6 +1,6 @@
 """Dialog to create / edit a saved device target.
 
-Three connection modes — only the fields for the chosen mode are enabled:
+Three connection modes — only the fields for the chosen mode show:
   * USB device          — pick a serial (or leave blank for the only device)
   * Network device      — a device reachable by IP (Wi-Fi / Ethernet head unit)
   * Remote ADB server   — a device plugged into ANOTHER machine; we talk to that
@@ -10,19 +10,21 @@ Three connection modes — only the fields for the chosen mode are enabled:
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QFormLayout, QFrame, QLineEdit,
-                               QScrollArea, QSpinBox, QComboBox, QDialogButtonBox, QGroupBox,
-                               QHBoxLayout, QPushButton, QMessageBox, QWidget)
+from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QFrame, QLineEdit,
+                               QScrollArea, QComboBox, QHBoxLayout, QPushButton, QMessageBox,
+                               QWidget)
 
 from PySide6.QtCore import Qt
 
-from .connect_dialog import TRANSPORT_ICONS, _ScanThread, _dialog_footer, _form_layout, _muted
+from . import dialog_parts as parts
+from .connect_dialog import TRANSPORT_ICONS, _ScanThread, _dialog_footer, _muted
 from .icons import icon
 from .qtutil import disconnect_signals, park_thread, thread_running
 from .adb_path import gui_adb_path
 from .sessions import SessionStore, normalize_session
 
-_MODES = ["USB device", "Network device (Wi-Fi / Ethernet)", "Remote ADB server (another PC)"]
+_MODES = ["USB: plugged into this PC", "Network: reachable by its IP address (Wi-Fi, Ethernet)",
+          "Remote: plugged into another PC (its adb server)"]
 _TYPE = {0: "usb", 1: "network", 2: "remote"}
 _INDEX = {"usb": 0, "network": 1, "remote": 2}
 
@@ -30,8 +32,7 @@ _INDEX = {"usb": 0, "network": 1, "remote": 2}
 class SessionDialog(QDialog):
     def __init__(self, parent=None, existing: dict | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Device target")
-        self.resize(480, 420)
+        self.setWindowTitle("Edit target" if existing else "Save a target")
         self._adb_path = gui_adb_path()
         self._scan = None
         # The name the target had when the dialog opened (None for a new one),
@@ -46,8 +47,8 @@ class SessionDialog(QDialog):
         body = QWidget()
         body.setObjectName("dialogBody")
         lay = QVBoxLayout(body)
-        lay.setContentsMargins(16, 16, 16, 12)
-        lay.setSpacing(12)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(14)
         scroll = QScrollArea()
         scroll.setObjectName("dialogScroll")
         scroll.setFrameShape(QFrame.NoFrame)
@@ -57,91 +58,93 @@ class SessionDialog(QDialog):
         self._body, self._scroll = body, scroll
         root.addWidget(scroll, 1)
 
-        form = _form_layout()
+        lay.addWidget(parts.header(
+            "Edit target" if existing else "Save a target",
+            "A saved target is listed in Sessions: a double-click connects to it, "
+            "without typing its address again.", "plus-circle", "blue"))
+
+        # one form: the name, the connection, and only the chosen connection's
+        # fields (its rows show and hide), so every label lines up
+        form = parts.form()
+        self._form = form
         self.name = QLineEdit()
+        self.name.setPlaceholderText("Bench phone, Head unit 2…")
         self.mode = QComboBox()
         for (glyph, tone), label in zip(TRANSPORT_ICONS, _MODES):
             self.mode.addItem(icon(glyph, tone), label)
+        parts.choice_box(self.mode)
         self.mode.currentIndexChanged.connect(self._sync)
         form.addRow("Name", self.name)
         form.addRow("Connection", self.mode)
-        lay.addLayout(form)
 
         # USB
-        self.usb_box = QGroupBox("USB device")
-        uf = self._box_form(self.usb_box)
         row = QHBoxLayout()
         row.setSpacing(8)
         self.serial = QComboBox()
         self.serial.setEditable(True)
+        parts.choice_box(self.serial)
+        self.serial.setToolTip("The device's serial (blank: the only device)")
         self.btn_detect = pick = QPushButton("Detect")
-        pick.setProperty("role", "ghost")
         pick.setIcon(icon("search", "accent"))
+        pick.setToolTip("List the devices plugged into this PC")
         pick.clicked.connect(self._detect)
         row.addWidget(self.serial, 1)
         row.addWidget(pick)
-        uf.addRow("Serial", row)
-        lay.addWidget(self.usb_box)
+        form.addRow("Serial", row)
 
         # Network device
-        self.net_box = QGroupBox("Network device")
-        nf = self._box_form(self.net_box)
         self.host = QLineEdit()
-        self.host.setPlaceholderText("192.168.1.50")
-        self.port = QSpinBox()
-        self.port.setRange(1, 65535)
-        self.port.setValue(5555)
-        nf.addRow("Host / IP", self.host)
-        nf.addRow("Port", self.port)
-        lay.addWidget(self.net_box)
+        self.host.setPlaceholderText("IP address or name: 192.168.1.50")
+        self.port = parts.port_box(5555)
+        form.addRow("Address", self.host)
+        form.addRow("Port", self.port)
 
         # Remote adb server
-        self.rem_box = QGroupBox("Remote ADB server")
-        rf = self._box_form(self.rem_box)
         self.srv_host = QLineEdit()
-        self.srv_host.setPlaceholderText("192.168.1.20")
-        self.srv_port = QSpinBox()
-        self.srv_port.setRange(1, 65535)
-        self.srv_port.setValue(5037)
+        self.srv_host.setPlaceholderText("that PC's IP address or name")
+        self.srv_port = parts.port_box(5037)
         rowr = QHBoxLayout()
         rowr.setSpacing(8)
         self.rserial = QComboBox()
         self.rserial.setEditable(True)
+        parts.choice_box(self.rserial)
         self.rserial.setToolTip("Device serial on that machine (blank = only device)")
         self.btn_list = rpick = QPushButton("List")
-        rpick.setProperty("role", "ghost")
         rpick.setIcon(icon("search", "accent"))
+        rpick.setToolTip("List the devices that PC's adb server has")
         rpick.clicked.connect(self._detect_remote)
         rowr.addWidget(self.rserial, 1)
         rowr.addWidget(rpick)
-        rf.addRow("Server host / IP", self.srv_host)
-        rf.addRow("Server port", self.srv_port)
-        rf.addRow("Device serial", rowr)
-        lay.addWidget(self.rem_box)
-
-        lay.addWidget(
-            _muted("Remote server: on that machine run once →  adb -a nodaemon server start")
-        )
+        parts.even_widths(pick, rpick)
+        form.addRow("PC address", self.srv_host)
+        form.addRow("adb server port", self.srv_port)
+        form.addRow("Device serial", rowr)
+        self._remote_hint = _muted(
+            "On that PC, share its devices once: ADB Central's Share devices, "
+            "or adb -a nodaemon server start.")
+        form.addRow("", self._remote_hint)
+        lay.addLayout(form)
+        parts.align_labels(form)
+        # each connection's rows: 2 the serial; 3, 4 the network device; 5 to 7
+        # the remote server and its device (8, its hint)
+        self._rows = {0: (2,), 1: (3, 4), 2: (5, 6, 7, 8)}
+        # (kept for callers that ask which fields are in use)
+        self.usb_box, self.net_box, self.rem_box = self.serial, self.host, self.srv_host
         lay.addStretch(1)
 
         footer = _dialog_footer(root)
         self._footer = footer.parentWidget()
-        footer.addStretch(1)
-        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        btns.button(QDialogButtonBox.Ok).setProperty("role", "ok")
-        btns.button(QDialogButtonBox.Ok).setIcon(icon("check", "on-accent"))
-        btns.button(QDialogButtonBox.Cancel).setProperty("role", "ghost")
-        btns.button(QDialogButtonBox.Cancel).setIcon(icon("x"))
+        btns, self.ok_btn, self.cancel_btn = parts.buttons(footer, "Save", glyph="check")
         btns.accepted.connect(self.accept)
+        parts.enter_presses(self, self.ok_btn)
         btns.rejected.connect(self.reject)
-        footer.addWidget(btns)
 
         if existing:
             self._load(existing)
         self._sync()
-        self.setMinimumWidth(body.minimumSizeHint().width()
-                             + scroll.verticalScrollBar().sizeHint().width())
-        self.resize(self.width(), self._open_height())
+        self.setMinimumWidth(max(520, body.minimumSizeHint().width()
+                                 + scroll.verticalScrollBar().sizeHint().width()))
+        self.resize(self.minimumWidth(), self._open_height())
 
     def _open_height(self) -> int:
         """Tall enough for every field without scrolling, as before 1.1.0,
@@ -154,17 +157,6 @@ class SessionDialog(QDialog):
         if screen is not None:
             height = min(height, screen.availableGeometry().height() - 60)
         return max(height, self.minimumSizeHint().height())
-
-    @staticmethod
-    def _box_form(box):
-        """A form inside a group-box card, label column right-aligned."""
-        form = QFormLayout(box)
-        form.setContentsMargins(10, 8, 10, 10)
-        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-        form.setHorizontalSpacing(12)
-        form.setVerticalSpacing(8)
-        return form
 
     def _detect(self):
         self._scan_into(self.serial, None, 5037, quiet=True, button=self.btn_detect)
@@ -231,10 +223,18 @@ class SessionDialog(QDialog):
             self._scan = None
 
     def _sync(self, *_):
+        """Only the chosen connection's fields show (all three cards showed,
+        two of them greyed, their placeholders reading like values)."""
         m = self.mode.currentIndex()
-        self.usb_box.setEnabled(m == 0)
-        self.net_box.setEnabled(m == 1)
-        self.rem_box.setEnabled(m == 2)
+        for mode, rows in self._rows.items():
+            for row in rows:
+                self._form.setRowVisible(row, mode == m)
+        for widget, mode in ((self.serial, 0), (self.btn_detect, 0), (self.host, 1),
+                             (self.port, 1), (self.srv_host, 2), (self.srv_port, 2),
+                             (self.rserial, 2), (self.btn_list, 2)):
+            widget.setEnabled(mode == m)
+        if self.isVisible():
+            self.resize(self.width(), self._open_height())
 
     def _load(self, s):
         s = normalize_session(s)
