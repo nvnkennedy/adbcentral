@@ -17,6 +17,7 @@ calls), and :func:`retire` removes the copies once nothing starts them.
 
 from __future__ import annotations
 
+import ntpath
 import os
 import re
 import shutil
@@ -68,7 +69,7 @@ def is_old_copy(path: str) -> bool:
     pin or a shortcut that starts one is pointed at what starts ADB Central now."""
     if not path:
         return False
-    name = os.path.basename(path)
+    name = ntpath.basename(path)  # (a shortcut's target: a Windows path everywhere)
     if _STAGED.fullmatch(name):
         return True
     return name.lower() == "adbcentral.exe" and _inside(path, copies_root())

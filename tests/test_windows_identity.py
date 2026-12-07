@@ -148,6 +148,7 @@ def test_the_app_is_built_as_one_folder_never_packed():
 # ------------------------------------------------- how the GUI starts
 def test_launch_gui_runs_the_gui_in_this_python(monkeypatch, own_home):
     """No copy of the interpreter is made or started: the GUI runs here."""
+    pytest.importorskip("PySide6")
     import adbcentral.gui.app as app
 
     ran = []
@@ -170,14 +171,16 @@ def test_shortcuts_start_this_pythons_own_pythonw(monkeypatch):
     pip's adbcentral-gui.exe stub."""
     from adbcentral import bundled
 
+    folder = os.path.join(os.sep, "Python")  # (a path of this system's own kind)
+    pythonw = os.path.join(folder, "pythonw.exe")
     monkeypatch.setattr(launcher, "has_qt", lambda: True)
-    monkeypatch.setattr(cli, "windowless_python", lambda: "C:\\Python\\pythonw.exe")
-    assert cli._resolve_gui_target() == ("C:\\Python\\pythonw.exe", "-m adbcentral gui", "C:\\Python")
+    monkeypatch.setattr(cli, "windowless_python", lambda: pythonw)
+    assert cli._resolve_gui_target() == (pythonw, "-m adbcentral gui", folder)
     assert cli._resolve_gui_target(build=False) == cli._resolve_gui_target()
     # without PySide6, the bundled app through -m adbcentral.bundled (its version's)
     monkeypatch.setattr(launcher, "has_qt", lambda: False)
     monkeypatch.setattr(bundled, "available", lambda: True)
-    assert cli._resolve_gui_target() == ("C:\\Python\\pythonw.exe", "-m adbcentral.bundled", "C:\\Python")
+    assert cli._resolve_gui_target() == (pythonw, "-m adbcentral.bundled", folder)
     monkeypatch.setattr(bundled, "available", lambda: False)
     assert cli._resolve_gui_target()[1] == "-m adbcentral gui"
 
