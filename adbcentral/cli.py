@@ -50,7 +50,7 @@ import logging
 import argparse
 import subprocess
 
-from .config import ADBConfig, ScrcpyOptions, parse_host_port, user_path
+from .config import ADBConfig, ScrcpyOptions, parse_host_port
 from .core import ADBHandler
 from .devices import list_devices
 from .results import CommandResult, TransferResult, StreamResult
@@ -77,11 +77,6 @@ def _here() -> str:
 
 def _icon_path() -> str:
     return os.path.join(_here(), "assets", "icon.ico")
-
-
-def _gui_exe_path() -> str:
-    """The Windows GUI executable bundled in the wheel by scripts/release.py."""
-    return os.path.join(_here(), "bin", "adbcentral-gui.exe")
 
 
 def _prewarm_gui_adb_server() -> None:
@@ -137,73 +132,45 @@ def open_docs(argv=None) -> int:
 
 
 def _resolve_gui_target(build: bool = True):
-    """The best way to launch the GUI from a shortcut, always from the CURRENT
-    environment: the frozen exe itself (or the ``adbcentral-gui`` that started
-    it, see :func:`_started_by`), this environment's ADBCentral.exe
-    (:mod:`launcher`, with PySide6 only; *build* False takes it only when it is
-    ready, for the UI thread), the windowless ``adbcentral-gui`` launcher
-    installed next to this interpreter, else ``pythonw -m adbcentral gui``. (A
-    ``adbcentral-gui`` merely found on PATH may belong to another environment.)"""
-    if getattr(sys, "frozen", False):
-        # running the bundled one-file exe: what the user launched is the
-        # stable launcher (NOT the ephemeral _MEIPASS copy): adbcentral-gui when
-        # that started the exe from its copy, else the exe itself
-        return _started_by() or (sys.executable, "", os.path.dirname(sys.executable))
-    from . import launcher
+    """What a shortcut or a pin starts the GUI with, as ``(program, arguments,
+    folder)``, always from the CURRENT environment: in this Python with
+    PySide6, its own ``pythonw -m adbcentral gui`` (never a copy of an
+    interpreter: see :mod:`launcher`); in a Python without it, the bundled app
+    through ``pythonw -m adbcentral.bundled`` (which unpacks the installed
+    version's app); in the bundled app, the same, from the Python that
+    unpacked it; in an app started on its own (unzipped from the GitHub
+    release), that app.  (*build* is kept for callers: nothing is built.)"""
+    from . import bundled, launcher
 
-    # ADBCentral.exe runs the GUI of this Python: without PySide6 it opens nothing,
-    # and adbcentral-gui starts the wheel's executable
-    branded = launcher.gui_command(build=build) if launcher.has_qt() else None
-    if branded:
-        exe, args, folder = branded
-        return exe, subprocess.list2cmdline(args), folder
+    if getattr(sys, "frozen", False):
+        source = bundled.source_of_running_app()
+        if source:
+            pyw = source["pythonw"]
+            return pyw, "-m adbcentral.bundled", os.path.dirname(pyw)
+        return sys.executable, "", os.path.dirname(sys.executable)
+    if not launcher.has_qt() and bundled.available():
+        exe = windowless_python()
+        return exe, "-m adbcentral.bundled", os.path.dirname(exe)
     return _installed_gui_target()
 
 
 def _installed_gui_target():
-    """``adbcentral-gui`` beside this interpreter, else ``pythonw -m adbcentral
-    gui``, as ``(program, arguments, folder)``."""
-    pydir = os.path.dirname(sys.executable)
-    for base in (os.path.join(pydir, "Scripts"), pydir):
-        cand = os.path.join(base, "adbcentral-gui.exe")
-        if os.path.exists(cand):
-            return cand, "", base
+    """``pythonw -m adbcentral gui`` of this interpreter, as ``(program,
+    arguments, folder)``: Python's own program file, as it is installed (not
+    pip's ``adbcentral-gui.exe`` stub, a program file of its own)."""
     exe = windowless_python()
     return exe, "-m adbcentral gui", os.path.dirname(exe)
 
 
-# launch_gui names what started the wheel's executable here, for that exe
-_STARTED_BY = "ADBCENTRAL_GUI_STARTED_BY"
-
-
-def _started_by():
-    """``(program, arguments, folder)`` of the ``adbcentral-gui`` that started
-    this one-file exe from a pip install without PySide6, or None when the exe
-    was started as itself.
-
-    The exe then runs from a copy that the next upgrade replaces and deletes
-    (:func:`_staged_exe`): shortcuts and pins that pointed at it kept starting
-    the old version, and then nothing. What is said of another exe (the
-    variable reaches every process the app starts) does not count."""
-    try:
-        exe, target, args, folder = json.loads(os.environ.get(_STARTED_BY, ""))
-        if all(isinstance(value, str) for value in (exe, target, args, folder)) \
-                and os.path.samefile(exe, sys.executable) and os.path.isfile(target):
-            return target, args, folder
-    except (TypeError, ValueError, OSError):
-        pass
-    return None
-
-
 def _no_gui() -> str | None:
     """Why nothing starts the GUI in this Python, so a shortcut would open
-    nothing; None when it has PySide6, is the one-file exe, or (on Windows)
-    the wheel brought its executable."""
-    from . import launcher
+    nothing; None when it has PySide6, is the bundled app, or (on Windows)
+    the wheel brought the bundled app."""
+    from . import bundled, launcher
 
     if getattr(sys, "frozen", False) or launcher.has_qt():
         return None
-    if os.name == "nt" and os.path.isfile(_gui_exe_path()):
+    if bundled.available():
         return None
     return ('the GUI needs PySide6 in this Python, so a shortcut would open nothing. '
             'Install it with:  pip install "adbcentral[gui]"')
@@ -395,16 +362,25 @@ def _stale_shortcuts(existing):
 
 def _revive_shortcuts(pins) -> list:
     """Point those of the taskbar *pins* and of the Desktop and Start-menu
-    shortcuts that start a copy of the wheel's exe at what starts ADB Central
-    here (:func:`winshell.revive_shortcuts`); returns the ones changed.
+    shortcuts that start a program copy an earlier version made (a renamed
+    interpreter, a copy of the wheel's one-file exe: :mod:`launcher`) at what
+    starts ADB Central here (:func:`winshell.revive_shortcuts`), then remove
+    the copies nothing starts any more; returns the shortcuts changed.
 
     Also with shortcut upkeep turned off in Settings, when nothing else
-    rewrites them: the start that deletes the old copy left them opening
-    nothing.  No shortcut is made that is not there."""
-    from . import winshell
+    rewrites them: removing a copy left them opening nothing.  No shortcut is
+    made that is not there."""
+    from . import launcher, winshell
 
     paths = list(pins) + [path for _loc, path, _maker in _shortcut_paths()]
-    return winshell.revive_shortcuts(paths, *_resolve_gui_target(build=False))
+    changed = winshell.revive_shortcuts(paths, *_resolve_gui_target(build=False))
+    started = []
+    for path in paths:
+        info = winshell.read_shortcut(path)
+        if info and info.get("target"):
+            started.append(str(info["target"]))
+    launcher.retire(started)
+    return changed
 
 
 def ensure_shortcuts(name: str = "ADB Central", force: bool = False) -> dict:
@@ -475,88 +451,6 @@ def create_shortcut(argv=None) -> int:
     )
 
 
-def _same_bytes(a: str, b: str) -> bool:
-    """Whether the files *a* and *b* hold the same bytes (False when either
-    can't be read)."""
-    try:
-        if os.path.getsize(a) != os.path.getsize(b):
-            return False
-        with open(a, "rb") as fa, open(b, "rb") as fb:
-            while True:
-                x, y = fa.read(1 << 20), fb.read(1 << 20)
-                if x != y:
-                    return False
-                if not x:
-                    return True
-    except OSError:
-        return False
-
-
-def _staged_exe(src: str) -> str:
-    """Return a COPY of the bundled exe to actually run.
-
-    A running .exe is locked by Windows, so running the installed one in place
-    would make ``pip install --upgrade`` fail to replace it. The copy lives in
-    ``~/.adbcentral/gui``, which is this user's own: it used to go to the temp
-    folder, where on some machines another account can leave a file under its
-    name. A copy is run again only while it is the packaged exe byte for byte
-    (a damaged one of the right size was kept for good). The name includes the
-    version and size, so a new build lands in a new file instead of clashing
-    with a copy that may still be running. The copies of earlier builds (tens
-    of MB each) are deleted, except one that is still running."""
-    import shutil
-
-    try:
-        from . import __version__ as ver
-    except Exception:
-        ver = "x"
-    try:
-        dst = user_path("gui", f"adbcentral-gui-{ver}-{os.path.getsize(src)}.exe")
-        if not _same_bytes(src, dst):
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            new = f"{dst}.{os.getpid()}.new"  # the name that is run never holds half a copy
-            try:
-                shutil.copy2(src, new)
-                try:
-                    os.replace(new, dst)
-                except OSError:
-                    if not _same_bytes(src, dst):  # not the copy another start just made and runs
-                        raise
-            finally:
-                try:
-                    os.remove(new)
-                except OSError:
-                    pass
-    except Exception:
-        return src  # fall back to running in place
-    _remove_stale_staged_exes(dst)
-    return dst
-
-
-def _remove_stale_staged_exes(keep: str) -> None:
-    """Delete the copies :func:`_staged_exe` made of other builds (and those
-    it never finished), in their folder and in the temp folder, where they
-    went up to 3.1.0. Best effort: a copy that is still running is locked, and
-    stays until next time."""
-    import re
-    import tempfile
-
-    pattern = re.compile(r"adbcentral-gui-[^-]+-\d+\.exe(\.\d+\.new)?", re.IGNORECASE)
-    for folder in dict.fromkeys((os.path.dirname(keep), tempfile.gettempdir())):
-        try:
-            names = os.listdir(folder)
-        except OSError:
-            continue
-        for name in names:
-            path = os.path.join(folder, name)
-            if not pattern.fullmatch(name) or os.path.normcase(path) == os.path.normcase(keep):
-                continue
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-
-
 def _gui_arguments(args) -> list:
     """The embedding options of `adbcentral gui`, as the GUI reads them."""
     out = []
@@ -568,40 +462,41 @@ def _gui_arguments(args) -> list:
         out += ["--handshake-file", args.handshake]
     if getattr(args, "hide", None):
         out += ["--hide", ",".join(args.hide)]
+    if getattr(args, "layout", None):
+        out += ["--layout", args.layout]
+    if getattr(args, "theme", None):
+        out += ["--theme", args.theme]
     return out
 
 
 def launch_gui(argv=None) -> int:
     """`adbcentral-gui`: launch the PySide6 app.
 
-    Runs the GUI from the installed Python package when PySide6 is available, so
-    a pip upgrade always takes effect on the next launch.
-    On Windows it runs as ADBCentral.exe, a copy of this Python's pythonw.exe
-    that Task Manager and the taskbar know as ADB Central (:mod:`launcher`).
-    Without PySide6 (e.g. a Python with no PySide6 wheel) it starts the Windows
-    executable bundled in the wheel, from a copy so upgrades never block."""
+    Runs the GUI from the installed Python package, in this process, when
+    PySide6 is available, so a pip upgrade always takes effect on the next
+    launch.  Without PySide6 (a Python with no PySide6 wheel) it starts the
+    Windows app bundled in the wheel, unpacked once per version
+    (:mod:`bundled`)."""
     args = list(argv) if argv is not None else sys.argv[1:]
     try:
         import PySide6  # noqa: F401
     except ImportError:
-        exe = _gui_exe_path()
-        if os.name == "nt" and os.path.isfile(exe):
-            staged = _staged_exe(exe)
-            # its shortcuts and pins start what starts it here, not the copy (_started_by)
-            env = dict(os.environ)
-            env[_STARTED_BY] = json.dumps([staged] + list(_installed_gui_target()))
-            return subprocess.call([staged] + args, env=env)
+        from . import bundled
+
+        exe = bundled.ensure_app() if bundled.available() else None
+        if exe:
+            try:
+                return bundled.run_app(exe, args)
+            except OSError as exc:
+                bundled.note_not_started(exe, exc)
+                print(f"The bundled ADB Central app could not be started: {exc}", file=sys.stderr)
+                return 1
         print(
-            "The GUI needs PySide6 (or, on Windows, the executable bundled in the wheel). "
+            "The GUI needs PySide6 (or, on Windows, the app bundled in the wheel). "
             'Install it with:  pip install "adbcentral[gui]".',
             file=sys.stderr,
         )
         return 1
-    from . import launcher
-
-    code = launcher.relaunch(args)
-    if code is not None:
-        return code  # it runs as ADBCentral.exe, which starts its own adb server
     _prewarm_gui_adb_server()
     # Any other ImportError inside the GUI is a real bug: let it surface with
     # its traceback instead of being mislabelled as "PySide6 missing".

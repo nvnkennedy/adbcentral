@@ -122,42 +122,29 @@ def _channels(colour):
 # --------------------------------------------------------------------------- #
 # the theme set
 # --------------------------------------------------------------------------- #
-THEME_SET = (
-    ("dark", "Graphite"), ("light", "Porcelain"),
-    ("ocean-dark", "Ocean"), ("ocean-light", "Sky"),
-    ("dusk-dark", "Dusk"), ("dusk-light", "Lavender"),
-    ("evergreen-dark", "Evergreen"), ("evergreen-light", "Meadow"),
-    ("mono-dark", "Black"), ("mono-light", "White"),
-    ("slate-dark", "Slate"), ("slate-light", "Mist"),
-    ("night-dark", "Night"), ("night-light", "Paper"),
-    ("mocha-dark", "Mocha"), ("mocha-light", "Latte"),
-    ("contrast-dark", "High contrast"), ("contrast-light", "High contrast light"),
-)
-# The one pair meant to go past the comfortable text contrast band: for bright
-# rooms, projectors and weak eyes, as readable as a theme can be.
-HIGH_CONTRAST = ("contrast-dark", "contrast-light")
+THEME_SET = (("dark", "Black"), ("light", "White"))
+_FAMILIES = ("ocean", "dusk", "evergreen", "mono", "slate", "night", "mocha", "contrast")
+# Removed themes, opened as the theme of their kind: the old retired six, and the
+# sixteen 1.2.0 removed (the user asked for two, brighter and more vivid).
 RETIRED = {
     "forest-dark": "dark", "forest-light": "light",
     "plum-dark": "dark", "plum-light": "light",
     "teal-dark": "dark", "teal-light": "light",
+    **{f"{family}-dark": "dark" for family in _FAMILIES},
+    **{f"{family}-light": "light" for family in _FAMILIES},
 }
 
 
-def test_theme_set_is_nine_dark_light_pairs_in_order():
+def test_the_themes_are_black_and_white():
     from adbcentral.gui import theme
 
-    assert theme.theme_names() == tuple(key for key, _label in THEME_SET)
-    for index, (key, label) in enumerate(THEME_SET):
-        assert theme.theme_label(key) == label
-        assert theme.theme_description(key)
-        # each dark theme is directly followed by its light pair
-        pair = THEME_SET[index + 1 if index % 2 == 0 else index - 1][0]
-        assert theme.counterpart(key) == pair
-        assert theme.is_light(key) == (index % 2 == 1)
+    assert theme.theme_names() == ("dark", "light")
+    for key, label in THEME_SET:
+        assert theme.theme_label(key) == label and theme.theme_description(key)
+    assert theme.counterpart("dark") == "light" and theme.counterpart("light") == "dark"
+    assert not theme.is_light("dark") and theme.is_light("light")
     for gone in RETIRED:
         assert gone not in theme.THEMES and gone not in theme.theme_names()
-    labels = [label for _key, label in THEME_SET]
-    assert not {"Plum", "Rose", "Forest", "Sage", "Deep teal", "Mint"} & set(labels)
 
 
 def test_every_palette_defines_every_token():
@@ -174,111 +161,65 @@ def test_every_palette_defines_every_token():
             assert re.fullmatch(r"#[0-9a-f]{6}", colour), (name, token, colour)
 
 
-def test_every_palette_is_easy_on_the_eyes():
-    """No pure black or white surface, body text in a comfortable contrast band
-    (brighter halates on dark pages, dimmer strains on light ones), and no
-    light slab of a primary button glaring out of a dark theme."""
+def test_both_themes_are_bright_and_vivid(qapp):
+    """Asked for (1.2.0): brighter text, much more vibrant, and Black black and
+    White white. Text far above the old 9-13:1 band, second lines nearly as
+    bright, saturated accents and hues; bars, cards and fields a step off the page."""
+    import colorsys
+
     from adbcentral.gui import theme
 
     for name in theme.theme_names():
         c = theme.THEMES[name]
-        light = theme.is_light(name)
-        for surface in ("chrome", "win", "panel", "raised", "input", "button"):
-            assert c[surface] not in ("#000000", "#ffffff"), (name, surface)
-        low, high = (10, 14) if light else (9, 13)
-        if name in HIGH_CONTRAST:
-            low, high = 15, 21
-        assert low <= _contrast(c["text"], c["win"]) <= high, (name, _contrast(c["text"], c["win"]))
+        for surface in ("chrome", "panel", "input", "button"):
+            assert _contrast(c[surface], c["win"]) >= 1.03, (name, surface)  # the layers read
+        assert _contrast(c["text"], c["win"]) >= 15, (name, _contrast(c["text"], c["win"]))
+        assert _contrast(c["dim"], c["win"]) >= 8.5, (name, _contrast(c["dim"], c["win"]))
         assert _contrast(c["input"], c["win"]) >= 1.03, name
-        if not light:
-            assert theme._luminance(c["accent"]) < 0.45, (name, c["accent"])
-        # focus rings, hovered outlines and the tab underline use accent_text
         for surface in ("win", "panel", "input"):
-            assert _contrast(c["accent_text"], c[surface]) >= 3.0, (name, surface)
-        # hover and selection stay visible against the surfaces they sit on
+            assert _contrast(c["accent_text"], c[surface]) >= 4.5, (name, surface)
         assert c["button_hover"] != c["button"] and c["sel"] not in (c["panel"], c["win"]), name
+        assert _contrast(c["on_accent"], c["accent"]) >= 4.5, name
         assert _contrast(c["on_accent"], c["accent_hover"]) >= 4.5, name
-
-
-def test_black_and_white_are_soft_but_still_black_and_white(qapp):
-    from adbcentral.gui import theme
-
-    black, white = theme.THEMES["mono-dark"], theme.THEMES["mono-light"]
-    assert theme.counterpart("mono-dark") == "mono-light"
-    assert not theme.is_light("mono-dark") and theme.is_light("mono-light")
-    # still clearly black and white: near-black and paper pages...
-    assert theme._luminance(black["win"]) < 0.01 and theme._luminance(white["win"]) > 0.85
-    for c in (black, white):
-        # ...with neutral layered greys (at most a hint of tint)
-        for key in ("chrome", "win", "panel", "raised", "input", "button", "border", "text"):
-            r, g, b = _channels(c[key])
-            assert max(r, g, b) - min(r, g, b) <= 3, (key, c[key])
-        # errors still read as errors
-        r, g, b = _channels(c["danger_text"])
-        assert r > g + 60 and r > b + 60
-    # softened text: about 11-12:1, where it used to be 17:1
-    assert 10 <= _contrast(black["text"], black["win"]) <= 12.5
-    assert 11 <= _contrast(white["text"], white["win"]) <= 13
-    # Black's primary fill is a deep, barely-tinted steel under light text,
-    # not the light-grey slab that outshone every button beside it
-    assert theme._luminance(black["accent"]) < 0.08
-    assert theme._luminance(black["on_accent"]) > theme._luminance(black["accent"])
-    assert max(_channels(black["accent"])) - min(_channels(black["accent"])) <= 24
-    assert theme._luminance(white["accent"]) < 0.08  # a calm dark accent on paper
-    css = theme.stylesheet("mono-dark")
-    assert "background: #000000" not in css and "#ffffff" not in css
+        assert _contrast(c["on_danger"], c["danger"]) >= 4.5, name
+        # vivid: a saturated accent, and saturated icon hues
+        r, g, b = (value / 255 for value in _channels(c["accent"]))
+        assert colorsys.rgb_to_hls(r, g, b)[2] >= 0.75, (name, c["accent"])
+        for tone in theme.TONES:
+            r, g, b = (value / 255 for value in _channels(theme.hue(tone, name)))
+            assert colorsys.rgb_to_hls(r, g, b)[2] >= 0.65, (name, tone)
+    black, white = theme.THEMES["dark"], theme.THEMES["light"]
+    assert black["text"] == "#ffffff"  # the brightest text there is
+    # what they are called: a black page and a white one
+    assert black["win"] == "#000000" and white["win"] == "#ffffff"
+    css = theme.stylesheet("dark")
     assert f"color: {black['text']}" in css
 
 
-def test_black_and_white_icon_hues_follow_their_kind():
+def test_icon_hues_follow_the_theme_kind():
     from adbcentral.gui import theme
 
     for tone in theme.TONES:
         dark_value, light_value = theme._HUES[tone]
-        assert theme.hue(tone, "mono-dark") == dark_value
-        assert theme.hue(tone, "mono-light") == light_value
-        assert theme.hue(tone, "night-light") == light_value
-        assert theme.hue(tone, "slate-dark") == dark_value
-    assert theme.report_palette("mono-light")["background"] == theme.THEMES["mono-light"]["input"]
+        assert theme.hue(tone, "dark") == dark_value
+        assert theme.hue(tone, "light") == light_value
+        assert theme.hue(tone, "slate-dark") == dark_value  # (a removed theme: Black)
+        # readable where icons sit
+        for name, value in (("dark", dark_value), ("light", light_value)):
+            assert _contrast(value, theme.THEMES[name]["panel"]) >= 3.0, (tone, name)
+    assert theme.report_palette("light")["background"] == theme.THEMES["light"]["input"]
 
 
 def test_every_palette_keeps_fields_distinct_from_the_page():
     """Borderless editors (deploy hosts, the file editor) paint ``input`` straight
-    onto ``win``; White once had both at #ffffff and they vanished."""
+    onto ``win``; a white theme once had both at #ffffff and they vanished."""
     from adbcentral.gui import theme
 
     for name, c in theme.THEMES.items():
         assert c["input"].lower() != c["win"].lower(), name
-        # at least as distinct as the subtlest existing palette (about 1.03)
         assert _contrast(c["input"], c["win"]) >= 1.03, name
         assert _contrast(c["text"], c["input"]) >= 7, name
-    white = theme.THEMES["mono-light"]
-    assert _contrast(white["placeholder"], white["input"]) >= 4.5
-
-
-def test_new_pairs_have_their_own_character():
-    from adbcentral.gui import theme
-
-    def hue_and_saturation(colour):
-        import colorsys
-
-        r, g, b = (value / 255 for value in _channels(colour))
-        h, lightness, s = colorsys.rgb_to_hls(r, g, b)
-        return h * 360, s
-
-    # Slate / Mist: cool blue-grey, low saturation
-    for name in ("slate-dark", "slate-light"):
-        h, s = hue_and_saturation(theme.THEMES[name]["win"])
-        assert 190 <= h <= 230 and s < 0.3, (name, h, s)
-    # Night / Paper: warm, and apart from Mocha / Latte
-    for name in ("night-dark", "night-light"):
-        h, s = hue_and_saturation(theme.THEMES[name]["win"])
-        assert 20 <= h <= 50 and s < 0.35, (name, h, s)
-    night, mocha = theme.THEMES["night-dark"], theme.THEMES["mocha-dark"]
-    paper, latte = theme.THEMES["night-light"], theme.THEMES["mocha-light"]
-    assert hue_and_saturation(night["win"])[1] < hue_and_saturation(mocha["win"])[1]  # greyer
-    assert theme._luminance(paper["win"]) > theme._luminance(latte["win"]) + 0.1  # lighter
-    assert night["accent"] != mocha["accent"] and paper["accent"] != latte["accent"]
+        assert _contrast(c["placeholder"], c["input"]) >= 4.5, name
 
 
 # --------------------------------------------------------------------------- #
@@ -302,8 +243,8 @@ def test_retired_themes_resolve_to_the_default_of_their_kind(qapp):
     assert theme.resolve_name("no-such-theme", "light") == "light"
     assert theme.resolve_name(None, None) is None and theme.resolve_name(["x"]) == "dark"
     # choosing a theme while leaving a retired one records the retired kind's default
-    assert theme.theme_choice("slate-light", previous="plum-dark") == {
-        "theme": "slate-light", "theme_last_light": "slate-light", "theme_last_dark": "dark",
+    assert theme.theme_choice("light", previous="slate-dark") == {
+        "theme": "light", "theme_last_light": "light", "theme_last_dark": "dark",
     }
     assert theme.theme_choice("teal-light") == {"theme": "light", "theme_last_light": "light"}
 
@@ -331,9 +272,9 @@ def test_saved_retired_themes_toggle_and_apply_as_their_kind_default(settings_fi
     assert app_theme.styleSheet() == theme.stylesheet("light")
     assert _saved("theme", "theme_last_dark", "theme_last_light") == ("light", "dark", "light")
     # a file without retired names is left alone
-    settings.update({"theme": "night-light", "theme_last_dark": "slate-dark"})
+    settings.update({"theme": "light", "theme_last_dark": "dark"})
     before = settings_file.read_text("utf-8")
-    theme.apply_to_app(app_theme, "night-light")
+    theme.apply_to_app(app_theme, "light")
     assert settings_file.read_text("utf-8") == before
 
 
@@ -352,7 +293,7 @@ def test_menus_and_settings_dialog_show_a_retired_theme_as_its_kind_default(
         checked = [key for key, a in win._theme_menu_actions.items() if a.isChecked()]
         assert checked == ["light"]
         assert [k for k, a in win._theme_button_actions.items() if a.isChecked()] == ["light"]
-        assert win.act_theme.text() == "Graphite"
+        assert win.act_theme.text() == "Black"
         assert dlg._orig_theme == "light" and dlg._theme_buttons["light"].isChecked()
         assert dlg.changed_settings() == {}
     finally:
@@ -379,55 +320,48 @@ def test_toggle_target_defaults_to_graphite_and_porcelain(settings_file):
 def test_toggle_target_ignores_unknown_or_wrong_kind_memories(settings_file):
     from adbcentral.gui import settings, theme
 
-    settings.update({"theme_last_dark": "no-such-theme", "theme_last_light": "night-dark"})
-    assert theme.toggle_target("slate-light") == "dark"
-    assert theme.toggle_target("slate-dark") == "light"
-    settings.update({"theme_last_dark": "night-dark", "theme_last_light": "mono-light"})
-    assert theme.toggle_target("slate-light") == "night-dark"
-    assert theme.toggle_target("slate-dark") == "mono-light"
+    settings.update({"theme_last_dark": "no-such-theme", "theme_last_light": "dark"})
+    assert theme.toggle_target("light") == "dark"
+    assert theme.toggle_target("dark") == "light"
+    settings.update({"theme_last_dark": "night-dark", "theme_last_light": "mono-light"})  # 1.1's
+    assert theme.toggle_target("light") == "dark"
+    assert theme.toggle_target("dark") == "light"
 
 
 def test_theme_choice_records_the_chosen_and_the_replaced_theme_per_kind():
     from adbcentral.gui import theme
 
-    assert theme.theme_choice("slate-dark") == {
-        "theme": "slate-dark", "theme_last_dark": "slate-dark",
-    }
-    assert theme.theme_choice("slate-light", previous="slate-dark") == {
-        "theme": "slate-light", "theme_last_light": "slate-light", "theme_last_dark": "slate-dark",
+    assert theme.theme_choice("dark") == {"theme": "dark", "theme_last_dark": "dark"}
+    assert theme.theme_choice("light", previous="dark") == {
+        "theme": "light", "theme_last_light": "light", "theme_last_dark": "dark",
     }
     # same kind: the new choice wins; unknown names are never remembered
-    assert theme.theme_choice("night-dark", previous="slate-dark") == {
-        "theme": "night-dark", "theme_last_dark": "night-dark",
-    }
+    assert theme.theme_choice("dark", previous="dark") == {"theme": "dark", "theme_last_dark": "dark"}
     assert theme.theme_choice("light", previous="bogus") == {
         "theme": "light", "theme_last_light": "light",
     }
-    # the table pairing is unchanged for existing callers
-    assert theme.counterpart("slate-dark") == "slate-light"
+    assert theme.counterpart("dark") == "light"
 
 
-def test_toggle_goes_slate_porcelain_slate_and_back_to_slate_after_mist(window):
+def test_the_toggle_goes_between_black_and_white(window):
     from adbcentral.gui import settings
 
-    window._theme_menu_actions["slate-dark"].trigger()
-    assert settings.get("theme") == "slate-dark"
+    window._theme_menu_actions["light"].trigger()
+    assert settings.get("theme") == "light"
     window.act_theme.trigger()
-    assert settings.get("theme") == "light"  # Porcelain, the default light
+    assert settings.get("theme") == "dark"
     window.act_theme.trigger()
-    assert settings.get("theme") == "slate-dark"  # not Graphite
-    window._theme_menu_actions["slate-light"].trigger()  # Mist from the menu
+    assert settings.get("theme") == "light"
+    window._theme_menu_actions["dark"].trigger()  # from the menu
     window.act_theme.trigger()
-    assert settings.get("theme") == "slate-dark"
-    window.act_theme.trigger()
-    assert settings.get("theme") == "slate-light"  # Mist is now the light choice
-    assert window.toggles == 4
+    assert settings.get("theme") == "light"
+    assert window.toggles == 3
 
 
 def test_toggle_uses_defaults_when_nothing_was_chosen(window):
     from adbcentral.gui import settings
 
-    assert window.act_theme.text() == "Porcelain"
+    assert window.act_theme.text() == "White"
     window.act_theme.trigger()
     assert settings.get("theme") == "light"
     window.act_theme.trigger()
@@ -435,7 +369,7 @@ def test_toggle_uses_defaults_when_nothing_was_chosen(window):
 
 
 def test_toggle_returns_to_the_theme_of_a_file_older_than_the_memory(qapp, settings_file, app_theme):
-    """A settings file that only names ``theme`` must still toggle back to it."""
+    """A settings file that only names ``theme`` (here a removed one) still toggles."""
     import json
 
     from adbcentral.gui import settings
@@ -443,11 +377,11 @@ def test_toggle_returns_to_the_theme_of_a_file_older_than_the_memory(qapp, setti
     settings_file.write_text(json.dumps({"settings_version": 3, "theme": "slate-dark"}), "utf-8")
     win = _window_class()()
     try:
-        assert win.act_theme.text() == "Porcelain"
+        assert win.act_theme.text() == "White"
         win.act_theme.trigger()
         assert settings.get("theme") == "light"
         win.act_theme.trigger()
-        assert settings.get("theme") == "slate-dark"
+        assert settings.get("theme") == "dark"
     finally:
         win.deleteLater()
 
@@ -460,39 +394,39 @@ def test_every_theme_selection_path_remembers_its_kind(window, monkeypatch):
     from adbcentral.gui.settings_dialog import SettingsDialog
 
     keys = ("theme", "theme_last_dark", "theme_last_light")
-    window._theme_menu_actions["night-dark"].trigger()  # Themes menu
-    assert _saved(*keys) == ("night-dark", "night-dark", "light")
-    window._theme_button_actions["mono-light"].trigger()  # ribbon dropdown
-    assert _saved(*keys) == ("mono-light", "night-dark", "mono-light")
+    window._theme_menu_actions["light"].trigger()  # Themes menu
+    assert _saved(*keys) == ("light", "dark", "light")
+    window._theme_button_actions["dark"].trigger()  # ribbon dropdown
+    assert _saved(*keys) == ("dark", "dark", "light")
     window.act_theme.trigger()  # the toggle
-    assert _saved(*keys) == ("night-dark", "night-dark", "mono-light")
+    assert _saved(*keys) == ("light", "dark", "light")
 
     class Chooser(SettingsDialog):
         def exec(self):
-            self._select_theme("slate-light")
+            self._select_theme("dark")
             self.accept()
             return self.result()
 
     monkeypatch.setattr(mw_mod, "SettingsDialog", Chooser)
     window.show_settings()  # Settings dialog
-    assert _saved(*keys) == ("slate-light", "night-dark", "slate-light")
+    assert _saved(*keys) == ("dark", "dark", "light")
     window.act_theme.trigger()
-    assert _saved("theme") == ("night-dark",)
+    assert _saved("theme") == ("light",)
 
 
 def test_settings_dialog_adds_the_memory_only_when_the_theme_changed(qapp, settings_file, app_theme):
     from adbcentral.gui import settings
     from adbcentral.gui.settings_dialog import SettingsDialog
 
-    settings.set("theme", "slate-dark")
+    settings.set("theme", "dark")
     dlg = SettingsDialog()
     try:
         assert dlg.changed_settings() == {}
-        dlg._select_theme("slate-light")
+        dlg._select_theme("light")
         assert dlg.changed_settings() == {
-            "theme": "slate-light", "theme_last_light": "slate-light", "theme_last_dark": "slate-dark",
+            "theme": "light", "theme_last_light": "light", "theme_last_dark": "dark",
         }
-        dlg._select_theme("slate-dark")  # back to where it started: nothing to save
+        dlg._select_theme("dark")  # back to where it started: nothing to save
         assert dlg.changed_settings() == {}
     finally:
         dlg.reject()
@@ -514,10 +448,8 @@ def test_ribbon_dropdown_lists_every_theme_in_dark_and_light_groups(window):
     labels = [(a.text(), a.isEnabled()) for a in menu.actions() if not a.isSeparator()]
     dark = [theme.theme_label(n) for n in theme.theme_names() if not theme.is_light(n)]
     light = [theme.theme_label(n) for n in theme.theme_names() if theme.is_light(n)]
-    assert dark == ["Graphite", "Ocean", "Dusk", "Evergreen", "Black", "Slate", "Night", "Mocha",
-                    "High contrast"]
-    assert light == ["Porcelain", "Sky", "Lavender", "Meadow", "White", "Mist", "Paper", "Latte",
-                     "High contrast light"]
+    assert dark == ["Black"]
+    assert light == ["White"]
     assert labels == (
         [("Dark themes", False)] + [(label, True) for label in dark]
         + [("Light themes", False)] + [(label, True) for label in light]
@@ -534,25 +466,25 @@ def test_ribbon_dropdown_lists_every_theme_in_dark_and_light_groups(window):
 def test_choosing_a_dropdown_theme_applies_it_without_toggling(window):
     from adbcentral.gui import settings, theme
 
-    window._theme_menu_actions["slate-dark"].trigger()
+    window._theme_menu_actions["dark"].trigger()
     button = window.theme_button
-    mist = window._theme_button_actions["slate-light"]
-    mist.trigger()
+    white = window._theme_button_actions["light"]
+    white.trigger()
     # A QToolButton re-emits its menu's items as triggered(QAction), and the
     # toolbar forwards that as actionTriggered: neither may toggle.
-    button.triggered.emit(mist)
-    window.ribbon.actionTriggered.emit(mist)
+    button.triggered.emit(white)
+    window.ribbon.actionTriggered.emit(white)
     assert window.toggles == 0
-    assert settings.get("theme") == "slate-light"
-    assert theme._ACTIVE_NAME == "slate-light"
-    assert window._theme_button_actions["slate-light"].isChecked()
-    assert window._theme_menu_actions["slate-light"].isChecked()
-    assert not window._theme_button_actions["slate-dark"].isChecked()
+    assert settings.get("theme") == "light"
+    assert theme._ACTIVE_NAME == "light"
+    assert window._theme_button_actions["light"].isChecked()
+    assert window._theme_menu_actions["light"].isChecked()
+    assert not window._theme_button_actions["dark"].isChecked()
     # clicking the button itself still toggles, exactly once
     button.click()
     assert window.toggles == 1
-    assert settings.get("theme") == "slate-dark"
-    assert window._theme_button_actions["slate-dark"].isChecked()
+    assert settings.get("theme") == "dark"
+    assert window._theme_button_actions["dark"].isChecked()
 
 
 def test_ribbon_label_and_tooltip_name_the_target_theme(window):
@@ -563,18 +495,14 @@ def test_ribbon_label_and_tooltip_name_the_target_theme(window):
         assert window.act_theme.toolTip().startswith(f"Switch to the {label} theme")
         assert window.theme_button.toolTip() == window.act_theme.toolTip()
 
-    shows("Porcelain")
-    window._theme_menu_actions["slate-dark"].trigger()
-    shows("Porcelain")
+    shows("White")
+    window._theme_menu_actions["light"].trigger()
+    shows("Black")
     window.act_theme.trigger()
-    shows("Slate")
-    window._theme_menu_actions["slate-light"].trigger()
-    shows("Slate")
-    window._theme_menu_actions["mono-dark"].trigger()
-    shows("Mist")
+    shows("White")
     sun = icons.icon("sun", "amber").pixmap(20, 20).toImage()
     assert window.act_theme.icon().pixmap(20, 20).toImage() == sun
-    assert theme.is_light("slate-light")
+    assert theme.is_light("light")
 
 
 def _menu_row(menu, action, checked):
@@ -596,7 +524,7 @@ def _menu_row(menu, action, checked):
             other.setVisible(True)
 
 
-@pytest.mark.parametrize("name", ["mono-light", "mono-dark", "dark", "night-light"])
+@pytest.mark.parametrize("name", ["light", "dark"])
 def test_theme_menus_visibly_mark_the_active_theme(qapp, window, name):
     """Under the stylesheet an item's icon replaces its check mark, so iconed
     theme items drew checked and unchecked rows pixel-identical."""
@@ -634,7 +562,7 @@ def _settings_that(monkeypatch, pick, accept):
 def test_settings_ok_applies_exactly_the_chosen_theme(window, monkeypatch, app_theme):
     from adbcentral.gui import settings, theme
 
-    window._theme_menu_actions["slate-dark"].trigger()
+    window._theme_menu_actions["dark"].trigger()
     applied = []
     real_apply = type(window)._apply_theme
 
@@ -643,31 +571,31 @@ def test_settings_ok_applies_exactly_the_chosen_theme(window, monkeypatch, app_t
         real_apply(window, name, **kwargs)
 
     window._apply_theme = spy
-    _settings_that(monkeypatch, "mono-light", accept=True)
+    _settings_that(monkeypatch, "light", accept=True)
     window.show_settings()
-    assert applied == [("mono-light", {"persist": False, "announce": False})]
-    assert settings.get("theme") == "mono-light"
-    assert theme._ACTIVE_NAME == "mono-light"
-    assert app_theme.styleSheet() == theme.stylesheet("mono-light")
-    assert window._theme_button_actions["mono-light"].isChecked()
-    assert window.act_theme.text() == "Slate"
+    assert applied == [("light", {"persist": False, "announce": False})]
+    assert settings.get("theme") == "light"
+    assert theme._ACTIVE_NAME == "light"
+    assert app_theme.styleSheet() == theme.stylesheet("light")
+    assert window._theme_button_actions["light"].isChecked()
+    assert window.act_theme.text() == "Black"
     assert window.logged[-1] == "[OK] Settings saved — theme: White"
 
 
 def test_settings_cancel_reverts_the_preview(window, monkeypatch, app_theme):
     from adbcentral.gui import settings, theme
 
-    window._theme_menu_actions["slate-dark"].trigger()
+    window._theme_menu_actions["dark"].trigger()
     before = _saved("theme", "theme_last_dark", "theme_last_light")
     applied = []
     window._apply_theme = lambda name, **kwargs: applied.append(name)
-    _settings_that(monkeypatch, "mono-light", accept=False)
+    _settings_that(monkeypatch, "light", accept=False)
     window.show_settings()
     assert applied == []
     assert _saved("theme", "theme_last_dark", "theme_last_light") == before
-    assert settings.get("theme") == "slate-dark"
-    assert theme._ACTIVE_NAME == "slate-dark"
-    assert app_theme.styleSheet() == theme.stylesheet("slate-dark")
+    assert settings.get("theme") == "dark"
+    assert theme._ACTIVE_NAME == "dark"
+    assert app_theme.styleSheet() == theme.stylesheet("dark")
 
 
 # --------------------------------------------------------------------------- #
@@ -703,7 +631,7 @@ def test_apply_to_app_paints_native_bevels_in_theme_colours(app_theme):
     from PySide6.QtWidgets import QApplication
     from adbcentral.gui import theme
 
-    for name in ("mono-dark", "night-light"):
+    for name in ("dark", "light"):
         c = theme.THEMES[name]
         theme.apply_to_app(app_theme, name)
         app_palette, bars = QApplication.palette(), QApplication.palette("QTabBar")
@@ -742,7 +670,7 @@ def _section_tabs(qapp):
     return tabs, corner
 
 
-@pytest.mark.parametrize("name", ["mono-dark", "dark", "mono-light", "night-dark", "slate-light"])
+@pytest.mark.parametrize("name", ["dark", "light"])
 def test_section_tab_row_renders_partitions_and_no_rule_above_the_corner(app_theme, name):
     """The native tab-bar base line (white under Fusion, light grey under the
     Windows style) ran across the top of the device actions; the headers had no
@@ -1024,7 +952,7 @@ def test_theme_descriptions_fit_their_settings_cards():
                           capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     cards = json.loads(done.stdout.strip().splitlines()[-1])
-    assert len(cards) == 18
+    assert len(cards) == 2
     for name, (family, needed, width) in cards.items():
         assert family == "Segoe UI", (name, family)
         assert needed <= width, (name, needed, width)

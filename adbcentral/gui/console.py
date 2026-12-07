@@ -897,10 +897,14 @@ class AnsiConsole(QPlainTextEdit):
     def set_completion_fn(self, fn, *, bash: bool = False):
         """fn(line) -> (completed_line_or_None, options_list). Bound to Tab.
 
-        *bash*: Tab as bash (and a device's shell) has it.  The first Tab
-        completes as far as the options agree and shows nothing more; a
-        second Tab in a row lists them, once for a line.  Otherwise (PowerShell,
-        CMD) the first Tab lists them too and the next ones go through them."""
+        *bash*: Tab as bash (and a device's shell) has it, with readline's
+        show-all-if-ambiguous: a Tab on a word begun ("f" in a folder of
+        firmware/ and fs/) completes as far as the options agree and lists
+        them at once; after a finished word (nothing begun yet) the first Tab
+        shows nothing and a second one in a row lists them, so a stray Tab
+        never fills the screen with a folder.  A list shows once for a line.
+        Otherwise (PowerShell, CMD) the first Tab lists them too and the next
+        ones go through them."""
         self._completion_fn = fn
         self._bash_tab = bool(bash)
         self._clear_tab_cycle()
@@ -1108,6 +1112,14 @@ class AnsiConsole(QPlainTextEdit):
 
         self._apply_completion_result(newline, opts)
 
+    def _word_begun(self, opts) -> bool:
+        """Whether the line ends in a word begun, the one Tab's *opts*
+        complete (where it starts, when they say)."""
+        start = getattr(opts[0], "start", None)
+        if isinstance(start, int) and 0 <= start <= len(self._line):
+            return bool(self._line[start:].strip())
+        return bool(self._line) and not self._line[-1].isspace()
+
     def _list_once(self, opts) -> None:
         """bash's list of Tab's options, under the line, once for a line."""
         if getattr(self, "_tab_listed_line", None) == self._line:
@@ -1146,13 +1158,15 @@ class AnsiConsole(QPlainTextEdit):
         """Render one completion-provider result for the current input line."""
 
         if getattr(self, "_bash_tab", False) and opts and len(opts) > 1:
-            # bash: complete as far as the options agree; list them only if
-            # Tab was pressed again meanwhile (see _do_complete)
+            # bash: complete as far as the options agree, and list them: at
+            # once for a word begun, after a finished word only if Tab was
+            # pressed again meanwhile (see _do_complete)
+            begun = self._word_begun(opts)
             if newline is not None and newline != self._line:
                 self._set_line(newline)
             self._tab_seen = (self._line, list(opts))
             self._tab_after = self._line  # (the next Tab is one in a row)
-            if getattr(self, "_tab_streak", 0) >= 2:
+            if begun or getattr(self, "_tab_streak", 0) >= 2:
                 self._list_once(opts)
             return
 

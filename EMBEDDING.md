@@ -34,8 +34,10 @@ HTTP on `127.0.0.1`, protected by a token.
    variable `ADBCENTRAL_API_TOKEN` (so the token never appears on a command line):
 
    ```text
-   ADBCentral-1.1.2-win64.exe --embed-into <HWND> --api-port 0 --handshake-file <file>
+   ADBCentral.exe --embed-into <HWND> --api-port 0 --handshake-file <file>
    ```
+
+   (`ADBCentral.exe` is the app in `ADBCentral-x.y.z-win64.zip` of a GitHub release.)
 
    With ADB Central installed in a Python (`pip install "adbcentral[gui]"`), start
    `pythonw -m adbcentral.gui.app` with the same options instead.
@@ -46,13 +48,15 @@ HTTP on `127.0.0.1`, protected by a token.
    | `--api-port PORT` | Start the control API on this port. `0` picks a free one. |
    | `--handshake-file FILE` | Where ADB Central writes how to reach the API, once its window is up. |
    | `--hide PARTS` | Leave out parts of ADB Central's window, comma separated: `menubar`, `ribbon` (the tab row's commands: New, Quick connect and ⛶; also `toolbar`), `sidebar` (the session tree; also `tree`), `statusbar`, `log`, `settings` (ADB Central's own ways to its settings, for a program that shows them on its own page: see [Settings](#settings)). |
+   | `--layout LAYOUT` | View › Layout for this run, `standard` or `compact`, from the first paint (since 1.2.0; not saved). Give your own, so ADB Central never comes up in another one first. |
+   | `--theme NAME` | The theme for this run, its key or its name (`dark` or `Black`, `light` or `White`), from the first paint (since 1.2.0; not saved). |
 
 3. **Wait for the handshake file.** ADB Central writes it in one go when it is ready,
    usually within a few seconds:
 
    ```json
    {"api": "http://127.0.0.1:52817/v1", "port": 52817, "token": "…", "pid": 18320,
-    "version": "1.1.2", "api_version": 1, "window": 3540230, "embedded": true}
+    "version": "1.2.0", "api_version": 1, "window": 3540230, "embedded": true}
    ```
 
    If it cannot start, the file says why instead: `{"error": "there is no window 5 to go into", "pid": 18320}`.
@@ -114,10 +118,14 @@ minimum stays yours to set. A new minimum counts once it has held for 0.3 s, bec
 ADB Central's minimum jumps for a moment as it starts.
 
 ADB Central itself runs on PySide6, in a process of its own. In a program whose
-Python has no PySide6 (a PyQt5 program, say), the widget starts the executable that
-ADB Central's Windows wheel carries, so nothing needs to be installed for it. Elsewhere,
-point the widget at the standalone app:
-`ADBCentralWidget(exe=r"C:\Tools\ADBCentral-1.1.2-win64.exe")`.
+Python has no PySide6 (a PyQt5 program, say), the widget starts the app that
+ADB Central's Windows wheel carries (unpacked once per version to
+`%LOCALAPPDATA%\ADB Centralpp-<version>\`), so nothing needs to be installed for it.
+Elsewhere, point the widget at the app unzipped from a GitHub release:
+`ADBCentralWidget(exe=r"C:\Tools\ADBCentral\ADBCentral.exe")`.
+
+`ADBCentralWidget(layout="standard", theme="light")` (and `launch(layout=, theme=)`)
+starts ADB Central in your program's layout and theme from its first paint (since 1.2.0).
 
 [`examples/embed_in_qt.py`](examples/embed_in_qt.py) is a complete program with its
 own toolbar above an embedded ADB Central: `python examples/embed_in_qt.py`, or add
@@ -156,7 +164,7 @@ app.MainLoop()
 
 `launch()` waits until ADB Central is up (a few seconds). To keep your window
 responsive meanwhile, call it on a thread. `launch(exe=...)` starts the standalone
-`ADBCentral-x.y.z-win64.exe` instead of the ADB Central of this Python.
+`ADBCentral.exe` (unzipped from a GitHub release) instead of the ADB Central of this Python.
 
 ## C#: WinForms and WPF
 
@@ -179,7 +187,7 @@ Shown += async (_, _) =>
 {
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     var handshake = Path.Combine(Path.GetTempPath(), $"tadb-{Guid.NewGuid()}.json");
-    var start = new ProcessStartInfo(@"C:\Tools\ADBCentral-1.1.2-win64.exe",
+    var start = new ProcessStartInfo(@"C:\Tools\ADBCentral\ADBCentral.exe",
         $"--embed-into {area.Handle} --api-port 0 --handshake-file \"{handshake}\" --hide menubar")
         { UseShellExecute = false };
     start.Environment["ADBCENTRAL_API_TOKEN"] = token;
@@ -231,7 +239,7 @@ Create a child window as the area, and start ADB Central with its handle:
 HWND area = CreateWindowExW(0, L"STATIC", nullptr, WS_CHILD | WS_VISIBLE,
                             0, 40, width, height - 40, hMainWnd, nullptr, hInst, nullptr);
 SetEnvironmentVariableW(L"ADBCENTRAL_API_TOKEN", token.c_str());
-std::wstring cmd = L"\"C:\\Tools\\ADBCentral-1.1.2-win64.exe\" --embed-into "
+std::wstring cmd = L"\"C:\\Tools\\ADBCentral\\ADBCentral.exe\" --embed-into "
     + std::to_wstring((UINT_PTR)area) + L" --api-port 0 --handshake-file \"" + handshake + L"\"";
 CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
 SetEnvironmentVariableW(L"ADBCENTRAL_API_TOKEN", nullptr);
@@ -406,7 +414,7 @@ result = central.apply_settings({"term_font_size": 14, "theme": "light"})
 **The schema** (`GET /v1/settings/schema`):
 
 ```json
-{"schema_version": 1, "tool": "ADB Central", "tool_version": "1.1.2",
+{"schema_version": 1, "tool": "ADB Central", "tool_version": "1.2.0",
  "sections": [
   {"key": "appearance", "title": "Appearance", "help": "Terminals and the Android shell.",
    "fields": [

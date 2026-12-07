@@ -151,4 +151,8 @@ def test_the_release_workflow_publishes_the_notes():
     assert "python scripts/release_notes.py --output release-notes.md" in workflow
     assert "body_path: release-notes.md" in workflow
     # written before the long build, so missing notes fail fast
-    assert workflow.index("release_notes.py") < workflow.index("Build the one-file GUI exe")
+    assert workflow.index("release_notes.py") < workflow.index("Build the GUI app (one folder) and zip it")
+    # one folder, zipped: never a one-file exe, which unpacks itself to the
+    # temporary folder on every start (antivirus programs report that)
+    assert "dist/ADBCentral-*-win64.zip" in workflow and "win64.exe" not in workflow
+    assert "wheel_has_app" in workflow

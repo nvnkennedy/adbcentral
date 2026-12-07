@@ -250,6 +250,7 @@ class _Download(QThread):
     progress = Signal(int)
     stage = Signal(str)
     done = Signal(dict)
+    adb_ready = Signal()
 
     def __init__(self, mode="fetch", force=False):
         super().__init__()
@@ -848,6 +849,7 @@ class _ToolsTask(QThread):
     progress = Signal(int)
     stage = Signal(str)
     done = Signal(dict)
+    adb_ready = Signal()
     release = threading.Event()
     server_up_after = False
     made = []

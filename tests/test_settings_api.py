@@ -295,10 +295,10 @@ def test_an_older_value_is_taken_as_what_it_stands_for(settings_file):
 
 
 def test_a_theme_is_remembered_for_its_kind_as_the_themes_menu_does(settings_file):
-    assert settings_api.apply_settings({"theme": "ocean-light"})["ok"]
+    assert settings_api.apply_settings({"theme": "light"})["ok"]
     saved = _saved(settings_file)
     assert (saved["theme"], saved["theme_last_light"], saved["theme_last_dark"]) == (
-        "ocean-light", "ocean-light", "dark")
+        "light", "light", "dark")
 
 
 # ---- the password -------------------------------------------------------------------
@@ -341,12 +341,12 @@ def test_a_change_is_shown_and_a_preview_saves_nothing(settings_file):
         shown.append(dict(changes))
         return list(changes)
 
-    result = settings_api.apply_settings({"theme": "ocean-dark", "term_font_size": 18,
+    result = settings_api.apply_settings({"theme": "light", "term_font_size": 18,
                                           "logcat_format": "brief"}, persist=False, live=live)
     # only what the window can show at once is previewed; nothing is written
     assert result == {"ok": True, "applied": ["theme", "term_font_size"], "errors": {},
                       "next_start": []}
-    assert shown == [{"theme": "ocean-dark", "term_font_size": 18}]
+    assert shown == [{"theme": "light", "term_font_size": 18}]
     assert not settings_file.exists()
     # a wrong value is refused in a preview too
     assert settings_api.apply_settings({"term_font_size": 2}, persist=False, live=live)["ok"] is False
@@ -528,10 +528,10 @@ def test_a_put_that_is_not_one(qapp, api, body, reason):
 
 def test_a_preview_through_the_api_saves_nothing(qapp, api, settings_file):
     status, body = _ask(qapp, api, "PUT", "/v1/settings",
-                        {"changes": {"theme": "ocean-dark", "adb_path_pinned": True},
+                        {"changes": {"theme": "light", "adb_path_pinned": True},
                          "persist": False})
     assert status == 200 and body["result"]["applied"] == ["theme"]
-    assert api.window.shown == [({"theme": "ocean-dark"}, True)]
+    assert api.window.shown == [({"theme": "light"}, True)]
     assert not settings_file.exists()
 
 
@@ -644,14 +644,14 @@ def test_the_window_shows_a_change_without_saving_it(window, settings_file):
     try:
         shown = window.apply_settings_live(
             {"term_font_size": 21, "layout": "compact", "tree_pinned": True,
-             "mute_popups_with_log": False, "theme": "ocean-dark"}, {})
+             "mute_popups_with_log": False, "theme": "light"}, {})
         assert set(shown) == {"term_font_size", "layout", "tree_pinned",
                               "mute_popups_with_log", "theme"}
         assert console._font_size == 21
         assert window.layout_mode() == "compact"
         assert window._tree_pin.isChecked()
         assert window.log_panel.chk_silent.isChecked() is False
-        assert theme._ACTIVE_NAME == "ocean-dark"
+        assert theme._ACTIVE_NAME == "light"
         assert not settings_file.exists()  # shown only: the API saved (or not) already
     finally:
         window.apply_settings_live({"theme": "dark", "layout": "standard"}, {})

@@ -139,6 +139,7 @@ class _Download(QThread):
     progress = Signal(int)
     stage = Signal(str)
     done = Signal(dict)
+    adb_ready = Signal()
     made = []
 
     def __init__(self, mode="fetch", force=False):
@@ -207,6 +208,63 @@ def test_a_first_launch_without_adb_shows_the_download_not_a_failure(qapp, first
     assert len(_Init.made) == 1 and window._status_adb.text() == "ADB starting…"
     window._adb_init.ready.emit(True, "ADB server active (127.0.0.1:5037)")
     assert window._status_adb.text() == "ADB ready"
+
+
+def test_a_first_launch_starts_adb_once_it_is_in_without_waiting_for_scrcpy(qapp, first_launch):
+    """The devices showed only after scrcpy had downloaded too."""
+    window = first_launch
+    assert _tools_check_ran()
+    window._dl.adb_ready.emit()  # adb is in; scrcpy still downloading
+    assert len(_Init.made) == 1 and window._status_adb.text() == "ADB starting…"
+    window._adb_init.ready.emit(True, "ADB server active (127.0.0.1:5037)")
+    assert window._status_adb.text() == "ADB ready"
+    assert window._dl.wait(5000)
+    window._tools_done({"adb": "C:/tools/adb.exe", "scrcpy": "C:/tools/scrcpy.exe", "errors": {}})
+    assert len(_Init.made) == 1  # not started a second time
+    assert window._status_adb.text() == "ADB ready"
+
+
+def test_an_early_start_that_failed_is_tried_again_when_the_download_ends(qapp, first_launch):
+    window = first_launch
+    assert _tools_check_ran()
+    window._dl.adb_ready.emit()
+    window._adb_init.ready.emit(False, "ADB initialization note: the server did not answer")
+    assert window._dl.wait(5000)
+    window._tools_done({"adb": "C:/tools/adb.exe", "scrcpy": "C:/tools/scrcpy.exe", "errors": {}})
+    assert len(_Init.made) >= 2
+
+
+def test_the_first_install_brings_adb_then_scrcpy(qapp, monkeypatch):
+    from adbcentral import toolsdl
+
+    calls, seen = [], []
+
+    def ensure(on_progress=None, scrcpy=True):
+        calls.append(scrcpy)
+        if not scrcpy:
+            return {"note": "installed", "adb": "C:/t/adb.exe", "scrcpy": None, "errors": {}}
+        return {"note": "installed", "adb": "C:/t/adb.exe", "scrcpy": "C:/t/scrcpy.exe",
+                "errors": {"scrcpy": "slow mirror"}}
+
+    monkeypatch.setattr(toolsdl, "ensure_tools", ensure)
+    monkeypatch.setattr(mw, "_server_answers", lambda: False)
+    task = mw._ToolsDownloadThread(mode="ensure")
+    task.adb_ready.connect(lambda: seen.append(list(calls)))
+    task.done.connect(lambda res: seen.append(res))
+    task.run()  # (in this thread)
+    assert calls == [False, True]
+    assert seen[0] == [False]  # adb_ready came between the two
+    assert seen[1]["errors"] == {"scrcpy": "slow mirror"} and seen[1]["scrcpy"] == "C:/t/scrcpy.exe"
+    # adb failing first: no early start, and its error is kept
+    calls.clear(), seen.clear()
+    monkeypatch.setattr(toolsdl, "ensure_tools", lambda on_progress=None, scrcpy=True: calls.append(scrcpy) or {
+        "note": "installed", "adb": None, "scrcpy": None if not scrcpy else "C:/t/scrcpy.exe",
+        "errors": {} if scrcpy else {"adb": "no network"}})
+    task = mw._ToolsDownloadThread(mode="ensure")
+    task.adb_ready.connect(lambda: seen.append("early"))
+    task.done.connect(lambda res: seen.append(res))
+    task.run()
+    assert "early" not in seen and seen[-1]["errors"] == {"adb": "no network"}
 
 
 def test_a_first_launch_whose_download_fails_says_adb_is_unavailable(qapp, first_launch):

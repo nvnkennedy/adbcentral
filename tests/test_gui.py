@@ -43,7 +43,7 @@ def test_theme_stylesheet(qapp):
     from adbcentral.gui import theme
 
     names = theme.theme_names()
-    assert names[:2] == ("dark", "light") and len(names) == 18
+    assert names == ("dark", "light")  # Black and White (1.2.0)
     for name in names:
         # every theme belongs to a dark/light pair
         pair = theme.counterpart(name)
@@ -57,9 +57,9 @@ def test_theme_stylesheet(qapp):
         assert theme.THEMES[name]["accent"] in css
         assert theme.theme_description(name)
     assert theme.THEMES["dark"]["accent"] not in theme.stylesheet("light")
-    # the old saturated sky-cyan accent and pure-white headings are gone
+    # the old sky-cyan accent is gone; text is white on Black (1.2.0: brighter text)
     assert "#38bdf8" not in theme.stylesheet("dark")
-    assert "#ffffff" not in theme.stylesheet("dark")
+    assert f"color: {theme.THEMES['dark']['text']};" in theme.stylesheet("dark")
     assert "QTabWidget::pane { border: 0" in theme.stylesheet("dark")
     assert "QFrame#animatedTabIndicator" in theme.stylesheet("dark")
     assert "QPushButton#latestFollowButton:checked" in theme.stylesheet("dark")

@@ -341,7 +341,9 @@ def _bash_console(qapp, answers):
     return console
 
 
-def test_bash_tab_completes_first_and_lists_on_the_second_press(qapp):
+def test_bash_tab_completes_and_lists_on_one_press(qapp):
+    """One Tab on a word begun completes as far as the options agree and
+    lists them (readline's show-all-if-ambiguous); more Tabs draw no second list."""
     from adbcentral.gui.console import Completion
 
     options = [Completion("./pdf_Handler.exe", "pdf_Handler.exe", 0, "exec"),
@@ -350,12 +352,44 @@ def test_bash_tab_completes_first_and_lists_on_the_second_press(qapp):
                                     "./pdf_Handler.": ("./pdf_Handler.", options)})
     try:
         console._set_line("./pdf")
-        console._do_complete()  # the first Tab: as far as they agree, no list
-        assert console._line == "./pdf_Handler." and console.shown == []
-        console._do_complete()  # the second in a row: the list
+        console._do_complete()  # one Tab: as far as they agree, and the list
+        assert console._line == "./pdf_Handler." and len(console.shown) == 1
+        assert sorted(console.shown[0]) == ["./pdf_Handler.exe", "./pdf_Handler.py"]
+        console._do_complete()  # again: not drawn twice for the same line
+        console._do_complete()
         assert len(console.shown) == 1 and console._line == "./pdf_Handler."
-        console._do_complete()  # and again: not drawn twice for the same line
-        assert len(console.shown) == 1
+    finally:
+        console.deleteLater()
+
+
+def test_one_tab_lists_a_folder_s_firmware_and_fs(qapp):
+    """As reported: in a folder with firmware/ and fs/, "cd f" + Tab
+    showed nothing and only a second Tab listed both."""
+    from adbcentral.gui.console import Completion
+
+    options = [Completion("firmware/", "firmware/", 3, "dir"), Completion("fs/", "fs/", 3, "dir")]
+    console = _bash_console(qapp, {"cd f": (None, options)})
+    try:
+        console._set_line("cd f")
+        console._do_complete()
+        assert console._line == "cd f"  # nothing in common past "f"
+        assert len(console.shown) == 1 and sorted(o.display for o in console.shown[0]) == ["firmware/", "fs/"]
+    finally:
+        console.deleteLater()
+
+
+def test_one_tab_lists_what_the_device_answers_later(qapp):
+    """The device's answer comes after the Tab: it is listed when it comes."""
+    from adbcentral.gui.console import Completion
+
+    options = [Completion("firmware/", "firmware/", 0, "dir"), Completion("fs/", "fs/", 0, "dir")]
+    console = _bash_console(qapp, {})  # (an answer that comes later)
+    try:
+        console._set_line("f")
+        console._do_complete()
+        assert console.shown == []
+        assert console.apply_completion_result("f", None, options)
+        assert len(console.shown) == 1 and console._line == "f"
     finally:
         console.deleteLater()
 

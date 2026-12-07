@@ -18,8 +18,8 @@ include adbcentral/py.typed
 recursive-include adbcentral *.md
 recursive-include adbcentral/assets *.ico *.png
 recursive-include adbcentral/licenses *
-# The bundled Windows GUI executable ships in the sdist as well as the wheel.
-recursive-include adbcentral/bin *.exe *.txt
+# The bundled Windows app (zipped) ships in the sdist as well as the wheel.
+recursive-include adbcentral/bin *.zip *.txt
 recursive-include scripts *.py
 recursive-include tests *.py
 recursive-include examples *.py

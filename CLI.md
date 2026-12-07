@@ -361,8 +361,8 @@ adbcentral shortcut
 ### `adbcentral gui`
 Launch the desktop app (the same as `adbcentral-gui`). The options below put it
 inside another program's window and let that program drive it; see
-[EMBEDDING.md](EMBEDDING.md). The standalone `ADBCentral-x.y.z-win64.exe` takes the
-same options.
+[EMBEDDING.md](EMBEDDING.md). The standalone `ADBCentral.exe` (in a GitHub release's
+`ADBCentral-x.y.z-win64.zip`) takes the same options.
 
 | Option | Meaning |
 |---|---|
@@ -370,6 +370,8 @@ same options.
 | `--api-port PORT` | Start the control API on 127.0.0.1 at this port (`0`: any free one). |
 | `--handshake-file FILE` | Write the control API's address and token to FILE once the window is up (as JSON). |
 | `--hide PARTS` | Leave out parts of the window, comma separated: `menubar`, `ribbon` (the tab row's commands: New, Quick connect and ⛶; also `toolbar`), `sidebar` (the session tree; also `tree`), `statusbar`, `log`, `settings` (since 1.1.0: Tools › Settings…, the Themes menu and the theme toggle, for a program that shows ADB Central's settings on its own page; see EMBEDDING.md, "Settings"). |
+| `--layout LAYOUT` | View › Layout for this run, `standard` or `compact`, from the first paint (since 1.2.0; not saved). |
+| `--theme NAME` | The theme for this run, its key or its name (`dark` or `Black`, `light` or `White`), from the first paint (since 1.2.0; not saved). |
 | `--json` | Accepted for symmetry; the GUI prints nothing. |
 
 ```bash

@@ -986,46 +986,36 @@ place.
 
 ## ADB Central on Windows: its name, its taskbar icon, its pins
 
-Windows names a process after its program file, and the GUI ran in
-`pythonw.exe`: Task Manager listed "Python" with Python's icon, and a taskbar
-pin of the window started a bare `pythonw`. Three parts fix that.
+No program file of ADB Central's own making runs on a user's PC: up to 1.1.2 the
+GUI ran as ADBCentral.exe, a copy of the interpreter whose icon and version
+resources ADB Central rewrote (breaking its signature), and the wheel carried a
+one-file exe that unpacked Python and Qt to the temporary folder on every start.
+Antivirus programs report both as a threat. Now:
 
-- **ADBCentral.exe** (`launcher.py`). `adbcentral-gui`, `adbcentral gui` and
-  `python main.py` start the GUI through `launcher.relaunch()`, which runs it in
-  `~/.adbcentral/launcher/<environment>/bin/ADBCentral.exe`: a copy of this Python's
-  `pythonw.exe` whose icon and version resources (Task Manager's name is the
-  `FileDescription`) are replaced with `UpdateResourceW`, beside copies of the
-  Python DLLs and a `pyvenv.cfg` pointing at the Python home — the layout of a
-  virtualenv made with copies. `ADBCentral.exe -m adbcentral_launch` runs a
-  generated module of the copy's own site folder, which puts the originating
-  `sys.path` back (a source checkout first, as `python main.py` has it), runs
-  the `.pth` files of its site folders (editable installs) and sets
-  `sys.executable` back to the real interpreter: pip, the update checks and
-  every helper process run the real Python, exactly as before. The copy is
-  rebuilt when Python, ADB Central or the icon change and checked once by starting
-  it (`--probe`); a copy that fails is not retried until something changes, and
-  any failure runs the GUI in-process as before. The launching process waits
-  1.5 s (a GUI that ends at once runs in-process instead) and ends; inside a job
-  that allows no breakaway (an IDE) it stays with the GUI. `ADBCENTRAL_NO_LAUNCHER=1`
-  turns it off; the test suite sets it. The one-file exe is ADB Central already.
-  `state.json` beside the copy records what it was built of (`built`: the stamp
-  of Python's files, ADB Central's version and the icon, and a hash of the
-  generated files), whether its check passed (`ok`) and what it was made for
-  (`prefix`, the environment, and `root`, the folder holding ADB Central).
-  `_forget_orphans` removes the copies whose Python,
-  environment or ADB Central folder is gone (a deleted venv, a removed checkout);
-  a folder on a drive that is not connected says nothing, and a copy without
-  that record is judged by what its generated script names.
-  A shortcut or a pin starts ADBCentral.exe itself, with nothing before it to
-  look at the copy. So unless `relaunch()` started it (which says so with
-  `ADBCENTRAL_LAUNCHER_CHECKED`), `run_branded` checks the copy first
-  (`_stale`): the launcher turned off, a failed check, a stamp that differs
-  from this Python's and ADB Central's (a `pip install -U` or a Python update
-  since), or no PySide6. A stale copy hands the start over (`_hand_over`): it
-  runs `adbcentral.cli.launch_gui` in the real interpreter and ends, so the GUI
-  comes up in a copy built anew, in plain Python when the launcher is turned
-  off, or as the wheel's executable when PySide6 is missing. If the hand-over
-  cannot start, the GUI runs in the copy after all.
+- **The GUI of a pip install runs in this Python's own `pythonw.exe`**, as it is
+  installed (`cli.launch_gui` runs it in-process; the shortcuts start
+  `pythonw -m adbcentral gui`). Task Manager names that process after Python's
+  program file; the taskbar, the pins and the shortcuts show ADB Central's name and
+  icon (the parts below).
+- **Without PySide6, the bundled app** (`bundled.py`): the wheel carries the
+  one-folder PyInstaller build zipped (`adbcentral/bin/adbcentral-gui.zip`), unpacked
+  once per version to `%LOCALAPPDATA%\ADB Centralpp-<version>\` into a temporary
+  folder renamed into place when whole (a stamp written last, a fingerprint of the
+  zip's entries, the count of its files), so a half-unpacked app never runs and a
+  broken one is replaced; older versions' folders that are not running are removed.
+  `adbcentral-gui` and the shortcuts (`pythonw -m adbcentral.bundled`) start it on
+  its own; a run for another program (`--embed-into`) is waited for. The app records
+  the Python and package that unpacked it (`adbcentral-source.json`), so its own
+  shortcuts start that Python's `-m adbcentral.bundled`, which survives an update.
+- **The copies earlier versions left** (`launcher.py`): an old ADBCentral.exe that a
+  pin or a shortcut still starts runs its generated script, which calls
+  `launcher.run_branded`: it starts `launch_gui` in the real interpreter and ends.
+  At every start (and on a change of the taskbar's mode) the pins and the Desktop and
+  Start-menu shortcuts that start an old copy are pointed at what starts ADB Central
+  now (`winshell.revive_shortcuts`, through `retarget_shortcut`, which keeps their
+  app ID and icon), and `launcher.retire` removes the copies (`~/.adbcentral/launcher/*`,
+  `~/.adbcentral/gui/adbcentral-gui-*.exe`, and those of 3.1 and earlier in the
+  temporary folder) that are not running and that nothing starts any more.
 - **The window's identity** (`winshell.set_window_identity`, from
   `gui/taskbar.py`). The main window carries the app ID and what a pin shows
   and runs: `RelaunchCommand` (what the shortcuts start, see below), the name
@@ -1034,7 +1024,7 @@ pin of the window started a bare `pythonw`. Three parts fix that.
 - **The icon follows the taskbar's mode.** `scripts/make_icon.py` draws the
   dark and a light variant; `winshell.icon_file()` keeps lasting copies in
   `~/.adbcentral/icons` (shortcuts must not point into a pip-upgraded package or
-  the one-file exe's temp folder). A native event filter catches
+  the folder of an app an update replaces). A native event filter catches
   `WM_SETTINGCHANGE` "ImmersiveColorSet"; after a short pause the window icon
   follows `SystemUsesLightTheme`, and the icons of ADB Central's pins, Start-menu
   and Desktop shortcuts follow in a worker thread (their `.lnk` files, through
@@ -1044,49 +1034,33 @@ pin of the window started a bare `pythonw`. Three parts fix that.
   touched on the real `windows` platform, never from the tests' offscreen
   windows.
 
-What a shortcut or a pin starts is decided in `cli._resolve_gui_target`: the
-one-file exe itself (or the `adbcentral-gui` that started it, below); with
-PySide6, this environment's ADBCentral.exe; otherwise the `adbcentral-gui`
-launcher beside the interpreter, else `pythonw -m adbcentral gui`. ADBCentral.exe
-runs the GUI of this Python, so without PySide6 it would open nothing. Where
-nothing starts the GUI at all (no PySide6 and no bundled exe) no shortcut is
-written (`_no_gui`). The PowerShell fallback that writes a shortcut where COM
-fails holds no value in its script: name, target, arguments, folder and icon
-travel in `ADBCENTRAL_LNK_*` environment variables, because a path with an
+What a shortcut or a pin starts is decided in `cli._resolve_gui_target`: with
+PySide6, `pythonw -m adbcentral gui` of this interpreter; without it and with the
+bundled app, `pythonw -m adbcentral.bundled`; in the bundled app, the same through
+the Python that unpacked it (else the app itself, as for an app unzipped from a
+GitHub release). Where nothing starts the GUI at all (no PySide6 and no bundled app)
+no shortcut is written (`_no_gui`). The PowerShell fallback that writes a shortcut
+where COM fails holds no value in its script: name, target, arguments, folder and
+icon travel in `ADBCENTRAL_LNK_*` environment variables, because a path with an
 apostrophe or a typographic quote would end a quoted string in the script.
-
-Without PySide6 on Windows, `adbcentral-gui` runs the executable bundled in the
-wheel from a copy in `~/.adbcentral/gui` (`cli._staged_exe`): a running exe is
-locked, so running the packaged one in place would block
-`pip install --upgrade`, and the folder is the user's own, where no other
-account can leave a file under the copy's name. The name carries version and
-size; a copy is run again only while it equals the packaged exe byte for
-byte, a new one is written under a temporary name and renamed, and the copies
-of other builds are deleted. `launch_gui` tells that exe what started it
-(`ADBCENTRAL_GUI_STARTED_BY`), so its shortcuts, their upkeep and its pin's
-`RelaunchCommand` name `adbcentral-gui` and not the copy, which the next
-upgrade replaces. A shortcut or a pin that starts a copy of the wheel's exe
-all the same is pointed at what starts ADB Central, at every start and on a
-mode change (`winshell.revive_shortcuts`, through `retarget_shortcut`, which
-keeps its app ID and icon). `cli._revive_shortcuts` adds the Desktop and
-Start-menu shortcuts to the pins whether or not shortcut upkeep is on, and
-creates none. `winshell.pinned_shortcuts()` covers `User Pinned\TaskBar` and
-`User Pinned\ImplicitAppShortcuts\*`, where Windows keeps the pin of a window
-whose app ID no Start-menu shortcut has.
+`winshell.pinned_shortcuts()` covers `User Pinned\TaskBar` and
+`User Pinned\ImplicitAppShortcuts\*`, where Windows keeps the pin of a window whose
+app ID no Start-menu shortcut has.
 
 ## Packaging
 
 - `pyproject.toml` — package metadata, the console-script/gui-script entry
   points, optional extras (`gui`, `winrm`, `all`), and package assets.
-- `adbcentral-gui.spec` + `scripts/build_exe.py` — PyInstaller build of the
-  versioned GUI executable (`dist/ADBCentral-<version>-win64.exe`). `collect_all`
-  pulls the entire pywinrm/NTLM stack so WinRM works in the frozen exe.
-  `scripts/gui_entry.py` is the frozen entry point (with a startup self-test hook).
-- `scripts/release.py` — copy that exe into `adbcentral/bin/adbcentral-gui.exe`
-  (package data, git-ignored), build wheel+sdist, check the wheel contains the
-  exe. Pushing a `v*` tag publishes the same files on the GitHub Release, the
-  one place ADB Central is released. `adbcentral-gui` starts the bundled exe when PySide6 is
-  not installed, from a copy in `~/.adbcentral/gui` (see above).
+- `adbcentral-gui.spec` + `scripts/build_exe.py` — PyInstaller build of the GUI as
+  one folder (`dist/ADBCentral/`: `ADBCentral.exe` and `_internal/`; never one file,
+  never packed), zipped to `dist/ADBCentral-<version>-win64.zip` (the GitHub release)
+  and `adbcentral/bin/adbcentral-gui.zip` (the wheel). `collect_all` pulls the entire
+  pywinrm/NTLM stack so WinRM works in the frozen app. `scripts/gui_entry.py` is the
+  frozen entry point (with a startup self-test hook).
+- `scripts/release.py` — copy that zip into `adbcentral/bin/` (package data,
+  git-ignored), build wheel+sdist, check that every wheel carries the zipped app with
+  `ADBCentral.exe` in it and no program file. Pushing a `v*` tag builds and publishes
+  the same files on the GitHub Release (`.github/workflows/release.yml`).
 
 ## Where things live at runtime
 
@@ -1099,8 +1073,8 @@ whose app ID no Start-menu shortcut has.
 ├── logs/             temp scrollback archives (cleaned on close; 1 GB each at most;
 │                     named after their process, which holds a lock there while
 │                     it runs, so a start's clean-up spares another's)
-├── launcher/         Windows: one ADBCentral.exe per Python environment (launcher.py)
-├── gui/              Windows: the copy of the wheel's exe that adbcentral-gui runs without PySide6
+├── launcher/         Windows, 1.1.2 and earlier: renamed interpreters, removed once nothing starts them
+├── gui/              Windows, 1.1.2 and earlier: copies of the one-file exe, removed likewise
 ├── icons/            the dark and light icons that shortcuts and pins point at
 └── crash.log         uncaught GUI errors
 ```

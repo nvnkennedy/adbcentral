@@ -45,6 +45,8 @@ class EmbedOptions:
     handshake: Optional[str] = None  # where the API's address and token go
     hide: Tuple[str, ...] = ()  # parts of the window to leave out
     token: Optional[str] = None  # the API's token, when the host chose it
+    layout: Optional[str] = None  # View > Layout for this run: "standard" or "compact"
+    theme: Optional[str] = None  # the theme for this run (a theme key)
 
     @property
     def embedded(self) -> bool:
@@ -97,6 +99,9 @@ def _hide_parts(text: str) -> Tuple[str, ...]:
     return parts
 
 
+LAYOUTS = ("standard", "compact")
+
+
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     """The embedding options, on *parser* (``adbcentral gui`` has them too)."""
     parser.add_argument(
@@ -111,6 +116,13 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--hide", type=_hide_parts, default=(), metavar="PARTS",
         help="leave out parts of the window, comma separated: " + ", ".join(HIDE_PARTS))
+    parser.add_argument(
+        "--layout", choices=LAYOUTS, type=str.lower, metavar="LAYOUT",
+        help="View > Layout for this run, from the first paint (not saved): " + " or ".join(LAYOUTS))
+    parser.add_argument(
+        "--theme", metavar="NAME",
+        help="the theme for this run, from the first paint (not saved): a theme's key or "
+             "name (GET /v1/settings/schema lists them)")
 
 
 def parse(argv) -> EmbedOptions:
@@ -120,7 +132,8 @@ def parse(argv) -> EmbedOptions:
     add_arguments(parser)
     known, _rest = parser.parse_known_args([str(a) for a in (argv or [])])
     return EmbedOptions(parent=known.parent, api_port=known.api_port,
-                        handshake=known.handshake, hide=tuple(known.hide or ()))
+                        handshake=known.handshake, hide=tuple(known.hide or ()),
+                        layout=known.layout, theme=known.theme)
 
 
 def take_token(environ=None) -> Optional[str]:
@@ -480,6 +493,9 @@ if Signal is not None:
                 return
             ratio = float(window.devicePixelRatioF() or 1.0)
             area = QSize(max(1, round(size[0] / ratio)), max(1, round(size[1] / ratio)))
+            fit = getattr(window, "fit_host_area", None)
+            if callable(fit):
+                fit(area)  # (a narrow area: the session tree floats, see MainWindow)
             # What Qt can set: never smaller than the window's minimum.  Asked
             # for the area itself, a window clamped to its minimum never
             # equalled it, and was resized again every POLL_MS, for ever.

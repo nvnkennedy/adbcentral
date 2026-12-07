@@ -15,6 +15,7 @@ venv/
 # scripts/build_exe.py for the wheel and attached to GitHub Releases, so it
 # does not belong in git history.
 adbcentral/bin/*.exe
+adbcentral/bin/*.zip
 
 # Editor / OS noise
 *.lnk

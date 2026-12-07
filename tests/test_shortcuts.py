@@ -1,10 +1,9 @@
 """The Desktop and Start-menu shortcuts start the ADB Central installed in this
 Python. They are never written by a process running another copy (a source
 checkout started with ``python main.py`` while an older release is installed),
-a refresh that failed is reported as failed, and the bundled-exe fallback does
-not leave a copy of every old build behind."""
+a refresh that failed is reported as failed, and the copies of the one-file
+exe that earlier versions left behind are removed."""
 import os
-import sys
 
 import pytest
 
@@ -123,20 +122,20 @@ def test_an_unresolved_known_folder_is_an_error_not_a_relative_path(monkeypatch)
 
 
 # --------------------------------------------------------------------------- #
-# a Python without PySide6: the GUI is the executable the wheel brings
+# a Python without PySide6: the GUI is the app the wheel brings
 # --------------------------------------------------------------------------- #
-def test_without_pyqt5_a_shortcut_starts_adbcentral_gui_not_adbcentral_exe(monkeypatch, tmp_path):
-    """ADBCentral.exe runs the GUI of this Python, so without PySide6 it opens
-    nothing: `adbcentral shortcut` wrote it all the same and said "Created"."""
-    scripts = tmp_path / "Scripts"
-    scripts.mkdir()
-    (scripts / "adbcentral-gui.exe").write_bytes(b"MZ")
-    monkeypatch.setattr(sys, "executable", str(tmp_path / "python.exe"))
+def test_without_pyside6_a_shortcut_starts_the_bundled_app(monkeypatch, tmp_path):
+    """Through this Python's -m adbcentral.bundled, which starts the app of
+    whatever version is installed then (never a copy of a program file)."""
+    import adbcentral.bundled as bundled
+
+    pyw = tmp_path / "pythonw.exe"
+    pyw.write_bytes(b"MZ")
+    monkeypatch.setattr(cli, "windowless_python", lambda: str(pyw))
     monkeypatch.setattr(launcher, "has_qt", lambda: False)
-    monkeypatch.setattr(launcher, "gui_command", lambda build=True: pytest.fail("ADBCentral.exe was asked for"))
-    assert cli._resolve_gui_target() == (str(scripts / "adbcentral-gui.exe"), "", str(scripts))
-    os.remove(scripts / "adbcentral-gui.exe")  # no launcher beside the interpreter (pip install --user)
-    assert cli._resolve_gui_target() == (str(tmp_path / "python.exe"), "-m adbcentral gui", str(tmp_path))
+    monkeypatch.setattr(bundled, "available", lambda: True)
+    assert cli._resolve_gui_target() == (str(pyw), "-m adbcentral.bundled", str(tmp_path))
+    assert cli._no_gui() is None
 
 
 @pytest.fixture
@@ -164,18 +163,18 @@ def real_makers(monkeypatch, tmp_path):
 
 
 def test_no_shortcut_is_written_where_nothing_starts_the_gui(real_makers, monkeypatch, tmp_path, capsys):
-    """Neither PySide6 nor the wheel's executable (an install from source): the
+    """Neither PySide6 nor the wheel's app (an install from source): the
     shortcut would open nothing, and the command says what is missing."""
+    import adbcentral.bundled as bundled
+
     monkeypatch.setattr(launcher, "has_qt", lambda: False)
-    monkeypatch.setattr(cli, "_gui_exe_path", lambda: str(tmp_path / "missing.exe"))
+    monkeypatch.setattr(bundled, "available", lambda: False)
     assert cli.create_shortcut([]) == 1
     assert real_makers == []
     err = capsys.readouterr().err
     assert "Could not create or refresh" in err and 'pip install "adbcentral[gui]"' in err
 
-    exe = tmp_path / "adbcentral-gui.exe"  # the wheel's executable: adbcentral-gui starts it
-    exe.write_bytes(b"MZ")
-    monkeypatch.setattr(cli, "_gui_exe_path", lambda: str(exe))
+    monkeypatch.setattr(bundled, "available", lambda: True)  # the wheel's app: the shortcuts start it
     assert cli.create_shortcut([]) == 0
     assert sorted(os.path.basename(os.path.dirname(path)) for path in real_makers) == ["desk", "start"]
     assert "Created/refreshed" in capsys.readouterr().out
@@ -293,12 +292,12 @@ def test_the_powershell_fallback_never_runs_a_path_as_a_command(written, tmp_pat
 
 
 # --------------------------------------------------------------------------- #
-# the bundled exe's copies
+# the copies of the one-file exe that 1.1.2 and earlier left behind
 # --------------------------------------------------------------------------- #
 @pytest.fixture
 def staging(tmp_path, monkeypatch):
-    """A packaged exe, the folder its copies go to (in a home of the test's
-    own) and a temp folder, where they went up to 3.1.0."""
+    """The folder 1.1.2 put its copies in (in a home of the test's own) and a
+    temp folder, where they went up to 3.1.0."""
     import tempfile
     import types
 
@@ -309,9 +308,7 @@ def staging(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(temp))
-    src = tmp_path / "adbcentral-gui.exe"
-    src.write_bytes(b"MZ" * 10)
-    return types.SimpleNamespace(src=src, temp=temp, folder=folder)
+    return types.SimpleNamespace(temp=temp, folder=folder)
 
 
 def test_older_staged_copies_are_removed(staging):
@@ -324,12 +321,12 @@ def test_older_staged_copies_are_removed(staging):
         path.write_bytes(b"old build")
     for path in unrelated:
         path.write_bytes(b"keep")
-    staged = cli._staged_exe(str(staging.src))
-    assert os.path.isfile(staged) and not any(path.exists() for path in stale)
+    launcher.retire([])
+    assert not any(path.exists() for path in stale)
     assert all(path.exists() for path in unrelated)
 
 
-def test_a_copy_that_cannot_be_removed_does_not_stop_the_launch(staging, monkeypatch):
+def test_a_copy_that_cannot_be_removed_does_not_stop_the_start(staging, monkeypatch):
     running = staging.folder / "adbcentral-gui-0.0.1-1.exe"
     running.write_bytes(b"still running")
 
@@ -337,5 +334,5 @@ def test_a_copy_that_cannot_be_removed_does_not_stop_the_launch(staging, monkeyp
         raise PermissionError(32, "in use", path)
 
     monkeypatch.setattr(os, "remove", locked)
-    staged = cli._staged_exe(str(staging.src))
-    assert os.path.dirname(staged) == str(staging.folder) and running.exists()
+    assert launcher.retire([]) == []
+    assert running.exists()

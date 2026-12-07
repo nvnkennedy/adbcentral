@@ -267,7 +267,7 @@ class WelcomeScreen(QScrollArea):
         centre.addWidget(card)
         centre.addStretch(1)
         outer.addLayout(centre)
-        outer.addStretch(3)  # sit in the upper third, not floating mid-canvas
+        outer.addStretch(1)  # in the middle of its area, up and down as across
         self.mode = None
         self._fitting = False
         self._apply(self.MODES[0])
@@ -351,13 +351,19 @@ class WelcomeScreen(QScrollArea):
         try:
             self.card.ensurePolished()  # (the theme's fonts, before measuring)
             room = self.maximumViewportSize()
+            over = []
             for mode in self.MODES:
                 self._apply(mode)
                 wide, tall = self._needs(room.width())
                 if wide <= room.width() and tall <= room.height():
                     break
+                over.append((max(0, wide - room.width()) + max(0, tall - room.height()), len(over)))
             else:
-                self._apply(self.MODES[self.LEAST])
+                # nothing fits (a host's area smaller than the window's
+                # minimum): the one that leaves the least of itself out of
+                # sight, rather than always the 2 x 2 (one column in a narrow
+                # area, one row in a low one); the rest scrolls
+                self._apply(self.MODES[min(over)[1]])
             self.widget().updateGeometry()
         finally:
             self._fitting = False

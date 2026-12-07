@@ -583,6 +583,8 @@ class _ToolsDownloadThread(QThread):
     progress = Signal(int)
     stage = Signal(str)
     done = Signal(dict)
+    # a first install ("ensure"): adb is in, scrcpy may still be downloading
+    adb_ready = Signal()
 
     def __init__(self, mode="fetch", force=False):
         super().__init__()
@@ -594,7 +596,17 @@ class _ToolsDownloadThread(QThread):
         try:
             from ..toolsdl import fetch_tools, ensure_tools
             if self.mode == "ensure":
+                # adb first, then scrcpy: the window starts the adb server (and
+                # lists the devices) as soon as adb is in, not after scrcpy too.
+                # A first scrcpy install stops no adb server (toolsdl stops one
+                # only to replace a copy that is there).
+                first = ensure_tools(on_progress=self.progress.emit, scrcpy=False)
+                if first.get("adb") and not first.get("errors"):
+                    self.adb_ready.emit()
                 res = ensure_tools(on_progress=self.progress.emit)
+                res["errors"] = dict(first.get("errors") or {}, **(res.get("errors") or {}))
+                if first.get("note") == "installed":
+                    res["note"] = "installed"
             else:
                 res = fetch_tools(adb=True, scrcpy=True, force=self.force,
                                   on_progress=self.progress.emit,
@@ -969,7 +981,9 @@ class MainWindow(QMainWindow):
 
         self._build_status_indicators()
         self._install_shortcuts()
-        layout = settings_mod.get("layout", "standard")
+        # a host program's --layout for this run, else the saved one: set
+        # before the first paint, so the first layout pass has it
+        layout = embedding.active().layout or settings_mod.get("layout", "standard")
         self.set_layout_mode(layout if layout in self._layout_actions else "standard",
                              persist=False)
         self.refresh_sessions()
@@ -3844,6 +3858,7 @@ class MainWindow(QMainWindow):
         thread = _ToolsDownloadThread(mode=mode, force=force)
         self._dl = thread
         thread.progress.connect(self._dlg.setValue)
+        thread.adb_ready.connect(self._on_tools_adb_ready)
         if show_stage:
             thread.stage.connect(lambda s: self._dlg.setLabelText(f"Installing {s}…"))
         thread.done.connect(on_done)
@@ -3905,6 +3920,14 @@ class MainWindow(QMainWindow):
         ):
             self.log_panel.append(label)
 
+    def _on_tools_adb_ready(self) -> None:
+        """A first install has adb, and may still be downloading scrcpy: the
+        server starts now, so the devices show without waiting for scrcpy."""
+        if self._closing:
+            return
+        self._adb_started_early = True
+        self._begin_adb_startup()
+
     def _tools_done(self, res):
         _discard_dialog(getattr(self, "_dlg", None))
         self._dlg = None
@@ -3933,7 +3956,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Download failed",
                                 "Could not download the tools. Check your network, "
                                 "or install them manually (see Help).")
-        self._begin_adb_startup()
+        # (a first install that started it once adb was in: started already)
+        if not (self.__dict__.pop("_adb_started_early", False) and self._adb_state == "ready"):
+            self._begin_adb_startup()
 
     # The automatic adb / scrcpy update: first looked at once the window has
     # settled, then every hour (it runs when a day has passed since the last).
@@ -4278,7 +4303,9 @@ class MainWindow(QMainWindow):
             self._log(f"[WARNING] Theme: {theme.theme_label(name)}, but it could not be saved "
                       f"({save_error}); ADB Central will open with the previous one.")
         elif announce:
-            self._log(f"[OK] Theme: {theme.theme_label(name)}")
+            # the log only: the new colours say it, and a toast covered the
+            # page (inside a host program, the host's own page)
+            self._log_trace(f"[OK] Theme: {theme.theme_label(name)}")
 
     def _add_theme_choices(self, menu) -> dict:
         """List every theme in *menu* as a checkable item that applies exactly
@@ -4425,9 +4452,39 @@ class MainWindow(QMainWindow):
 
     def _tree_docks(self) -> bool:
         """Beside the pages (docked) rather than floating over them: pinned,
-        on the start page, or asked for by a host program (set_ui sidebar)."""
-        return bool(self._tree_pinned() or not self._device_tabs()
-                    or getattr(self, "_host_tree", False))
+        on the start page (unless a host's area is too narrow for it there:
+        see fit_host_area), or asked for by a host program (set_ui sidebar)."""
+        start_page = not self._device_tabs() and getattr(self, "_host_narrow_at", None) is None
+        return bool(self._tree_pinned() or start_page or getattr(self, "_host_tree", False))
+
+    def fit_host_area(self, area: QSize) -> None:
+        """A host program's area for this window (the embedder asks as it
+        follows it).  Narrower than the window with the session tree docked
+        beside the start page, the window stuck out of the area and the host
+        cut it, the start page's card with it: the tree then floats over the
+        page instead (Sessions opens it), as it does beside a device tab, and
+        docks again once the area is wide enough."""
+        try:
+            narrow_at = getattr(self, "_host_narrow_at", None)
+            if narrow_at is None:
+                dock = getattr(self, "_sidebar_dock", None)
+                if (self._device_tabs() or dock is None or dock.isHidden()
+                        or self._tree_pinned() or getattr(self, "_host_tree", False)):
+                    return
+                need = self.minimumSize().width()
+                if area.width() >= need:
+                    return
+                self._host_narrow_at = need  # what the docked tree needs
+                self._set_sidebar_visible(False)
+                self._sidebar_auto_hidden = True
+            elif area.width() >= narrow_at:
+                self._host_narrow_at = None
+                if (not self._device_tabs() and getattr(self, "_sidebar_auto_hidden", False)
+                        and getattr(self, "_work_area_saved", None) is None):
+                    self._sidebar_auto_hidden = False
+                    self._set_sidebar_visible(True)
+        except RuntimeError:
+            pass  # (closing)
 
     def _tree_pinned(self) -> bool:
         pin = getattr(self, "_tree_pin", None)

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from html import escape
 
-from PySide6.QtCore import QEvent, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QFrame, QLabel, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout,
                                QWidget)
 
@@ -247,8 +247,23 @@ class PageBar(QFrame):
         super().resizeEvent(event)
         self._check_room()
 
+    def showEvent(self, event):  # noqa: N802 (Qt's name)
+        super().showEvent(event)
+        QTimer.singleShot(0, self, self._check_room)  # with the room it has once shown
+
+    def changeEvent(self, event):  # noqa: N802 (Qt's name)
+        super().changeEvent(event)
+        if event.type() in (QEvent.FontChange, QEvent.StyleChange):
+            # the names' height follows the font: judged again with the
+            # final one (a host's DPI, the theme), not the first one's
+            QTimer.singleShot(0, self, self._check_room)
+
     def _check_room(self) -> None:
-        """Icons alone while Standard's names do not fit (see icons_only)."""
+        """Icons alone while Standard's names do not fit (see icons_only).
+        Judged again once the bar shows and after a font or style change: a
+        bar judged before its window had its size and its final font (a host
+        program's area at the first start) stayed icons only, which looks
+        like Compact, until a layout switch."""
         if self._compact:
             return
         narrow = self.width() < STANDARD_WIDTH

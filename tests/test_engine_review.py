@@ -1754,7 +1754,7 @@ def test_the_release_workflow_gates_on_version_tests_and_artifacts():
     rel = _repo_file(".github", "workflows", "release.yml")
     assert "adbcentral.__version__" in rel  # the tag must match
     assert "python scripts/run_tests.py -q" in rel  # the suite in batches (see that script)
-    assert "twine check" in rel and "wheel_has_exe" in rel
+    assert "twine check" in rel and "wheel_has_app" in rel
     assert "ADBCENTRAL_SELFTEST: winrm" in rel
     assert "fail_on_unmatched_files: true" in rel
 
@@ -1780,13 +1780,13 @@ def _release_under_test():
     return module
 
 
-def test_an_exe_older_than_its_sources_is_rebuilt(tmp_path, monkeypatch):
+def test_an_app_older_than_its_sources_is_rebuilt(tmp_path, monkeypatch):
     release = _release_under_test()
     monkeypatch.setattr(release, "ROOT", tmp_path)
     (tmp_path / "dist").mkdir()
     (tmp_path / "adbcentral").mkdir()
-    exe = tmp_path / "dist" / "ADBCentral-9.9.9-win64.exe"
-    exe.write_bytes(b"MZ-old")
+    exe = tmp_path / "dist" / "ADBCentral-9.9.9-win64.zip"
+    exe.write_bytes(b"PK-old")
     source = tmp_path / "adbcentral" / "core.py"
     source.write_text("# edited after the build\n", encoding="utf-8")
     os.utime(exe, (1_000_000, 1_000_000))
@@ -1797,11 +1797,11 @@ def test_an_exe_older_than_its_sources_is_rebuilt(tmp_path, monkeypatch):
 
     def fake_run(cmd, **kw):
         built.append(cmd)
-        exe.write_bytes(b"MZ-new")
+        exe.write_bytes(b"PK-new")
 
     monkeypatch.setattr(release, "run", fake_run)
-    target = release.bundle_exe("9.9.9")
-    assert built and target.read_bytes() == b"MZ-new"
+    target = release.bundle_app("9.9.9")
+    assert built and target.read_bytes() == b"PK-new"
 
     os.utime(exe, (3_000_000, 3_000_000))  # newer than every source again
     assert release.exe_is_stale(exe) is False
@@ -1818,8 +1818,8 @@ def test_a_failed_check_rolls_the_version_back(monkeypatch, tmp_path):
     monkeypatch.setattr(release, "ROOT", tmp_path)
     monkeypatch.setattr(release, "PYPROJECT", pyproject)
     monkeypatch.setattr(release, "INIT", init)
-    monkeypatch.setattr(release, "bundle_exe", lambda version, rebuild=False, **kw: None)
-    monkeypatch.setattr(release, "wheel_has_exe", lambda wheel: True)
+    monkeypatch.setattr(release, "bundle_app", lambda version, rebuild=False, **kw: None)
+    monkeypatch.setattr(release, "wheel_has_app", lambda wheel: True)
 
     def fake_run(cmd, **kw):
         if "twine" in cmd:

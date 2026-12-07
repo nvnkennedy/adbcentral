@@ -12,13 +12,14 @@ Usage
     python scripts/release.py minor              # 0.1.0 -> 0.2.0
     python scripts/release.py major              # 0.1.0 -> 1.0.0
     python scripts/release.py 0.1.1 --dry-run    # also builds with no release notes yet
-    python scripts/release.py 0.1.1 --rebuild-exe  # rebuild the exe even if dist/ has it
-    python scripts/release.py 0.1.1 --no-exe     # lean package without the Windows exe
+    python scripts/release.py 0.1.1 --rebuild-exe  # rebuild the app even if dist/ has it
+    python scripts/release.py 0.1.1 --no-exe     # lean package without the Windows app
 
-The wheel bundles the Windows GUI executable (adbcentral/bin/adbcentral-gui.exe). It
-is copied from dist/ADBCentral-<version>-win64.exe, which scripts/build_exe.py
-builds first when dist/ has none for the release version, or when the sources
-changed after it was built.
+The wheel bundles the Windows app, zipped (adbcentral/bin/adbcentral-gui.zip: one
+folder, ADBCentral.exe and _internal/).  It is copied from
+dist/ADBCentral-<version>-win64.zip, which scripts/build_exe.py builds first when
+dist/ has none for the release version, or when the sources changed after it
+was built.
 
 CHANGELOG.md must have a ``## <version>`` section for the new version (the
 GitHub Release is written from it): without one the release stops before
@@ -39,7 +40,8 @@ PYPROJECT = ROOT / "pyproject.toml"
 INIT = ROOT / "adbcentral" / "__init__.py"
 
 VERSION_RE = re.compile(r"^\s*\d+\.\d+\.\d+\s*$")
-BUNDLED_EXE = "adbcentral/bin/adbcentral-gui.exe"
+BUNDLED_APP = "adbcentral/bin/adbcentral-gui.zip"
+APP_EXE = "ADBCentral.exe"  # inside the zip, at its top
 
 
 def run(cmd, **kw) -> None:
@@ -47,13 +49,13 @@ def run(cmd, **kw) -> None:
     subprocess.run(cmd, check=True, cwd=ROOT, **kw)
 
 
-def release_exe(version: str) -> Path:
-    """The versioned executable scripts/build_exe.py writes for *version*."""
-    return ROOT / "dist" / f"ADBCentral-{version}-win64.exe"
+def release_zip(version: str) -> Path:
+    """The versioned zip of the app scripts/build_exe.py writes for *version*."""
+    return ROOT / "dist" / f"ADBCentral-{version}-win64.zip"
 
 
-# What the executable is built from: if any of this is newer than the exe on
-# disk, that exe is stale and must not be shipped.
+# What the app is built from: if any of this is newer than the zip on
+# disk, that zip is stale and must not be shipped.
 EXE_SOURCES = ("adbcentral", "scripts", "adbcentral-gui.spec")
 
 
@@ -69,7 +71,7 @@ def newest_source_mtime() -> float | None:
         else:
             continue
         for p in candidates:
-            if "__pycache__" in p.parts or p.name.endswith(".exe"):
+            if "__pycache__" in p.parts or p.name.endswith((".exe", ".zip")):
                 continue  # build output, not a source
             try:
                 mtime = p.stat().st_mtime
@@ -98,31 +100,41 @@ def exe_is_stale(exe: Path, newest: float | None = None) -> bool:
     return newest is not None and newest > built
 
 
-def bundle_exe(version: str, rebuild: bool = False, sources_mtime: float | None = None) -> Path:
-    """Copy this version's Windows executable into the package so the wheel
-    ships it, building the executable first when dist/ has none, when it is
-    older than the sources under adbcentral/ or scripts/ (or the spec file), or
-    when *rebuild* is set. *sources_mtime* is :func:`exe_is_stale`'s *newest*."""
-    exe = release_exe(version)
-    if not rebuild and exe.is_file() and exe_is_stale(exe, sources_mtime):
-        print(f"  {exe.name} is older than the sources — rebuilding")
+def bundle_app(version: str, rebuild: bool = False, sources_mtime: float | None = None) -> Path:
+    """Copy this version's zipped Windows app into the package so the wheel
+    ships it, building the app first when dist/ has none, when it is older
+    than the sources under adbcentral/ or scripts/ (or the spec file), or when
+    *rebuild* is set. *sources_mtime* is :func:`exe_is_stale`'s *newest*."""
+    built = release_zip(version)
+    if not rebuild and built.is_file() and exe_is_stale(built, sources_mtime):
+        print(f"  {built.name} is older than the sources — rebuilding")
         rebuild = True
-    if rebuild or not exe.is_file():
+    if rebuild or not built.is_file():
         run([sys.executable, "scripts/build_exe.py"])
-        if not exe.is_file():
-            sys.exit(f"scripts/build_exe.py did not produce {exe.relative_to(ROOT)}")
-    target = ROOT / BUNDLED_EXE
+        if not built.is_file():
+            sys.exit(f"scripts/build_exe.py did not produce {built.relative_to(ROOT)}")
+    target = ROOT / BUNDLED_APP
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(exe, target)
-    print(f"  bundled {exe.relative_to(ROOT)} -> {BUNDLED_EXE}")
+    shutil.copy2(built, target)
+    print(f"  bundled {built.relative_to(ROOT)} -> {BUNDLED_APP}")
+    # no program file of an earlier build next to it (the one-file exe of 1.1.2)
+    (target.parent / "adbcentral-gui.exe").unlink(missing_ok=True)
     return target
 
 
-def wheel_has_exe(wheel: Path) -> bool:
+def wheel_has_app(wheel: Path) -> bool:
+    """Whether *wheel* carries the zipped app, with ADBCentral.exe in it, and
+    no one-file exe (which unpacked itself to the temporary folder on every
+    start: antivirus programs report that as a threat)."""
+    import io
     import zipfile
 
     with zipfile.ZipFile(wheel) as zf:
-        return BUNDLED_EXE in zf.namelist()
+        names = zf.namelist()
+        if BUNDLED_APP not in names or any(n.endswith(".exe") for n in names):
+            return False
+        with zipfile.ZipFile(io.BytesIO(zf.read(BUNDLED_APP))) as app:
+            return APP_EXE in app.namelist()
 
 
 def current_version() -> str:
@@ -198,10 +210,10 @@ def main(argv=None) -> int:
     ap.add_argument(
         "--rebuild-exe",
         action="store_true",
-        help="rebuild dist/ADBCentral-<version>-win64.exe even if it already exists",
+        help="rebuild dist/ADBCentral-<version>-win64.zip even if it already exists",
     )
     ap.add_argument(
-        "--no-exe", action="store_true", help="build without the bundled Windows executable"
+        "--no-exe", action="store_true", help="build without the bundled Windows app"
     )
     args = ap.parse_args(argv)
 
@@ -246,14 +258,14 @@ def main(argv=None) -> int:
             shutil.rmtree(ROOT / "build")
         for egg in ROOT.glob("*.egg-info"):
             shutil.rmtree(egg)
-        # old packages only: dist/ADBCentral-<version>-win64.exe is the release exe
+        # old packages only: dist/ADBCentral-<version>-win64.zip is the release app
         for old in [*(ROOT / "dist").glob("*.whl"), *(ROOT / "dist").glob("*.tar.gz")]:
             old.unlink()
 
         if args.no_exe:
-            (ROOT / BUNDLED_EXE).unlink(missing_ok=True)
+            (ROOT / BUNDLED_APP).unlink(missing_ok=True)
         else:
-            bundle_exe(new, rebuild=args.rebuild_exe, sources_mtime=sources_mtime)
+            bundle_app(new, rebuild=args.rebuild_exe, sources_mtime=sources_mtime)
 
         run([sys.executable, "-m", "build"])
         artifacts = sorted((ROOT / "dist").glob("*.whl")) + sorted(
@@ -263,8 +275,9 @@ def main(argv=None) -> int:
             sys.exit("Build completed without producing a wheel or source archive.")
         if not args.no_exe:
             for wheel in (p for p in artifacts if p.suffix == ".whl"):
-                if not wheel_has_exe(wheel):
-                    sys.exit(f"{wheel.name} is missing {BUNDLED_EXE}")
+                if not wheel_has_app(wheel):
+                    sys.exit(f"{wheel.name} is missing {BUNDLED_APP} (with {APP_EXE} in it) "
+                             "or carries a program file")
         run([sys.executable, "-m", "twine", "check", *(str(p) for p in artifacts)])
         if no_notes:
             print(f"WARNING: {no_notes}; the real release stops until it has one.")

@@ -507,16 +507,16 @@ def test_a_python_without_pyside6_starts_the_bundled_executable(monkeypatch, tmp
     assert embed.command()[-2:] == ["-m", "adbcentral.gui.app"]  # PySide6 here: this Python
 
 
-def test_the_bundled_executable_is_run_from_a_copy(monkeypatch, tmp_path):
-    from adbcentral import cli
+def test_the_bundled_app_is_unpacked_once_and_started(monkeypatch):
+    """Not a copy of a one-file exe (which unpacked itself on every start):
+    the app the wheel carries, unpacked once per version (adbcentral.bundled)."""
+    from adbcentral import bundled
 
-    exe = tmp_path / "adbcentral-gui.exe"
-    exe.write_bytes(b"MZ")
     monkeypatch.setattr(embed.os, "name", "nt")
-    monkeypatch.setattr(cli, "_gui_exe_path", lambda: str(exe))
-    monkeypatch.setattr(cli, "_staged_exe", lambda src: src + ".copy")
-    assert embed._bundled_gui() == str(exe) + ".copy"
-    exe.unlink()
+    monkeypatch.setattr(bundled, "available", lambda: True)
+    monkeypatch.setattr(bundled, "ensure_app", lambda *a, **k: "C:\apps\app-1\ADBCentral.exe")
+    assert embed._bundled_gui() == "C:\apps\app-1\ADBCentral.exe"
+    monkeypatch.setattr(bundled, "available", lambda: False)
     assert embed._bundled_gui() is None
 
 

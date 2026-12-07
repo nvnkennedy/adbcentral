@@ -425,11 +425,10 @@ deploy_serve(["lab-pc-01", "lab-pc-02"], "DOMAIN\\user", "password", on_status=p
         <p class="desc">Small conveniences that make long sessions nicer.</p>
         <div class="mode"><span class="tag gui">GUI</span>
           <ul class="steps">
-            <li><b>Themes</b> — Graphite / Porcelain by default, plus Black / White,
-            Slate / Mist, Night / Paper and Mocha / Latte, all soft on the eyes.
-            <b>View → Toggle dark / light theme</b> switches between your last dark and
-            last light theme; the <b>Themes</b> menu and <b>Settings → Themes</b> pick
-            any theme directly.</li>
+            <li><b>Themes</b> — Black (white text, vivid colours on black) and White
+            (near-black text on white). <b>View → Toggle dark / light theme</b> switches
+            between them; the <b>Themes</b> menu and <b>Settings → Themes</b> pick one
+            directly.</li>
             <li><b>Layout</b> — <b>View → Layout</b>: Standard shows each page's name
             under its icon, Compact shows icons only and slims every row.</li>
             <li><b>Split view</b> — <b>Split</b> at the bottom of the page list (or
@@ -503,7 +502,7 @@ tadb = launch(parent=area_window_handle)   # frame.winfo_id(), panel.GetHandle()
 tadb.open("SERIAL", page="logcat")
 print(tadb.shell("SERIAL", "getprop ro.product.model"))</code></pre></div></div>
         <div class="mode"><span class="tag cli">Any language</span>
-          <div class="code"><pre><code>ADBCentral-1.1.2-win64.exe --embed-into &lt;window handle&gt; --api-port 0 --handshake-file &lt;file&gt;
+          <div class="code"><pre><code>ADBCentral.exe --embed-into &lt;window handle&gt; --api-port 0 --handshake-file &lt;file&gt;
 GET  /v1/devices     POST /v1/open {"serial": "…", "page": "files"}
 POST /v1/device {"serial": "…", "method": "shell", "args": ["…"]}</code></pre></div></div>
       </article>

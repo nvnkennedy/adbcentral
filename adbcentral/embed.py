@@ -412,25 +412,24 @@ def _has_gui() -> bool:
 
 
 def _bundled_gui() -> Optional[str]:
-    """The executable the Windows wheel carries (a copy of it, so an upgrade
-    can replace the packaged file), or None."""
+    """The Windows app the wheel carries, unpacked once per version
+    (:mod:`bundled`), or None."""
     if os.name != "nt":
         return None
     try:
-        from .cli import _gui_exe_path, _staged_exe
+        from . import bundled
     except Exception:
         return None
-    path = _gui_exe_path()
-    if not os.path.isfile(path):
+    if not bundled.available():
         return None
-    return _staged_exe(path)
+    return bundled.ensure_app()
 
 
 def command(exe: Optional[str] = None) -> list:
-    """What starts ADB Central: *exe* (``ADBCentral-x.y.z-win64.exe``), else the
+    """What starts ADB Central: *exe* (an ``ADBCentral.exe``), else the
     ADB Central of this Python, with no console window.  ADB Central's GUI runs on
-    PySide6: in a Python without it (a PyQt5 program's, say) the executable
-    the Windows wheel carries is started instead."""
+    PySide6: in a Python without it (a PyQt5 program's, say) the app the
+    Windows wheel carries is started instead."""
     if exe:
         return [exe]
     if not _has_gui():
@@ -446,7 +445,8 @@ def command(exe: Optional[str] = None) -> list:
 
 
 def launch(parent: Optional[int] = None, *, exe: Optional[str] = None, hide: Sequence[str] = (),
-           api_port: int = 0, timeout: float = 90.0, extra_args: Sequence[str] = ()) -> Embedded:
+           api_port: int = 0, timeout: float = 90.0, extra_args: Sequence[str] = (),
+           layout: Optional[str] = None, theme: Optional[str] = None) -> Embedded:
     """Start ADB Central inside the window *parent* (a window handle: ``int(
     widget.winId())`` in Qt), or as a window of its own when None, and wait
     until its control API answers.
@@ -455,6 +455,9 @@ def launch(parent: Optional[int] = None, *, exe: Optional[str] = None, hide: Seq
     statusbar, log; toolbar and tree are the ribbon's and the sidebar's
     7.0.0 names; ``settings``: ADB Central's own ways to its settings, for a
     program whose Settings page shows them through :meth:`Client.settings_schema`).
+    *layout* (``"standard"`` or ``"compact"``) and *theme* (a theme's key or name) are
+    this run's View > Layout and theme from the first paint, not saved: the
+    host's own, so ADB Central never comes up in another and then switches.
     Raises ADBCentralError when it did not start within
     *timeout* seconds (its first start may fetch adb and scrcpy)."""
     token = secrets.token_urlsafe(32)
@@ -465,6 +468,10 @@ def launch(parent: Optional[int] = None, *, exe: Optional[str] = None, hide: Seq
         args += ["--embed-into", str(int(parent))]
     if hide:
         args += ["--hide", ",".join(hide)]
+    if layout:
+        args += ["--layout", str(layout)]
+    if theme:
+        args += ["--theme", str(theme)]
     args += [str(a) for a in extra_args]
     env = dict(os.environ, **{TOKEN_ENV: token})
     try:

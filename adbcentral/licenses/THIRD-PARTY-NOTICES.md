@@ -4,7 +4,7 @@ ADB Central is Copyright © 2026 Naveen Daniel Kennedy and is licensed under the
 General Public License version 3 (`GPL-3.0.txt`, beside this file). It comes with
 no warranty.
 
-The Windows app (`ADBCentral-*-win64.exe`), and the wheel and source package that
+The Windows app (`ADBCentral.exe` in `ADBCentral-*-win64.zip`), and the wheel and source package that
 carry it, also contain the software listed below, each under its own licence.
 **The app as a whole is distributed under the GPL v3.**
 

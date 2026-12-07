@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import ntpath
 import os
-import re
 import sys
 import uuid
 from typing import Dict, Iterable, List, Optional
@@ -485,23 +484,19 @@ def is_adbcentral_shortcut(info) -> bool:
     return target in ("pythonw.exe", "python.exe") and "adbcentral" in str(info.get("args") or "")
 
 
-_EXE_COPY = re.compile(r"adbcentral-gui-[^-]+-\d+\.exe", re.IGNORECASE)  # as cli._staged_exe names them
-
-
 def revive_shortcuts(paths: Iterable[str], target: str, args: str, workdir: str) -> List[str]:
-    """Point every shortcut of *paths* that starts a copy of the wheel's exe
-    at *target* with *args* in *workdir*.  Up to 3.1 a pin made of that exe's
-    window started the copy it ran from, in the temp folder: the version of
-    that day for as long as the copy was there (and that one wrote the other
-    shortcuts back to itself), and nothing once it was deleted.  Returns the
-    ones changed (Explorer and the taskbar are told)."""
-    if _EXE_COPY.fullmatch(ntpath.basename(target)):
+    """Point every shortcut of *paths* that starts a program copy an earlier
+    version made (:func:`launcher.is_old_copy`: a renamed interpreter of 1.1.2
+    and earlier, a copy of the wheel's one-file exe) at *target* with *args* in
+    *workdir*.  Returns the ones changed (Explorer and the taskbar are told)."""
+    from .launcher import is_old_copy
+
+    if is_old_copy(target):
         return []  # itself a copy that will go
     changed = []
     for path in paths:
         info = read_shortcut(path)
-        old = str((info or {}).get("target") or "")
-        if not _EXE_COPY.fullmatch(ntpath.basename(old)):
+        if not is_old_copy(str((info or {}).get("target") or "")):
             continue
         if retarget_shortcut(path, target, args, workdir):
             changed.append(path)

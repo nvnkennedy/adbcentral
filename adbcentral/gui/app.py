@@ -269,7 +269,8 @@ def _set_app_user_model_id():
     """Tell Windows this process is its OWN app (not generic python/pythonw), so
     the taskbar groups its windows under our icon instead of a blank/Python
     one. Must run before any window is created.  (Task Manager names a process
-    after its program file: that is ADBCentral.exe's part, see launcher.)"""
+    after its program file: Python's own pythonw.exe here, ADB Central in the
+    bundled app; see launcher for why nothing renames the interpreter.)"""
     if sys.platform != "win32":
         return
     try:
@@ -614,7 +615,8 @@ def main(argv=None):
     # cold ADB launches without ever blocking first paint.
     _prewarm_adb_server()
     # Stylesheet plus the placeholder-text palette role (not reachable via QSS).
-    theme.apply_to_app(app, settings_mod.get("theme"))
+    # (a host program's --theme for this run, else the saved one)
+    theme.apply_to_app(app, theme.key_for(options.theme) or settings_mod.get("theme"))
     _install_app_logging()
     _install_excepthook()
     _first_run_tasks()

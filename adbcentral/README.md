@@ -175,12 +175,9 @@ A tabbed, multi-device workspace:
   theme, terminal font + size, default scrcpy video and audio options,
   adb/scrcpy paths, logcat format, startup behaviour, and the screen
   renderer (scrcpy, or ADB screencap for builds where scrcpy can't run). The
-  default pair is Graphite (dark) and Porcelain (light): layered neutral surfaces
-  with soft text. Ocean/Sky, Dusk/Lavender, Evergreen/Meadow, Black/White,
-  Slate/Mist (cool blue-grey), Night/Paper (warm reading), Mocha/Latte and High
-  contrast (dark and light) are extra pairs; View › Toggle dark / light theme switches
-  between your last dark and last light theme, and terminal and log views stay
-  dark in every theme. The status bar is coloured by state (connected, errors,
+  themes are Black (the default: a black page, white text, vivid colours) and White
+  (a white page, near-black text); View › Toggle dark / light
+  theme switches between them, and terminal and log views stay dark in both. The status bar is coloured by state (connected, errors,
   warnings, the ADB server and devices).
 - **Crash-proof:** a startup-failure native popup + crash log, a global
   exception hook that logs and shows a non-fatal popup, and clean thread
@@ -443,7 +440,7 @@ view.started.connect(lambda: view.client.open("R58M12345", page="files"))
 layout.addWidget(view)
 ```
 
-From another language, start `ADBCentral-x.y.z-win64.exe --embed-into <window handle>
+From another language, start `ADBCentral.exe --embed-into <window handle>
 --api-port 0 --handshake-file <file>` and call the API. [EMBEDDING.md](https://github.com/NVNKENNEDY/adbcentral/blob/main/EMBEDDING.md) has the
 whole API, and examples for Python, Delphi and C#.
 
@@ -662,24 +659,26 @@ adbcentral
 
 ---
 
-## Building the GUI exe & releasing
+## Building the GUI app & releasing
 
 ```bash
 python scripts/make_icon.py        # (re)generate the icon
-python scripts/build_exe.py        # -> dist/ADBCentral-<version>-win64.exe
-# release.py bundles that exe into the wheel (building it when dist/ has none):
-python scripts/release.py patch    # bump -> test -> exe -> build -> twine check -> upload
+python scripts/build_exe.py        # -> dist/ADBCentral/ (one folder) and dist/ADBCentral-<version>-win64.zip
+# release.py bundles that zip into the wheel (building it when dist/ has none):
+python scripts/release.py patch    # bump -> test -> app -> build -> twine check
 ```
 
 `adbcentral-gui` runs from the installed package when PySide6 is available
-(`adbcentral[gui]`) and otherwise starts the executable bundled in the wheel
-(`adbcentral/bin/adbcentral-gui.exe`). The same executable is attached to the GitHub
-Release, whose page shows that version's section of `CHANGELOG.md`
-(`python scripts/release_notes.py` prints it). Pushing a `v*` tag builds the exe,
-the wheel and the source archive (about 37 MB each, because both carry the exe)
-and attaches them to that release. `scripts/release.py` builds the same files
-locally; it supports `--rebuild-exe` to rebuild the executable first, and
-`--no-exe` for a lean package.
+(`adbcentral[gui]`), in this Python's own `pythonw.exe`, and otherwise starts the app
+bundled in the wheel (`adbcentral/bin/adbcentral-gui.zip`, one folder, unpacked once
+per version to `%LOCALAPPDATA%\ADB Centralpp-<version>\`). Nothing unpacks itself
+on every start and no program file is copied or rewritten: antivirus programs report
+those as threats. The same zip is attached to the GitHub Release, whose page shows
+that version's section of `CHANGELOG.md` (`python scripts/release_notes.py` prints
+it). Pushing a `v*` tag builds the app, the wheel and the source archive (both carry
+the zip) and attaches them to that release. `scripts/release.py` builds the same files
+locally; it supports `--rebuild-exe` to rebuild the app first, and `--no-exe` for a
+lean package.
 
 ---
 

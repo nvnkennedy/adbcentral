@@ -54,7 +54,7 @@ DEFAULTS = {
     "settings_version": 5,
     "theme": "dark",  # key from adbcentral.gui.theme.THEMES
     # The most recent dark and light theme: the ribbon's dark/light toggle
-    # returns to these (Graphite / Porcelain until another one is chosen).
+    # returns to these (Black / White: the only two themes since 1.2.0).
     "theme_last_dark": "dark",
     "theme_last_light": "light",
     "term_font": "Consolas",

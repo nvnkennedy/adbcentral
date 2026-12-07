@@ -20,7 +20,7 @@ def _release():
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """A release tree at 1.2.3 whose sources predate dist/'s 1.2.4 exe, and a
+    """A release tree at 1.2.3 whose sources predate dist/'s 1.2.4 app, and a
     fake ``run`` that records commands and fakes `python -m build`."""
     release = _release()
     (tmp_path / "adbcentral").mkdir()
@@ -31,15 +31,15 @@ def project(tmp_path, monkeypatch):
     init.write_text('__version__ = "1.2.3"\n', encoding="utf-8")
     (tmp_path / "CHANGELOG.md").write_text("## 1.2.4\n\n- A fix.\n\n## 1.2.3\n\n- Older.\n",
                                            encoding="utf-8")
-    exe = tmp_path / "dist" / "ADBCentral-1.2.4-win64.exe"
-    exe.write_bytes(b"MZ-tested")
+    exe = tmp_path / "dist" / "ADBCentral-1.2.4-win64.zip"
+    exe.write_bytes(b"PK-tested")
     for path in (pyproject, init):
         os.utime(path, (1_000_000, 1_000_000))
     os.utime(exe, (2_000_000, 2_000_000))  # built after the last source edit
     monkeypatch.setattr(release, "ROOT", tmp_path)
     monkeypatch.setattr(release, "PYPROJECT", pyproject)
     monkeypatch.setattr(release, "INIT", init)
-    monkeypatch.setattr(release, "wheel_has_exe", lambda wheel: True)
+    monkeypatch.setattr(release, "wheel_has_app", lambda wheel: True)
     ran = []
 
     def fake_run(cmd, **kw):
@@ -57,8 +57,8 @@ def test_the_tested_exe_survives_the_version_bump(project):
     release, root, ran = project
     assert release.main(["patch", "--skip-tests", "--dry-run"]) == 0
     assert not any("build_exe.py" in " ".join(cmd) for cmd in ran)
-    bundled = root / "adbcentral" / "bin" / "adbcentral-gui.exe"
-    assert bundled.read_bytes() == b"MZ-tested"
+    bundled = root / "adbcentral" / "bin" / "adbcentral-gui.zip"
+    assert bundled.read_bytes() == b"PK-tested"
     assert '"1.2.4"' in (root / "adbcentral" / "__init__.py").read_text(encoding="utf-8")
 
 

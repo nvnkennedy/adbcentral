@@ -1,20 +1,19 @@
 """ADB Central colour palettes and the application-wide Qt stylesheet.
 
-Themes come in dark/light pairs that share one set of tokens and one
-stylesheet. The default pair is Graphite / Porcelain (layered, neither near-black
-nor near-white); Ocean / Sky, Dusk / Lavender, Evergreen / Meadow, Black / White,
-Slate / Mist, Night / Paper, Mocha / Latte and High contrast (dark and light)
-are extra pairs selectable in Settings and the Themes menu. The ribbon toggle reads as "light mode / dark
-mode": it switches to the most recently chosen theme of the other kind (see
-:func:`toggle_target`). A retired theme name still found in a settings file
-resolves to the default of its kind (see :func:`resolve_name`).
+Two themes, sharing one set of tokens and one stylesheet: **Black** (``dark``),
+white text and vivid colours on a black page, and **White** (``light``), near-black
+text on a white page with the same vivid colours, deepened to read on white. Cards,
+bars and fields sit one step off the page so the layers still read. The ribbon toggle switches between them
+(see :func:`toggle_target`). The sixteen other themes of 1.1 are gone (the user
+asked for these two, brighter); a settings file that still names one, or another
+retired theme, opens the theme of its kind (see :func:`resolve_name`).
 The stylesheet is deliberately "soft": surfaces are separated by fill and
 rounded corners rather than outlines, buttons are filled, and only text fields
 keep a hairline edge.
 
-Every palette is tuned for long sessions: no pure black or pure white surface,
-body text at roughly 9-13:1 on dark pages and 10-14:1 on light ones (brighter
-halates, dimmer strains), and muted accents instead of large saturated fills.
+Body text is white on Black and near-black on White (about 19-21:1), second
+lines nearly as bright, and the accent, the headings and the icons' hues are
+saturated: nothing reads dull or washed out (the user's choice for 1.2.0).
 
 Terminal-like surfaces (shell, logcat, the log dock) use the terminal colours
 below in both themes, so their ANSI and log-level colours are tuned for one
@@ -40,212 +39,31 @@ from functools import partial
 # ``accent`` is a FILL (primary buttons, checked boxes, text selection) under
 # ``on_accent`` text and icons; focus rings, hovered outlines and the tab
 # underline use ``accent_text``, so a theme may choose a deep, low-glare fill.
-_DARK = dict(  # Graphite
-    chrome="#1b1c1f", win="#202124", panel="#26272b", raised="#2d2e33",
-    button="#35373c", button_hover="#3e4046", input="#1c1d20", ribbon="#1b1c1f",
-    border="#3b3d44", frame="#6a6d75", line="#6e7179",
-    text="#e3e4e8", dim="#a7a9b0", placeholder="#83858d", sel="#2c3e57", sel_text="#f1f3f6",
-    accent="#6ea4e7", accent_hover="#89b6ee", accent_text="#8cb8ef", on_accent="#10131a",
-    section_text="#c9cbd1", danger="#b8454c", danger_text="#f28b90", on_danger="#fff6f6",
-    warn_text="#ecbb4c", ok_text="#8fc77c",
+_DARK = dict(  # Black: a black page, white text, vivid colours
+    chrome="#0a0a0c", win="#000000", panel="#121215", raised="#1c1c21",
+    button="#27272d", button_hover="#323239", input="#0b0b0e", ribbon="#0a0a0c",
+    border="#35353d", frame="#a3a3b0", line="#a9a9b5",
+    text="#ffffff", dim="#e4e4ea", placeholder="#a6a6b2", sel="#2563eb", sel_text="#ffffff",
+    accent="#1a64ec", accent_hover="#1f6af5", accent_text="#7cb8ff", on_accent="#ffffff",
+    section_text="#8fd3ff", danger="#d42a3e", danger_text="#ff8c99", on_danger="#ffffff",
+    warn_text="#ffd23f", ok_text="#4ef08f",
 )
-# Light palettes are deliberately dimmed (page luminance about 0.6 instead of
-# 0.85): full-brightness light surfaces were reported as painful to look at.
-_LIGHT = dict(  # Porcelain
-    chrome="#cdcfd3", win="#d4d6d9", panel="#dbdcdd", raised="#dfe0e1",
-    button="#cacdd1", button_hover="#c2c5ca", input="#e2e2e3", ribbon="#cdcfd3",
-    border="#b5b9c1", frame="#61656c", line="#656a70",
-    text="#1d2026", dim="#4d535b", placeholder="#666c74", sel="#bfcbdc", sel_text="#121d2a",
-    accent="#295b99", accent_hover="#214d84", accent_text="#25548f", on_accent="#f7f9fc",
-    section_text="#30353d", danger="#a53028", danger_text="#a53028", on_danger="#fff8f7",
-    warn_text="#704b00", ok_text="#2b6230",
-)
-# Black / White stay monochrome in character but soft. Pure #000000 behind
-# 17:1 text made every edge glare, so Black is a near-black page with gently
-# stepped greys and a deep, barely-blue steel primary under light text (the
-# light-grey fill outshone every button beside it). White is paper, not #ffffff.
-_BLACK = dict(
-    chrome="#0b0b0c", win="#0f0f10", panel="#161617", raised="#1d1d1f",
-    button="#252527", button_hover="#2e2e31", input="#0a0a0b", ribbon="#0b0b0c",
-    border="#2b2b2e", frame="#68686c", line="#6c6c70",
-    text="#cbcbce", dim="#949498", placeholder="#7a7a7e", sel="#2f343c", sel_text="#ececee",
-    accent="#3b424d", accent_hover="#474f5c", accent_text="#b1bac6", on_accent="#eef0f3",
-    section_text="#b4b4b8", danger="#a3403b", danger_text="#e98c86", on_danger="#fff4f3",
-    warn_text="#e6b54e", ok_text="#8dbd7c",
-)
-# Cards sit a shade below the paper page and fields a shade above it, so a
-# page full of cards never reads as one white sheet.
-_WHITE = dict(
-    chrome="#e9e9e6", win="#f5f5f3", panel="#efefec", raised="#f9f9f7",
-    button="#e3e3e0", button_hover="#d9d9d6", input="#fbfbf9", ribbon="#e9e9e6",
-    border="#d9d9d6", frame="#858588", line="#7f7f82",
-    text="#2e2e30", dim="#5f5f62", placeholder="#707073", sel="#dadbde", sel_text="#1b1b1d",
-    accent="#41464e", accent_hover="#353940", accent_text="#3a3e45", on_accent="#f7f7f5",
-    section_text="#3c3c3f", danger="#a8352e", danger_text="#a8352e", on_danger="#fff8f7",
-    warn_text="#6e4a00", ok_text="#2d6532",
-)
-# Slate / Mist: cool blue-greys with low saturation, in the spirit of Nord.
-_SLATE = dict(
-    chrome="#232831", win="#292f39", panel="#2f3642", raised="#363e4b",
-    button="#3d4655", button_hover="#465062", input="#242933", ribbon="#232831",
-    border="#3f4858", frame="#7a8597", line="#7e899b",
-    text="#e1e6ee", dim="#aab4c2", placeholder="#838ea0", sel="#3a4c64", sel_text="#eef2f7",
-    accent="#466782", accent_hover="#51728f", accent_text="#8fbad2", on_accent="#f1f5f9",
-    section_text="#b9c5d5", danger="#a54f58", danger_text="#e6979e", on_danger="#fdf4f5",
-    warn_text="#ecc462", ok_text="#a6c48d",
-)
-_MIST = dict(
-    chrome="#cdd4dd", win="#d6dce4", panel="#dde2e9", raised="#e2e6ec",
-    button="#c9d1db", button_hover="#bfc8d4", input="#e6eaef", ribbon="#cdd4dd",
-    border="#b4bfcc", frame="#5d6979", line="#606c7c",
-    text="#212833", dim="#495465", placeholder="#616d7e", sel="#b7c7da", sel_text="#141e2b",
-    accent="#3b6183", accent_hover="#325371", accent_text="#325677", on_accent="#f5f8fb",
-    section_text="#2e3b4d", danger="#a03a3a", danger_text="#a03a3a", on_danger="#fff7f7",
-    warn_text="#694900", ok_text="#2c6033",
-)
-# Night / Paper: a warm pair for long reading sessions. Night is a warm
-# charcoal (greyer than the Mocha espresso) with a deep amber fill; Paper is a
-# sepia-leaning cream (lighter and less tan than Latte) with an amber-brown accent.
-_NIGHT = dict(
-    chrome="#1a1917", win="#1f1e1c", panel="#262422", raised="#2d2b28",
-    button="#35322e", button_hover="#3e3b36", input="#1b1a18", ribbon="#1a1917",
-    border="#38352f", frame="#7b756b", line="#80796f",
-    text="#ddd5c7", dim="#a99f90", placeholder="#8b8375", sel="#473c2c", sel_text="#f5eee2",
-    accent="#7a5b2c", accent_hover="#876633", accent_text="#d8b06d", on_accent="#fcf6eb",
-    section_text="#cdbfa8", danger="#a34a3f", danger_text="#e99585", on_danger="#fff6f0",
-    warn_text="#eab853", ok_text="#a4c184",
-)
-_PAPER = dict(
-    chrome="#dfd7c7", win="#e8e1d3", panel="#ede7dc", raised="#f1ece3",
-    button="#dcd3c1", button_hover="#d3c8b3", input="#f4f0e8", ribbon="#dfd7c7",
-    border="#cec4b1", frame="#74685a", line="#716559",
-    text="#34291e", dim="#5d4f40", placeholder="#796b5b", sel="#d8c6a6", sel_text="#291e14",
-    accent="#7a5a2b", accent_hover="#6b4e25", accent_text="#6c4e24", on_accent="#fdf8ef",
-    section_text="#4e3c29", danger="#9b392c", danger_text="#9b392c", on_danger="#fff8f2",
-    warn_text="#694700", ok_text="#395e27",
-)
-_MOCHA = dict(
-    chrome="#221c18", win="#1c1714", panel="#241e1a", raised="#2d2520",
-    button="#3a302a", button_hover="#463a32", input="#17120f", ribbon="#221c18",
-    border="#3b322c", frame="#8a786a", line="#8a786a",
-    text="#e4dacd", dim="#bfae9c", placeholder="#9a8a7b", sel="#4a3a2e", sel_text="#fff5ea",
-    accent="#d9a066", accent_hover="#e5b27f", accent_text="#e8b884", on_accent="#1c1714",
-    section_text="#e6cdb0", danger="#b84a3e", danger_text="#f08a7c", on_danger="#fff5ea",
-    warn_text="#eeb84f", ok_text="#9cc27a",
-)
-_LATTE = dict(
-    chrome="#c9bcaa", win="#d4c9ba", panel="#cabdab", raised="#d7cfc2",
-    button="#c3b49e", button_hover="#b8a68c", input="#dcd6cc", ribbon="#c9bcaa",
-    border="#b7a68e", frame="#6d5d4c", line="#695949",
-    text="#261a11", dim="#534337", placeholder="#736251", sel="#c6af94", sel_text="#271a11",
-    accent="#7a461b", accent_hover="#683a16", accent_text="#6f3e18", on_accent="#fff8ef",
-    section_text="#4e3523", danger="#963227", danger_text="#963227", on_danger="#fff8ef",
-    warn_text="#6b4600", ok_text="#345c25",
-)
-
-# Ocean / Sky: a navy night with a clear blue, and a crisp blue-white day.
-# Brighter and more colourful than the pairs above, still no pure black or white.
-_OCEAN = dict(
-    chrome="#121926", win="#172030", panel="#1c2639", raised="#232f45",
-    button="#2a3751", button_hover="#33425f", input="#111723", ribbon="#121926",
-    border="#2c3a55", frame="#7383a6", line="#7686a9",
-    text="#d8dfea", dim="#aab6cc", placeholder="#8290aa", sel="#2a4a78", sel_text="#f3f7fd",
-    accent="#5c9cff", accent_hover="#77adff", accent_text="#86b8ff", on_accent="#08101f",
-    section_text="#c8d5ec", danger="#b53f52", danger_text="#ff9fac", on_danger="#fff6f7",
-    warn_text="#f2c15e", ok_text="#86d49b",
-)
-_SKY = dict(
-    chrome="#dde6f2", win="#ebf1f8", panel="#f4f7fb", raised="#f9fbfd",
-    button="#dbe4f0", button_hover="#cdd9e8", input="#fbfcfe", ribbon="#dde6f2",
-    border="#c3d0e0", frame="#5f6f86", line="#64748b",
-    text="#1b283e", dim="#43536b", placeholder="#5f6e84", sel="#c5d9f5", sel_text="#0e1c32",
-    accent="#1c5ec2", accent_hover="#174fa5", accent_text="#1a57b3", on_accent="#f6f9ff",
-    section_text="#233452", danger="#b3261e", danger_text="#ad2419", on_danger="#fff7f6",
-    warn_text="#7a4f00", ok_text="#1c6a36",
-)
-# Dusk / Lavender: violet, with a lilac accent at night and a deep violet by day.
-_DUSK = dict(
-    chrome="#1b1926", win="#201e2d", panel="#272436", raised="#2f2b41",
-    button="#37324b", button_hover="#413b58", input="#191723", ribbon="#1b1926",
-    border="#3a3551", frame="#8078a3", line="#847ca6",
-    text="#e2ddec", dim="#b6aecd", placeholder="#8c84a6", sel="#453773", sel_text="#f8f5fe",
-    accent="#a488f5", accent_hover="#b69ff7", accent_text="#c0aafa", on_accent="#130f1f",
-    section_text="#d6ceec", danger="#ad435d", danger_text="#ff9fb3", on_danger="#fff5f8",
-    warn_text="#f3c56c", ok_text="#97d6a7",
-)
-_LAVENDER = dict(
-    chrome="#e3dff1", win="#efecf8", panel="#f6f4fb", raised="#fbfafd",
-    button="#e1dcf0", button_hover="#d5cfe9", input="#fcfbfe", ribbon="#e3dff1",
-    border="#cec7e2", frame="#675f86", line="#6b638a",
-    text="#272239", dim="#4d4568", placeholder="#686084", sel="#dccff7", sel_text="#1a1331",
-    accent="#6b43cc", accent_hover="#5b37b1", accent_text="#5e3abb", on_accent="#fbf9ff",
-    section_text="#332a50", danger="#b02a4a", danger_text="#a82745", on_danger="#fff6f8",
-    warn_text="#7a4d00", ok_text="#22693a",
-)
-# Evergreen / Meadow: calm greens with a mint (night) or leaf (day) accent.
-_EVERGREEN = dict(
-    chrome="#19211f", win="#1e2724", panel="#242e2b", raised="#2b3632",
-    button="#323e39", button_hover="#3b4843", input="#171e1c", ribbon="#19211f",
-    border="#34413c", frame="#768a81", line="#7a8e85",
-    text="#e4ede7", dim="#abbdb2", placeholder="#86978c", sel="#2f5040", sel_text="#f1f8f3",
-    accent="#5dbb88", accent_hover="#74c799", accent_text="#86d3a6", on_accent="#0c1812",
-    section_text="#c6d8cc", danger="#aa4642", danger_text="#f6a09a", on_danger="#fff6f5",
-    warn_text="#e8c268", ok_text="#90d6a3",
-)
-_MEADOW = dict(
-    chrome="#dce6df", win="#e9f0eb", panel="#f2f6f3", raised="#f8fbf8",
-    button="#dae4dc", button_hover="#ccd9cf", input="#fbfcfb", ribbon="#dce6df",
-    border="#c2d0c6", frame="#5c6f63", line="#617468",
-    text="#1b2921", dim="#42584a", placeholder="#5d7164", sel="#c6e1cf", sel_text="#0f2018",
-    accent="#277a4b", accent_hover="#206840", accent_text="#236e44", on_accent="#f5fbf7",
-    section_text="#263b2f", danger="#a83232", danger_text="#a12f2f", on_danger="#fff7f7",
-    warn_text="#6f4f00", ok_text="#1f6a39",
-)
-# High contrast: the most readable pair (text about 16:1), for bright rooms,
-# projectors and tired eyes; near-black / near-white pages with vivid accents.
-_CONTRAST_DARK = dict(
-    chrome="#07090c", win="#0b0e12", panel="#12161b", raised="#1a1f26",
-    button="#232a33", button_hover="#2d3541", input="#06080a", ribbon="#07090c",
-    border="#47505e", frame="#a4aebb", line="#a4aebb",
-    text="#f7f9fb", dim="#d3d9e1", placeholder="#aeb6c1", sel="#1553a8", sel_text="#ffffff",
-    accent="#4aa3ff", accent_hover="#6fb6ff", accent_text="#7dbdff", on_accent="#02060c",
-    section_text="#ffffff", danger="#d93a3a", danger_text="#ff9494", on_danger="#ffffff",
-    warn_text="#ffd35c", ok_text="#72e38a",
-)
-_CONTRAST_LIGHT = dict(
-    chrome="#e4e8ed", win="#f3f4f6", panel="#fefefe", raised="#f1f3f6",
-    button="#e2e6ec", button_hover="#d3d9e1", input="#fefefe", ribbon="#e4e8ed",
-    border="#8b95a3", frame="#3c4552", line="#3c4552",
-    text="#05080c", dim="#262e39", placeholder="#454e5b", sel="#b9d3ff", sel_text="#000610",
-    accent="#0b4fc4", accent_hover="#093f9e", accent_text="#0a47b0", on_accent="#ffffff",
-    section_text="#05080c", danger="#b00020", danger_text="#a3001e", on_danger="#ffffff",
-    warn_text="#5a3e00", ok_text="#0b5a26",
+_LIGHT = dict(  # White: a white page, near-black text, vivid colours
+    chrome="#f1f3f6", win="#ffffff", panel="#f6f7f9", raised="#ffffff",
+    button="#eaedf2", button_hover="#dde2e9", input="#fafbfc", ribbon="#f1f3f6",
+    border="#d2d7df", frame="#5b6478", line="#606a7e",
+    text="#0d1117", dim="#2d3440", placeholder="#646d7c", sel="#d3e4ff", sel_text="#06142d",
+    accent="#0a5fe0", accent_hover="#084fc0", accent_text="#0a55cc", on_accent="#ffffff",
+    section_text="#0a4fbf", danger="#d0122f", danger_text="#b8102a", on_danger="#ffffff",
+    warn_text="#7d5200", ok_text="#0b7038",
 )
 
 # (key, label, description, palette, pair) in the order shown in Settings.
 # Each description must fit on its Settings -> Themes card (about 36
 # characters; longer ones were cut off with "..." at the default dialog size).
 _THEME_TABLE = (
-    ("dark", "Graphite", "Layered graphite, the default dark.", _DARK, "light"),
-    ("light", "Porcelain", "Soft neutral grey, the default light.", _LIGHT, "dark"),
-    ("ocean-dark", "Ocean", "Deep navy with a clear blue accent.", _OCEAN, "ocean-light"),
-    ("ocean-light", "Sky", "Crisp blue-white, clear to read.", _SKY, "ocean-dark"),
-    ("dusk-dark", "Dusk", "Soft violet night, lilac accent.", _DUSK, "dusk-light"),
-    ("dusk-light", "Lavender", "Light lavender, violet accent.", _LAVENDER, "dusk-dark"),
-    ("evergreen-dark", "Evergreen", "Calm forest green, mint accent.", _EVERGREEN, "evergreen-light"),
-    ("evergreen-light", "Meadow", "Fresh meadow green, leaf accent.", _MEADOW, "evergreen-dark"),
-    ("mono-dark", "Black", "Soft near-black with calm grey text.", _BLACK, "mono-light"),
-    ("mono-light", "White", "Paper white with soft dark text.", _WHITE, "mono-dark"),
-    ("slate-dark", "Slate", "Cool blue-grey with a frost accent.", _SLATE, "slate-light"),
-    ("slate-light", "Mist", "Pale blue-grey with a steel accent.", _MIST, "slate-dark"),
-    ("night-dark", "Night", "Warm charcoal, soft amber accent.", _NIGHT, "night-light"),
-    ("night-light", "Paper", "Sepia cream paper for easy reading.", _PAPER, "night-dark"),
-    ("mocha-dark", "Mocha", "Espresso dark with a caramel accent.", _MOCHA, "mocha-light"),
-    ("mocha-light", "Latte", "Warm tan light with a toffee accent.", _LATTE, "mocha-dark"),
-    ("contrast-dark", "High contrast", "Maximum readability, near black.", _CONTRAST_DARK,
-     "contrast-light"),
-    ("contrast-light", "High contrast light", "Maximum readability, bright white.",
-     _CONTRAST_LIGHT, "contrast-dark"),
+    ("dark", "Black", "Black, white text, vivid colours.", _DARK, "light"),
+    ("light", "White", "White, dark text, vivid colours.", _LIGHT, "dark"),
 )
 THEMES = {key: pal for key, _label, _desc, pal, _pair in _THEME_TABLE}
 THEME_LABELS = {key: label for key, label, _desc, _pal, _pair in _THEME_TABLE}
@@ -257,22 +75,28 @@ _RETIRED = {
     "forest-dark": "dark", "forest-light": "light",
     "plum-dark": "dark", "plum-light": "light",
     "teal-dark": "dark", "teal-light": "light",
+    # 1.2.0 keeps two themes, Black and White (the user's choice: brighter,
+    # vivid, no theme list); the other sixteen open as the one of their kind
+    **{f"{family}-dark": "dark" for family in (
+        "ocean", "dusk", "evergreen", "mono", "slate", "night", "mocha", "contrast")},
+    **{f"{family}-light": "light" for family in (
+        "ocean", "dusk", "evergreen", "mono", "slate", "night", "mocha", "contrast")},
 }
 
 # ---- terminal-like surfaces (identical in both themes) --------------------
 TERM_BG = "#0e0e10"
-TERM_FG = "#d4d6da"
-TERM_PROMPT = "#7aa7db"
-TERM_SELECTION = "#34465c"
-TERM_SELECTION_TEXT = "#eceef1"
+TERM_FG = "#eef0f4"
+TERM_PROMPT = "#7cb8ff"
+TERM_SELECTION = "#2b4f86"
+TERM_SELECTION_TEXT = "#ffffff"
 TERM_BORDER = "#2e3034"
 
-# ANSI SGR colours, muted to sit comfortably on TERM_BG.
+# ANSI SGR colours, bright and saturated on TERM_BG.
 ANSI_FG = {
-    30: "#5c6370", 31: "#e06c75", 32: "#98c379", 33: "#e5c07b",
-    34: "#61afef", 35: "#c678dd", 36: "#56b6c2", 37: "#abb2bf",
-    90: "#7f848e", 91: "#ef7a82", 92: "#a9d18e", 93: "#f2d38c",
-    94: "#7ab8f0", 95: "#d292e6", 96: "#6cc4cf", 97: "#d6d8dc",
+    30: "#6b7280", 31: "#ff6b7a", 32: "#7ee787", 33: "#ffd866",
+    34: "#6cb6ff", 35: "#d68bff", 36: "#5ce1e6", 37: "#d0d4da",
+    90: "#8b93a1", 91: "#ff8a95", 92: "#9cf0a3", 93: "#ffe38a",
+    94: "#8cc8ff", 95: "#e2a8ff", 96: "#7eeaee", 97: "#f2f4f7",
 }
 ANSI_BG = {
     40: "#2b2d30", 41: "#9e3b43", 42: "#4f7a3a", 43: "#8a6a2f",
@@ -300,8 +124,8 @@ TERM_PROMPT_COLORS = {
 }
 
 # Messages ADB Central itself echoes into a terminal.
-ECHO_ERROR = "#e06c75"
-ECHO_WARN = "#e9b44c"
+ECHO_ERROR = "#ff6b7a"
+ECHO_WARN = "#ffcc4d"
 
 # The words of plain output that say what happened (gui/shell_colors.py), as
 # (colour, bold): something failed or was refused, needs attention, or worked.
@@ -351,6 +175,17 @@ def theme_names() -> tuple[str, ...]:
     return tuple(THEME_LABELS)
 
 
+def key_for(name: str | None) -> str | None:
+    """The theme key for *name*: a key (a retired one too), or a theme's label
+    in any case ("Porcelain"), as a host program may give it; None for
+    anything else."""
+    key = resolve_name(name, None)
+    if key is not None or not isinstance(name, str):
+        return key
+    wanted = name.strip().casefold()
+    return next((k for k, label, *_rest in _THEME_TABLE if label.casefold() == wanted), None)
+
+
 def resolve_name(name: str | None, fallback: str | None = "dark") -> str | None:
     """The theme key to use for a stored or requested *name*.
 
@@ -397,14 +232,14 @@ def palette(name: str | None = None) -> dict:
 # Dark-theme values are light enough to read on panels; light-theme values are
 # deep enough for the same on porcelain. Contrast is checked in tests.
 _HUES = {
-    "blue": ("#7ab0f0", "#2a62a8"),
-    "green": ("#7fcf8e", "#297539"),
-    "amber": ("#ecbb4c", "#8f5d00"),
-    "red": ("#f08c8c", "#b3342c"),
-    "purple": ("#b9a2f3", "#6b46ba"),
-    "teal": ("#62cfc5", "#1c736c"),
-    "orange": ("#ff9f5c", "#a84e0e"),
-    "pink": ("#ef93c3", "#a8386f"),
+    "blue": ("#5aa9ff", "#0a5fe0"),
+    "green": ("#3ee584", "#0f8a40"),
+    "amber": ("#ffc61a", "#a86800"),
+    "red": ("#ff6474", "#d01f30"),
+    "purple": ("#c08bff", "#7a35e0"),
+    "teal": ("#22e3cf", "#00897d"),
+    "orange": ("#ff9233", "#c85200"),
+    "pink": ("#ff6fb5", "#c2257a"),
 }
 TONES = tuple(_HUES)
 _ROLE_TONES = {
@@ -449,7 +284,7 @@ def tree_background(name: str | None = None) -> str:
 def tint(tone: str, name: str | None = None, extra: float = 0.0) -> str:
     """A soft background wash of *tone* over the panel colour."""
     c = palette(name)
-    amount = (0.13 if _luminance(c["win"]) > 0.4 else 0.17) + extra
+    amount = (0.2 if _luminance(c["win"]) > 0.4 else 0.32) + extra  # vivid, not a faint wash
     return _mix(c["panel"], hue(tone, name), amount)
 
 

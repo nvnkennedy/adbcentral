@@ -19,7 +19,7 @@ import time
 
 from PySide6.QtCore import (Qt, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QThread,
                             Signal, QTimer)
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QRegion
+from PySide6.QtGui import QColor, QCursor, QGuiApplication, QKeySequence, QPainter, QPen, QRegion
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QComboBox,
                                QCheckBox, QInputDialog, QMessageBox, QFileDialog, QToolButton,
                                QMenu, QDialog, QGridLayout, QProgressBar, QScrollBar, QStatusBar)
@@ -109,6 +109,10 @@ def _win_api():
     u.IsWindow.argtypes = [wintypes.HWND]
     u.IsWindowVisible.restype = wintypes.BOOL
     u.IsWindowVisible.argtypes = [wintypes.HWND]
+    u.EnableWindow.restype = wintypes.BOOL
+    u.EnableWindow.argtypes = [wintypes.HWND, wintypes.BOOL]
+    u.IsWindowEnabled.restype = wintypes.BOOL
+    u.IsWindowEnabled.argtypes = [wintypes.HWND]
     u.GetClientRect.restype = wintypes.BOOL
     u.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     u.SendMessageTimeoutW.restype = wintypes.LPARAM
@@ -427,6 +431,55 @@ def _is_child_button_down(event_type, message) -> bool:
         )
     except Exception:
         return False
+
+
+def _let_mouse_through(hwnd, through: bool) -> bool:
+    """Make the scrcpy window *hwnd* let the mouse through to the window it
+    lies in (*through*), or take it again.  Windows gives a disabled child
+    window no mouse input: the hit test passes it by, as WindowFromPoint does,
+    and the wheel, the clicks and the cursor go to its parent, ADB Central's
+    own window.  Its keyboard input is left alone (a key let go reaches it as
+    before).  No hook, nothing injected."""
+    if not _IS_WIN or not hwnd:
+        return False
+    try:
+        _ctypes, u = _win_api()
+        if not u.IsWindow(int(hwnd)):
+            return False
+        u.EnableWindow(int(hwnd), not through)
+        return bool(u.IsWindowEnabled(int(hwnd))) != bool(through)
+    except Exception:
+        return False
+
+
+def _in_front(hwnd) -> bool:
+    """Whether the window *hwnd* lies in is the one in front (with a host
+    program, the host's window)."""
+    if not _IS_WIN or not hwnd:
+        return False
+    try:
+        _ctypes, u = _win_api()
+        return int(u.GetAncestor(int(hwnd), 2) or 0) == int(u.GetForegroundWindow() or 0)  # GA_ROOT
+    except Exception:
+        return False
+
+
+def _picture_rect(area_w, area_h, aspect, zoom, pan_x=0.5, pan_y=0.5):
+    """``(x, y, w, h)`` of the picture itself in its place: zoomed as
+    _zoomed_rect has it, fitted (letter-boxed, centred) at 1.0."""
+    if zoom > 1.0 or not aspect or area_w < 1 or area_h < 1:
+        return _zoomed_rect(area_w, area_h, aspect, zoom, pan_x, pan_y)
+    w = min(float(area_w), area_h * aspect)
+    h = w / aspect
+    return (area_w - w) / 2.0, (area_h - h) / 2.0, w, h
+
+
+def _pan_keeping(point, fraction, size, area):
+    """The pan (0 to 1) that keeps *fraction* of a picture *size* long under
+    *point* of a place *area* long (0.5 where the picture fits)."""
+    if size <= area:
+        return 0.5
+    return max(0.0, min(1.0, (fraction * size - point) / float(size - area)))
 
 
 def _find_window(title):
@@ -1291,6 +1344,11 @@ class _IdleScreen(QWidget):
         p.end()
 
 
+# what the screen's zoom and pan with the mouse look at (MirrorPanel._on_view_event)
+_VIEW_EVENTS = frozenset((QEvent.Wheel, QEvent.MouseButtonPress, QEvent.MouseMove,
+                          QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick))
+
+
 class _VideoHost(QWidget):
     """The one native window of an embedded screen: what scrcpy is adopted into.
 
@@ -1309,9 +1367,13 @@ class _VideoHost(QWidget):
     *on_child_click*; the panel then takes the keyboard.
     """
 
-    def __init__(self, parent, on_child_click=None):
+    def __init__(self, parent, on_child_click=None, on_view=None):
         super().__init__(parent)
         self._on_child_click = on_child_click
+        # the panel's zoom and pan with the mouse (MirrorPanel._on_view_event):
+        # the wheel and the drags that reach this window, around a zoomed
+        # picture, and over it while Ctrl lets the mouse through scrcpy's
+        self._on_view = on_view
         self.setAttribute(Qt.WA_NativeWindow, True)
         self.setFocusPolicy(Qt.NoFocus)
         # what shows around a zoomed picture that does not fill one side
@@ -1320,6 +1382,12 @@ class _VideoHost(QWidget):
         black.setColor(self.backgroundRole(), Qt.black)
         self.setPalette(black)
         self.hide()
+
+    def event(self, event):  # noqa: A003 (Qt's name)
+        if (self._on_view is not None and event.type() in _VIEW_EVENTS
+                and self._on_view(self, event)):
+            return True
+        return super().event(event)
 
     def nativeEvent(self, event_type, message):
         if self._on_child_click is not None and _is_child_button_down(event_type, message):
@@ -1867,6 +1935,20 @@ class MirrorPanel(QWidget):
         self._place_timer.setSingleShot(True)
         self._place_timer.setInterval(0)
         self._place_timer.timeout.connect(self._fit)
+        # zoom and pan with the mouse: Ctrl + wheel zooms at the pointer,
+        # Ctrl + drag (or a middle-button drag around the picture) moves it.
+        # While Ctrl is held over scrcpy's picture its window lets the mouse
+        # through to ours (see _let_mouse_through), looked at every 40 ms
+        self._view_through = False  # scrcpy's window lets the mouse through
+        self._view_drag = None  # (where the drag began, the pan then)
+        self._view_wheel_rest = 0  # wheel units short of a step (touchpads)
+        self._view_timer = QTimer(self)
+        self._view_timer.setInterval(40)
+        self._view_timer.timeout.connect(self._check_view_mode)
+        self._drag_timer = QTimer(self)  # one picture move per frame while dragging
+        self._drag_timer.setSingleShot(True)
+        self._drag_timer.setInterval(16)
+        self._drag_timer.timeout.connect(self._apply_pan)
         # a start waiting for scrcpy to be downloaded (_install_scrcpy_then_start)
         self._install_thread = None
         self._install_spec = None
@@ -2084,17 +2166,18 @@ class MirrorPanel(QWidget):
 
         # Zoom: the picture is made larger than its place and clipped by it,
         # so the renderer really draws more pixels and touches still land right.
-        self.btn_zoom_out = self._icon_button("zoom-out", "Zoom out", "Zoom out")
+        self.btn_zoom_out = self._icon_button("zoom-out", "Zoom out", "Zoom out (Ctrl + wheel over the screen)")
         self.btn_zoom_out.clicked.connect(lambda _checked=False: self._zoom_step(-1))
         self.btn_zoom_in = self._icon_button(
             "zoom-in", "Zoom in",
-            "Zoom in, then use the scroll bars to move around. "
+            "Zoom in (Ctrl + wheel over the screen zooms where the pointer is). "
+            "Move around with the scroll bars, or hold Ctrl and drag the picture. "
             "Clicks and touches still reach the right place on the device.",
         )
         self.btn_zoom_in.clicked.connect(lambda _checked=False: self._zoom_step(1))
         self.btn_zoom = QToolButton()
         self.btn_zoom.setText("Fit")
-        self.btn_zoom.setToolTip("Zoom level")
+        self.btn_zoom.setToolTip("Zoom level. Over the screen: Ctrl + wheel zooms, Ctrl + drag moves the picture")
         self.btn_zoom.setMinimumWidth(52)
         self.btn_zoom.setPopupMode(QToolButton.InstantPopup)
         zoom_menu = QMenu(self.btn_zoom)
@@ -2230,7 +2313,8 @@ class MirrorPanel(QWidget):
         window = self.window()
         host = self._video_host
         if host is None:
-            host = _VideoHost(window, on_child_click=self._on_embedded_child_click)
+            host = _VideoHost(window, on_child_click=self._on_embedded_child_click,
+                              on_view=self._on_view_event)
             self._video_host = host
             self.destroyed.connect(host.deleteLater)  # (never before scrcpy has gone)
             self._paint_under_host(window)
@@ -2371,6 +2455,9 @@ class MirrorPanel(QWidget):
             self._place_screencap()
             self._sync_zoom_controls()
             self._place_soon()  # the picture follows at once, not at the next poll
+        if (obj is self.container or obj is self._screencap) and event.type() in _VIEW_EVENTS \
+                and self._on_view_event(obj, event):
+            return True
         # A click on the container's margins targets the mirror.  Importantly,
         # changing tabs or interacting with the Device Controls never does:
         # that previously put keystrokes into an unrelated ADB Central field.
@@ -3238,6 +3325,7 @@ class MirrorPanel(QWidget):
             parent=self.container,
         )
         view.setGeometry(self.container.rect())
+        view.installEventFilter(self)  # Ctrl + wheel and Ctrl + drag: zoom and pan
         view.log.connect(self.log)
         view.first_frame.connect(self._on_screencap_ready)
         view.frame_shape_changed.connect(self._on_screencap_shape)
@@ -3455,6 +3543,155 @@ class MirrorPanel(QWidget):
                 bar.setVisible(needed)
         finally:
             self._syncing_zoom = False
+
+    # ----- zoom and pan with the mouse -----
+    def _check_view_mode(self) -> None:
+        """While Ctrl is held with the pointer over the picture (and this
+        window is the one in front), scrcpy's window lets the mouse through
+        to ours, so the wheel zooms and a drag moves the picture; let go of
+        Ctrl and the mouse is the device's again."""
+        host, child = self._video_host, self._child_hwnd
+        if not child or host is None or not host.isVisible():
+            self._set_view_through(False)
+            if not child:
+                self._view_timer.stop()
+            return
+        if self._view_drag is not None:
+            return  # (until the drag ends)
+        over = host.rect().contains(host.mapFromGlobal(QCursor.pos()))
+        ctrl = bool(QGuiApplication.queryKeyboardModifiers() & Qt.ControlModifier)
+        self._set_view_through(over and ctrl and _in_front(int(host.winId())))
+
+    def _set_view_through(self, on: bool) -> None:
+        on = bool(on)
+        if on == self._view_through:
+            return
+        if on and not _let_mouse_through(self._child_hwnd, True):
+            return
+        if not on:
+            _let_mouse_through(self._child_hwnd, False)
+        self._view_through = on
+        host = self._video_host
+        if host is not None:
+            if on and self._zoom > 1.0:
+                host.setCursor(Qt.OpenHandCursor)
+            else:
+                host.unsetCursor()
+
+    def _end_view_gestures(self) -> None:
+        """scrcpy's window takes the mouse again (the screen stops, or leaves
+        for a window of its own)."""
+        self._view_timer.stop()
+        self._drag_timer.stop()
+        self._view_drag = None
+        self._set_view_through(False)
+
+    def _on_view_event(self, widget, event) -> bool:
+        """The wheel and the mouse over the screen's place (*widget*: the
+        native window scrcpy lies in, the container, or the screencap view):
+        Ctrl + wheel zooms at the pointer; Ctrl + drag moves a zoomed picture
+        (a middle-button drag too, around scrcpy's picture, where scrcpy does
+        not take it for Home); the wheel alone moves it where scrcpy's
+        picture is not (the margins around a zoomed picture).  True when used."""
+        kind = event.type()
+        ctrl = bool(event.modifiers() & Qt.ControlModifier)
+        if kind == QEvent.Wheel:
+            return self._view_wheel(widget, event, ctrl)
+        if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+            if self._zoom <= 1.0 or self._view_drag is not None:
+                return self._view_drag is not None
+            middle = event.button() == Qt.MiddleButton and widget is self._video_host
+            if not ((ctrl or self._view_through) and event.button() == Qt.LeftButton) and not middle:
+                return False
+            self._view_drag = (event.globalPosition().toPoint(), list(self._pan))
+            widget.setCursor(Qt.ClosedHandCursor)
+            return True
+        if kind == QEvent.MouseMove:
+            if self._view_drag is None:
+                return False
+            start, pan = self._view_drag
+            moved = event.globalPosition().toPoint() - start
+            area = self.container.rect()
+            _x, _y, w, h = _zoomed_rect(area.width(), area.height(), self._video_aspect, self._zoom, *pan)
+            self._pan = [
+                max(0.0, min(1.0, pan[0] - moved.x() / float(w - area.width()))) if w > area.width() else pan[0],
+                max(0.0, min(1.0, pan[1] - moved.y() / float(h - area.height()))) if h > area.height() else pan[1],
+            ]
+            if not self._drag_timer.isActive():
+                self._drag_timer.start()
+            return True
+        if kind == QEvent.MouseButtonRelease:
+            if self._view_drag is None:
+                return False
+            self._view_drag = None
+            self._apply_pan()
+            if self._view_through and self._zoom > 1.0 and widget is self._video_host:
+                widget.setCursor(Qt.OpenHandCursor)
+            else:
+                widget.unsetCursor()
+            return True
+        return False
+
+    def _view_wheel(self, widget, event, ctrl: bool) -> bool:
+        showing = bool(self._child_hwnd or self._screencap is not None)
+        if not showing:
+            return False
+        delta = event.angleDelta()
+        if ctrl:
+            self._view_wheel_rest += delta.y() or delta.x()
+            steps = int(self._view_wheel_rest / 120)
+            if not steps:
+                return True  # (a touchpad's small steps add up)
+            self._view_wheel_rest -= steps * 120
+            zoom = self._zoom
+            for _ in range(abs(steps)):
+                if steps > 0:
+                    zoom = next((z for z in ZOOM_STEPS if z > zoom + 0.001), ZOOM_STEPS[-1])
+                else:
+                    zoom = next((z for z in reversed(ZOOM_STEPS) if z < zoom - 0.001), 1.0)
+            where = self.container.mapFromGlobal(event.globalPosition().toPoint())
+            self._zoom_at(zoom, where)
+            return True
+        if self._zoom <= 1.0 or widget is self._screencap:
+            return False  # (the screencap view's wheel scrolls the device)
+        # around a zoomed picture: the wheel moves it (Shift: sideways)
+        area = self.container.rect()
+        _x, _y, w, h = _zoomed_rect(area.width(), area.height(), self._video_aspect, self._zoom, *self._pan)
+        sideways = bool(event.modifiers() & Qt.ShiftModifier) or (delta.x() and not delta.y())
+        units = -(delta.y() or delta.x()) / 120.0 * 60  # 60 px a wheel step
+        axis, size, room = (0, w, area.width()) if sideways else (1, h, area.height())
+        if size > room:
+            self._pan[axis] = max(0.0, min(1.0, self._pan[axis] + units / float(size - room)))
+            self._apply_pan()
+        return True
+
+    def _zoom_at(self, zoom, point) -> None:
+        """Zoom to *zoom*, keeping the part of the picture under *point* (in
+        the container) where it is."""
+        zoom = max(1.0, min(float(zoom or 1.0), ZOOM_STEPS[-1]))
+        if abs(zoom - self._zoom) < 0.001:
+            return
+        area = self.container.rect()
+        aspect = self._video_aspect
+        x, y, w, h = _picture_rect(area.width(), area.height(), aspect, self._zoom, *self._pan)
+        fx = max(0.0, min(1.0, (point.x() - x) / w)) if w else 0.5
+        fy = max(0.0, min(1.0, (point.y() - y) / h)) if h else 0.5
+        _nx, _ny, nw, nh = _zoomed_rect(area.width(), area.height(), aspect, zoom)
+        self._pan = [_pan_keeping(point.x(), fx, nw, area.width()),
+                     _pan_keeping(point.y(), fy, nh, area.height())]
+        self._zoom = zoom
+        self._apply_zoom()
+        host = self._video_host
+        if host is not None and self._view_through:
+            if zoom > 1.0:
+                host.setCursor(Qt.OpenHandCursor)
+            else:
+                host.unsetCursor()
+
+    def _apply_pan(self) -> None:
+        self._fit()
+        self._place_screencap()
+        self._sync_zoom_controls()
 
     def _on_audio_enabled_changed(self, enabled: bool) -> None:
         self._opt["audio"] = bool(enabled)
@@ -5667,6 +5904,7 @@ class MirrorPanel(QWidget):
             self._child_hwnd = hwnd
             self._embed_parent_hwnd = parent_hwnd
             self._host_sync_timer.start()  # (not while another page shows)
+            self._view_timer.start()
             self.status.setText("")
             self.status.hide()
             self._refresh_buttons()
@@ -5731,6 +5969,7 @@ class MirrorPanel(QWidget):
             # it's a normal separate window now: forget the embed handle and clear
             # the embed flag so a later close is a plain close (not a failed-embed
             # retry that would relaunch off-screen and loop)
+            self._end_view_gestures()
             self._child_hwnd = None
             self._embed_parent_hwnd = None
             self._separate_hwnd = hwnd
@@ -5817,6 +6056,7 @@ class MirrorPanel(QWidget):
         self._keyboard_route = None
         self._host_sync_timer.stop()
         self._place_timer.stop()
+        self._end_view_gestures()
         if self._video_host is not None:
             self._video_host.hide()  # (kept: scrcpy's window is still in it)
         handle = self._child_hwnd or self._separate_hwnd

@@ -1,8 +1,7 @@
 name: Release
 
-# Build the Windows GUI exe and attach it (plus the wheel/sdist) to the GitHub
-# Release when a v* tag is pushed, the one place ADB Central is published. The wheel
-# bundles the same exe.
+# Build the Windows GUI app and attach it zipped (plus the wheel/sdist) to the
+# GitHub Release when a v* tag is pushed. The wheel bundles the same zip.
 
 on:
   push:
@@ -49,9 +48,13 @@ jobs:
         run: python tests/test_offline.py
       - name: Pytest
         run: python scripts/run_tests.py -q  # batches of files, each in a fresh process
-      - name: Build the one-file GUI exe
-        run: python -m PyInstaller --clean --noconfirm adbcentral-gui.spec
-      - name: Self-test the built exe
+      - name: Build the GUI app (one folder) and zip it
+        # One folder, never one file: a one-file exe unpacks Python and Qt to
+        # the temporary folder on every start, which antivirus programs report
+        # as a threat. scripts/build_exe.py zips the folder twice: for this
+        # release page and for the wheel (adbcentral/bin/adbcentral-gui.zip).
+        run: python scripts/build_exe.py
+      - name: Self-test the built app
         # scripts/gui_entry.py runs the pywinrm/NTLM self-test under this flag
         # and writes the verdict to ~/.adbcentral/winrm-selftest.txt.
         shell: pwsh
@@ -59,44 +62,41 @@ jobs:
         env:
           ADBCENTRAL_SELFTEST: winrm
         run: |
-          $exe = Get-ChildItem dist/ADBCentral-*-win64.exe | Select-Object -First 1
-          if (-not $exe) { throw "PyInstaller produced no dist/ADBCentral-*-win64.exe" }
+          $exe = Join-Path (Get-Location) "dist/ADBCentral/ADBCentral.exe"
+          if (-not (Test-Path $exe)) { throw "PyInstaller produced no dist/ADBCentral/ADBCentral.exe" }
+          if (-not (Get-ChildItem dist/ADBCentral-*-win64.zip)) { throw "no dist/ADBCentral-*-win64.zip" }
+          if (-not (Test-Path adbcentral/bin/adbcentral-gui.zip)) { throw "no adbcentral/bin/adbcentral-gui.zip" }
+          if (Get-ChildItem dist -Filter *.exe) { throw "a one-file exe in dist/: the app must be one folder" }
           # It is a windowed exe, so wait for it explicitly (never forever: an
           # error dialog would wait for a click) and read its report.
-          $p = Start-Process -FilePath $exe.FullName -PassThru
+          $p = Start-Process -FilePath $exe -PassThru
           $null = $p.Handle  # keeps ExitCode available after the process ends
           if (-not $p.WaitForExit(300000)) {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            throw "the built exe did not finish its self-test within 5 minutes"
+            throw "the built app did not finish its self-test within 5 minutes"
           }
           $report = Join-Path $env:USERPROFILE ".adbcentral\winrm-selftest.txt"
-          if (-not (Test-Path $report)) { throw "the exe wrote no self-test report" }
+          if (-not (Test-Path $report)) { throw "the app wrote no self-test report" }
           Get-Content $report
           if ($p.ExitCode -ne 0 -or (Get-Content $report -Raw) -match 'PROBLEMS') {
-            throw "the built exe failed its winrm self-test (exit $($p.ExitCode))"
+            throw "the built app failed its winrm self-test (exit $($p.ExitCode))"
           }
-      - name: Bundle the exe into the package
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force adbcentral/bin | Out-Null
-          $exe = Get-ChildItem dist/ADBCentral-*-win64.exe | Select-Object -First 1
-          Copy-Item $exe.FullName adbcentral/bin/adbcentral-gui.exe
       - name: Build wheel + sdist
         run: python -m build
       - name: Check the artifacts
-        # Same gates as scripts/release.py: every wheel really carries the exe,
-        # and the metadata is valid.
+        # Same gates as scripts/release.py: every wheel really carries the
+        # zipped app (and no program file), and the metadata is valid.
         shell: pwsh
         run: |
-          python -c "import importlib.util, pathlib, sys; spec = importlib.util.spec_from_file_location('rel', 'scripts/release.py'); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); bad = [w.name for w in pathlib.Path('dist').glob('*.whl') if not m.wheel_has_exe(w)]; sys.exit('wheels without the bundled exe: ' + ', '.join(bad) if bad else 0)"
+          python -c "import importlib.util, pathlib, sys; spec = importlib.util.spec_from_file_location('rel', 'scripts/release.py'); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); bad = [w.name for w in pathlib.Path('dist').glob('*.whl') if not m.wheel_has_app(w)]; sys.exit('wheels without the bundled app: ' + ', '.join(bad) if bad else 0)"
           python -m twine check dist/*.whl dist/*.tar.gz
       - name: Attach to the GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           body_path: release-notes.md
           files: |
-            dist/ADBCentral-*-win64.exe
+            dist/ADBCentral-*-win64.zip
             dist/*.whl
             dist/*.tar.gz
-          # A failed PyInstaller build must not publish a release with no exe.
+          # A failed PyInstaller build must not publish a release with no app.
           fail_on_unmatched_files: true

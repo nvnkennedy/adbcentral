@@ -548,3 +548,58 @@ def test_a_device_tab_gives_the_start_pages_room_back(qapp, start_window):
     row = win.tabs.tabBar().sizeHint().height()
     assert win.tabs.minimumSize().width() == with_start.width()
     assert win.tabs.minimumSize().height() == win.welcome.least_size().height() + row
+
+
+def _card_centre_offset(win):
+    """How far the start page's card sits from the middle of its page."""
+    welcome = win.welcome
+    view = welcome.viewport()
+    card = welcome.card
+    centre = card.mapTo(view, card.rect().center())
+    return centre.x() - view.width() // 2, centre.y() - view.height() // 2
+
+
+def test_the_start_pages_card_sits_in_the_middle(qapp, start_window):
+    """It sat in the upper quarter of a tall area."""
+    win = start_window
+    for slot in ((1600, 900),) + HOST_SLOTS:
+        _in_slot(win, slot)
+        _wait(100)
+        dx, dy = _card_centre_offset(win)
+        assert abs(dx) <= 2 and abs(dy) <= 2, f"the card {dx}, {dy} px from the middle at {slot}"
+
+
+def test_a_host_area_narrower_than_the_window_floats_the_session_tree(qapp, start_window):
+    """The window stayed at its minimum, wider than the area, and the host
+    cut it, the start page's card with it.  Now the tree floats over the
+    page (Sessions opens it) and the window fits the area, the card whole and
+    in its middle; with room again the tree docks beside the page."""
+    win = start_window
+    _in_slot(win, (1049, 562))
+    docked = win.minimumSize().width()
+    assert not win._sidebar_dock.isHidden()
+    narrow = QSize(docked - 120, 480)
+    for _ in range(3):  # as the embedder does, every time it follows the area
+        win.fit_host_area(narrow)
+        _in_slot(win, (narrow.width(), narrow.height()))
+    assert win._sidebar_dock.isHidden() and not win._sessions_open()
+    assert win.width() == narrow.width(), f"{win.width()} wide in an area of {narrow.width()}"
+    assert win.welcome.isVisible() and not _cut(win), _cut(win)
+    dx, dy = _card_centre_offset(win)
+    assert abs(dx) <= 2 and abs(dy) <= 2
+    win.fit_host_area(QSize(docked - 10, 480))  # (not yet: no back and forth at the edge)
+    assert win._sidebar_dock.isHidden()
+    win.fit_host_area(QSize(docked + 40, 562))
+    _in_slot(win, (docked + 40, 562))
+    assert not win._sidebar_dock.isHidden()  # docked again
+    # narrow again: Sessions opens the tree over the page; closed by hand, it
+    # stays closed when the room comes back (the user's choice)
+    win.fit_host_area(narrow)
+    _in_slot(win, (narrow.width(), narrow.height()))
+    win._toggle_devices(True)
+    _wait(100)
+    assert win._sessions_open() and win._sidebar_dock.isHidden()
+    win._toggle_devices(False)
+    win.fit_host_area(QSize(docked + 40, 562))
+    _in_slot(win, (docked + 40, 562))
+    assert not win._sessions_open()

@@ -11,9 +11,13 @@ ROOT = Path(SPECPATH)
 _version_text = (ROOT / 'adbcentral' / '__init__.py').read_text(encoding='utf-8')
 _version_match = re.search(r'__version__\s*=\s*"([^"]+)"', _version_text)
 if _version_match is None:
-    raise RuntimeError('Could not read the ADB Central version for the executable name.')
+    raise RuntimeError('Could not read the ADB Central version for the version resource.')
 APP_VERSION = _version_match.group(1)
-EXE_NAME = f'ADBCentral-{APP_VERSION}-win64'
+# One folder (dist/ADBCentral/: ADBCentral.exe and _internal/), never one file:
+# a one-file exe unpacks itself (Python, Qt) to the temporary folder and loads
+# it from there on every start, which antivirus programs treat as a threat.
+# scripts/build_exe.py zips the folder for the wheel and the GitHub release.
+EXE_NAME = 'ADBCentral'
 
 # The exe's version information: Task Manager names the process after its
 # FileDescription, and showed the file name without one.
@@ -102,16 +106,13 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name=EXE_NAME,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
+    upx=False,  # never packed: packed program files look like malware to antivirus programs
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -120,4 +121,13 @@ exe = EXE(
     entitlements_file=None,
     icon=['adbcentral\\assets\\icon.ico'],
     version=VERSION_INFO,
+)
+
+app = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name=EXE_NAME,
 )

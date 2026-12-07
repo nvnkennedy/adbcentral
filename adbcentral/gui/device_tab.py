@@ -7306,6 +7306,14 @@ class DeviceTab(QWidget):
         m_card.setMinimumWidth(326)
         c_card = card("Device controls", "sidePanel")
         c_card.setMinimumWidth(280)
+        # the device actions float in the controls card's title row (at the
+        # top right when the controls fold): placed again whenever either card
+        # moves, changes size, shows or hides (eventFilter).  Placed only when
+        # the page area changed size, they stayed where the first, unfinished
+        # layout put them, over the screen, until a layout switch moved them.
+        self._action_cards = (m_card, c_card)
+        for watched in self._action_cards:
+            watched.installEventFilter(self)
         view = _ControlView(None, m_card, None, c_card)
         if place is not None:
             place(view)
@@ -7525,6 +7533,18 @@ class DeviceTab(QWidget):
         QTimer.singleShot(0, self._place_device_actions)
 
     # ---- the device actions, floating at the top right of the page ----
+    def _queue_place_device_actions(self):
+        """Place the actions at the next turn, once for a burst of moves."""
+        if getattr(self, "_actions_queued", False):
+            return
+        self._actions_queued = True
+
+        def place():
+            self._actions_queued = False
+            self._place_device_actions()
+
+        QTimer.singleShot(0, self, place)  # (not after the tab is gone)
+
     def _place_device_actions(self):
         actions = getattr(self, "_device_actions", None)
         stack = getattr(self, "_content_stack", None)
@@ -7679,6 +7699,9 @@ class DeviceTab(QWidget):
         a middle-click on an extra Files tab closes it."""
         if watched is getattr(self, "_content_stack", None) and event.type() == QEvent.Resize:
             QTimer.singleShot(0, self._place_device_actions)
+        elif (watched in getattr(self, "_action_cards", ())
+              and event.type() in (QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.Hide)):
+            self._queue_place_device_actions()
         inner = getattr(self, "inner", None)
         if (inner is not None and watched is inner.tabBar()
                 and event.type() == QEvent.MouseButtonRelease
