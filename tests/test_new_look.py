@@ -234,10 +234,13 @@ def test_sessions_tells_how_many_devices_are_connected(window, qapp):
     assert "2 devices connected" in window._sessions_btn.toolTip()
 
 
-def test_a_narrow_area_keeps_the_minimum_the_page_list_shows_icons(qapp):
+def test_a_narrow_area_keeps_the_minimum_the_page_list_shows_icons(qapp, monkeypatch):
     """1.0.0's page list does not raise the minimum a host must give (676 px
     with a phone's tab in 7.1.1): with too little room it narrows to its icons,
     and the pages beside it ask for no more than their minimum."""
+    from adbcentral.gui import page_bar
+
+    monkeypatch.setattr(page_bar.PageBar, "_names_fit", lambda self: True)  # (the room, not the names' widths)
     from PySide6.QtCore import QSize
     from PySide6.QtGui import QIcon, QResizeEvent
     from PySide6.QtWidgets import QWidget

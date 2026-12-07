@@ -5815,7 +5815,7 @@ class MirrorPanel(QWidget):
         v.addWidget(lab)
         view = QPlainTextEdit()
         view.setReadOnly(True)
-        view.setFont(QFont("Consolas", 9))
+        view.setFont(QFont("Consolas", 10))
         view.setPlainText(err or "(scrcpy produced no output)")
         v.addWidget(view, 1)
         bb = QDialogButtonBox(QDialogButtonBox.Close)

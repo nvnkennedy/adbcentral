@@ -78,6 +78,10 @@ class PageBar(QFrame):
         self._compact = False
         self._narrow = False  # Standard, but too narrow: icons only
         self._short = False  # Standard, but too low for the names: icons only
+        # Standard, too low for the device's name at the head as well as the
+        # pages' names: the head shows the device's icon alone (its name is on
+        # the tab above), so the pages keep their names
+        self._lean = False
         self._icon_png = ""  # the device's icon, as the head's HTML holds it
         self._buttons = []
         self._foot_buttons = []
@@ -122,6 +126,13 @@ class PageBar(QFrame):
         column.addLayout(self._foot)
 
         # measures the head as Standard shows it (see _standard_height)
+        # a page button as Standard draws one, never shown: what each page's
+        # name needs (see _names_fit)
+        self._probe = QToolButton(self)
+        self._probe.setObjectName("pageButton")
+        self._probe.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        self._probe.setIconSize(QSize(20, 20))
+        self._probe.hide()
         self._measure = QLabel(self)
         self._measure.setObjectName("pageBarHead")
         self._measure.setWordWrap(True)
@@ -223,9 +234,12 @@ class PageBar(QFrame):
             # minimum does not grow by the names
             self.setMinimumWidth(COMPACT_WIDTH)
             self.setMaximumWidth(STANDARD_WIDTH)
-        self._narrow = not self._compact and self.width() < STANDARD_WIDTH and self.isVisible()
+        self._narrow = not self._compact and (
+            (self.width() < STANDARD_WIDTH and self.isVisible()) or not self._names_fit())
         self._short = (not self._compact and self.isVisible()
-                       and self.height() < self._standard_height())
+                       and self.height() < self._standard_height(with_name=False))
+        self._lean = (not self._compact and self.isVisible()
+                      and self.height() < self._standard_height())
         self._restyle()
 
     def is_compact(self) -> bool:
@@ -266,16 +280,33 @@ class PageBar(QFrame):
         like Compact, until a layout switch."""
         if self._compact:
             return
-        narrow = self.width() < STANDARD_WIDTH
-        short = self.height() < self._standard_height()
-        if (narrow, short) != (self._narrow, self._short):
-            self._narrow, self._short = narrow, short
+        narrow = self.width() < STANDARD_WIDTH or not self._names_fit()
+        lean = self.height() < self._standard_height()
+        short = lean and self.height() < self._standard_height(with_name=False)
+        if (narrow, short, lean) != (self._narrow, self._short, self._lean):
+            self._narrow, self._short, self._lean = narrow, short, lean
             self._restyle()
 
-    def _standard_height(self) -> int:
+    def _names_fit(self) -> bool:
+        """Whether every page's name fits a Standard button (a larger font, or
+        the test platform's wide stand-in font, cut them: "Terminal" needed
+        102 px of a button's 58)."""
+        probe = self._probe
+        probe.ensurePolished()  # (the stylesheet's font for page buttons)
+        metrics = probe.fontMetrics()
+        room = STANDARD_WIDTH - 10  # a Standard button's width (_style_button)
+        for button in self._buttons + [b for b in self._foot_buttons if not b.isHidden()]:
+            label = button.property("label") or ""
+            # the text and 6 px beside it, as tests/cutcheck.py judges a name cut
+            if label and metrics.horizontalAdvance(label) + 6 > room + 1:
+                return False
+        return True
+
+    def _standard_height(self, with_name: bool = True) -> int:
         """The height that shows every page with its name, the device's name
-        at the head and the foot's buttons with theirs (Standard).  It does
-        not depend on what shows now, so the bar never goes back and forth."""
+        at the head (unless *with_name* is False) and the foot's buttons with
+        theirs (Standard).  It does not depend on what shows now, so the bar
+        never goes back and forth."""
         column = self.layout()
         margins = column.contentsMargins()
         pages = len(self._buttons)
@@ -285,7 +316,7 @@ class PageBar(QFrame):
                  + listed.top() + listed.bottom()]
         if feet:
             parts.append(feet * STANDARD_BUTTON + (feet - 1) * self._foot.spacing())
-        html = self._head_html(icons_only=False)
+        html = self._head_html(icons_only=not with_name)
         head = 0
         if html:
             if self._measure.text() != html:
@@ -343,6 +374,6 @@ class PageBar(QFrame):
         name = self._device_name
         self.head.setToolTip(name)
         self._rule.setVisible(bool(name) or self._device_icon is not None)
-        html = self._head_html(self.icons_only())
+        html = self._head_html(self.icons_only() or self._lean)
         if self.head.text() != html:
             self.head.setText(html)

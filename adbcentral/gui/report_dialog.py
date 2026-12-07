@@ -196,7 +196,7 @@ def show_report_dialog(parent, title: str, text: str, stem: str, description: st
     if detail:
         raw_view = QPlainTextEdit()
         raw_view.setReadOnly(True)
-        font = QFont("Cascadia Mono", 9)
+        font = QFont("Cascadia Mono", 10)
         font.setStyleHint(QFont.Monospace)
         raw_view.setFont(font)
         raw_view.setStyleSheet(

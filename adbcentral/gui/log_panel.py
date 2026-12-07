@@ -136,7 +136,7 @@ class LogPanel(QGroupBox):
         lay.setSpacing(6)
         self.view = QPlainTextEdit()
         self.view.setReadOnly(True)
-        self.view.setFont(QFont("Consolas", 9))
+        self.view.setFont(QFont("Consolas", 10))
         # as many lines as the record keeps of one level (and the empty last block)
         self.view.setMaximumBlockCount(self._entries.limit + 1)
         # the log dock is DARK in both themes so its colour-coding stays readable

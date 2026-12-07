@@ -337,10 +337,13 @@ def _page_bar(pages=7):
     return host, bar
 
 
-def test_a_low_page_list_shows_its_icons_and_scrolls(qapp):
+def test_a_low_page_list_shows_its_icons_and_scrolls(qapp, monkeypatch):
     """Too low for the pages with their names: icons alone; too low for the
     icons too: a slim scroll bar.  Before, the last pages were cut off with
     no way to them."""
+    from adbcentral.gui import page_bar
+
+    monkeypatch.setattr(page_bar.PageBar, "_names_fit", lambda self: True)  # (the room, not the names' widths)
     from adbcentral.gui import page_bar
 
     host, bar = _page_bar()

@@ -223,7 +223,7 @@ class _QuickTile(QWidget):
         name_font.setWeight(QFont.DemiBold)
         cap_font = QFont(self.font())
         if cap_font.pointSizeF() > 0:
-            cap_font.setPointSizeF(cap_font.pointSizeF() - 0.5)
+            cap_font.setPointSizeF(max(9.0, cap_font.pointSizeF() - 1.0))  # a second line
         name_fm, cap_fm = QFontMetrics(name_font), QFontMetrics(cap_font)
         block = name_fm.height() + cap_fm.height()
         y = (self.height() - block) // 2

@@ -361,6 +361,7 @@ class ConnectDialog(QDialog):
 
         self._on_mode(0)
         parts.enter_presses(self, self.connect_btn)
+        parts.keep_text_whole(self)
         if devices is not None:
             self._show_usb(list(devices))
         if device_feed is not None:
@@ -879,6 +880,7 @@ class PairDialog(QDialog):
             field.textChanged.connect(self._changed)
         self._changed()
         parts.enter_presses(self, self.pair_btn)
+        parts.keep_text_whole(self)
         self.setMinimumWidth(480)
         (self.code if address else self.address).setFocus()
 
@@ -969,6 +971,7 @@ class DiscoverDialog(QDialog):
         if self.list is not None:
             self._picked()
         parts.enter_presses(self, self.action_btn)
+        parts.keep_text_whole(self)
         self.setMinimumWidth(500)
 
     def _picked(self, *_):

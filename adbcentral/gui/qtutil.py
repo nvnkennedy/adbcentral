@@ -539,9 +539,9 @@ def make_two_line_delegate(parent, *, one_line: bool = False):
             small = QFont(font)
             size = font.pointSizeF()
             if size > 0:
-                small.setPointSizeF(max(6.0, size * 0.86))
+                small.setPointSizeF(max(9.0, size * 0.9))  # (nothing under 9 pt)
             else:
-                small.setPixelSize(max(8, int(font.pixelSize() * 0.86)))
+                small.setPixelSize(max(12, int(font.pixelSize() * 0.9)))
             return small
 
         def sizeHint(self, option, index):

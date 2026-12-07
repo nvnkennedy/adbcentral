@@ -229,6 +229,7 @@ def test_an_early_start_that_failed_is_tried_again_when_the_download_ends(qapp, 
     assert _tools_check_ran()
     window._dl.adb_ready.emit()
     window._adb_init.ready.emit(False, "ADB initialization note: the server did not answer")
+    assert window._adb_init.wait(5000)  # (that start has ended, as a real one has by now)
     assert window._dl.wait(5000)
     window._tools_done({"adb": "C:/tools/adb.exe", "scrcpy": "C:/tools/scrcpy.exe", "errors": {}})
     assert len(_Init.made) >= 2

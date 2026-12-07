@@ -104,9 +104,10 @@ def test_a_theme_switch_is_logged_never_toasted(make_window):  # noqa: F811
 
 
 # ----------------------------------------------------------- the page bar
-def test_the_page_bar_judges_its_room_again_after_a_font_change(qapp):
+def test_the_page_bar_judges_its_room_again_after_a_font_change(qapp, monkeypatch):
     """The names' height follows the font: a bar judged with the first font
     stayed as it was until its size changed."""
+    monkeypatch.setattr(page_bar.PageBar, "_names_fit", lambda self: True)  # (the room, not the names' widths)
     bar = page_bar.PageBar()
     bar.set_pages([(key, QIcon(), key.title(), "blue") for key in ("shell", "controls", "files", "apps")],
                   "shell")
@@ -121,17 +122,20 @@ def test_the_page_bar_judges_its_room_again_after_a_font_change(qapp):
         font.setPointSize(font.pointSize() * 4)
         bar.setFont(font)  # (no resize: only the font)
         assert bar._standard_height() > normal + 4
-        _pump(qapp, bar.icons_only, 1.0)
-        assert bar.icons_only() and bar.height() == normal + 4
+        # (judged again: the device's name at the head no longer fits; the
+        # pages keep their names, see the next test)
+        _pump(qapp, lambda: bar._lean, 1.0)
+        assert bar._lean and "Pixel 8 Pro" not in bar.head.text() and bar.height() == normal + 4
         bar.setFont(QFont())
-        _pump(qapp, lambda: not bar.icons_only(), 1.0)
-        assert not bar.icons_only()
+        _pump(qapp, lambda: not bar._lean, 1.0)
+        assert not bar._lean and not bar.icons_only() and "Pixel 8 Pro" in bar.head.text()
     finally:
         bar.close()
         bar.deleteLater()
 
 
-def test_the_page_bar_judges_its_room_once_shown(qapp):
+def test_the_page_bar_judges_its_room_once_shown(qapp, monkeypatch):
+    monkeypatch.setattr(page_bar.PageBar, "_names_fit", lambda self: True)  # (the room, not the names' widths)
     bar = page_bar.PageBar()
     bar.set_pages([("shell", QIcon(), "Terminal", "green")], "shell")
     bar.resize(page_bar.STANDARD_WIDTH, 20)
@@ -203,3 +207,67 @@ def test_the_device_actions_are_placed_again_when_a_card_moves(tab, qapp):
         tab.eventFilter(card, QEvent(kind))
     _pump(qapp, lambda: bool(placed), 1.0)
     assert len(placed) == 1  # once for the burst
+
+
+def test_the_page_names_outlast_the_device_name_at_the_head(qapp, monkeypatch):
+    """With 1.2.0's larger text the device's name at the head took three lines,
+    and at 930 x 522 the page list fell back to icons alone (it showed names in
+    1.1.2): too low for both, the head gives up the name (the tab shows it)
+    before the pages give up theirs."""
+    monkeypatch.setattr(page_bar.PageBar, "_names_fit", lambda self: True)  # (the room, not the names' widths)
+    bar = page_bar.PageBar()
+    bar.set_pages([(key, QIcon(), key.title(), "blue") for key in ("shell", "logcat", "files", "controls")],
+                  "shell")
+    bar.set_device(QIcon(), "Google Pixel 8 Pro")
+    full, lean = bar._standard_height(), bar._standard_height(with_name=False)
+    assert lean < full
+    bar.show()
+    try:
+        for height, names, head_name in ((full + 2, True, True), ((full + lean) // 2, True, False),
+                                         (lean - 4, False, False)):
+            bar.resize(page_bar.STANDARD_WIDTH, height)
+            _pump(qapp, lambda: False, 0.05)
+            assert (not bar.icons_only()) == names, height
+            assert ("Google Pixel 8 Pro" in bar.head.text()) == head_name, height
+    finally:
+        bar.close()
+        bar.deleteLater()
+
+
+def test_controls_folded_in_a_view_wide_enough_come_back_once_laid_out(tab, qapp):
+    """The fold was judged at a resize only: one before the controls could
+    measure themselves left them folded in a view wide enough for both
+    (Remote Control at 930 x 522 with 1.2.0's larger text)."""
+    tab.inner.setCurrentWidget(tab.combo_view)
+    view = tab.combo_view
+    _pump(qapp, lambda: False, 0.2)
+    need = view.needed_width()
+    assert need and view.width() >= need
+    width = view.width()
+    view._narrow_hides_controls = True  # (as a stale judgement left it)
+    view._sync_controls()  # hides them, and queues the layout pass
+    assert not view.controls_card.isVisible()
+    # the layout pass, with no resize since, judges again: they come back
+    _pump(qapp, lambda: view.controls_card.isVisible(), 1.0)
+    assert view.controls_card.isVisible() and not view._narrow_hides_controls
+    assert view.width() == width
+
+
+def test_page_names_show_only_where_they_fit(qapp):
+    """A name wider than its button was cut ("Terminal" needed 102 px of 58 in
+    the test platform's wide font): the list shows icons alone then, as it
+    does where it is too narrow or too low."""
+    bar = page_bar.PageBar()
+    bar.set_pages([("apps", QIcon(), "Apps", "blue")], "apps")
+    bar.resize(page_bar.STANDARD_WIDTH, 600)
+    bar.show()
+    try:
+        _pump(qapp, lambda: False, 0.05)
+        assert bar.icons_only() == (not bar._names_fit())
+        bar.set_pages([("shell", QIcon(), "A page with a name far too long for any button", "green")],
+                      "shell")
+        _pump(qapp, lambda: False, 0.05)
+        assert not bar._names_fit() and bar.icons_only()
+    finally:
+        bar.close()
+        bar.deleteLater()

@@ -345,17 +345,17 @@ def _toast_rules(c: dict) -> str:
         "QFrame#activityToast QPushButton, QFrame#notificationToast QPushButton,"
         " QFrame#errorToast QPushButton { padding: 4px 10px; }",
         f"QLabel#activityToastText, QLabel#notificationToastTitle {{ color: {c['text']};"
-        " font-weight: 600; font-size: 9.5pt; }",
-        f"QLabel#notificationToastBody {{ color: {c['text']}; font-size: 9pt; }}",
+        " font-weight: 600; font-size: 10.5pt; }",
+        f"QLabel#notificationToastBody {{ color: {c['text']}; font-size: 10.5pt; }}",
         f"QLabel#activityToastDetail, QLabel#notificationToastDetail {{ color: {c['dim']};"
-        " font-size: 8.5pt; }",
-        f"QLabel#toastPercent {{ color: {c['dim']}; font-size: 8pt; }}",
+        " font-size: 9.5pt; }",
+        f"QLabel#toastPercent {{ color: {c['dim']}; font-size: 9pt; }}",
         f"QProgressBar#toastProgress {{ background: {_mix(c['raised'], c['frame'], 0.3)};"
         " border: none; border-radius: 2px; }",
         f"QProgressBar#toastProgress::chunk {{ background: {c['accent_text']};"
         " border-radius: 2px; }",
-        f"QLabel#errorToastTitle {{ color: {c['text']}; font-size: 10.5pt; font-weight: 700; }}",
-        f"QLabel#errorToastText {{ color: {c['text']}; font-size: 9.5pt; }}",
+        f"QLabel#errorToastTitle {{ color: {c['text']}; font-size: 12pt; font-weight: 600; }}",
+        f"QLabel#errorToastText {{ color: {c['text']}; font-size: 10.5pt; }}",
     ]
     return "\n    ".join(rules)
 
@@ -773,11 +773,11 @@ def stylesheet(name: str = "dark") -> str:
     QWidget {{
         background: {c["win"]}; color: {c["text"]};
         font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-        font-size: 9pt;
+        font-size: 10.5pt;
     }}
     QMainWindow::separator {{ background: {c["win"]}; width: 6px; height: 6px; }}
     QDialog {{ background: {c["win"]}; }}
-    QLabel {{ background: transparent; color: {c["dim"]}; font-size: 9pt; }}
+    QLabel {{ background: transparent; color: {c["dim"]}; font-size: 10.5pt; }}
     QScrollArea {{ border: none; background: transparent; }}
     QToolTip {{ background: {c["raised"]}; color: {c["text"]}; border: 1px solid {c["border"]};
         border-radius: 6px; padding: 5px 8px; }}
@@ -789,7 +789,7 @@ def stylesheet(name: str = "dark") -> str:
     QMenuBar::item:pressed {{ background: {c["sel"]}; color: {c["sel_text"]}; }}
     QMenu {{
         background: {c["raised"]}; color: {c["text"]}; border: 1px solid {c["border"]};
-        border-radius: 8px; padding: 6px; font-size: 9pt;
+        border-radius: 8px; padding: 6px; font-size: 10.5pt;
     }}
     QMenu::item {{ background: transparent; color: {c["text"]}; padding: 6px 28px 6px 12px;
         border-radius: 6px; }}
@@ -803,15 +803,15 @@ def stylesheet(name: str = "dark") -> str:
         spacing: 3px; padding: 4px 6px; }}
     QDockWidget {{ color: {c["dim"]}; }}
     QDockWidget::title {{ background: {c["chrome"]}; padding: 6px 10px; font-weight: 600;
-        font-size: 9pt; border-bottom: 1px solid {c["border"]}; }}
+        font-size: 10.5pt; border-bottom: 1px solid {c["border"]}; }}
     QStatusBar {{ background: {c["chrome"]}; color: {c["dim"]}; border: none;
-        border-top: 1px solid {c["border"]}; font-size: 8.5pt; }}
+        border-top: 1px solid {c["border"]}; font-size: 9.5pt; }}
     QStatusBar::item {{ border: none; }}
 
     /* Soft filled buttons: separated from the surface by fill, never outlines. */
     QPushButton, QToolButton {{
         background: {c["button"]}; color: {c["text"]}; border: none;
-        border-radius: 6px; padding: 5px 12px; font-weight: 600; font-size: 9pt;
+        border-radius: 6px; padding: 5px 12px; font-weight: 600; font-size: 10.5pt;
     }}
     QPushButton:hover, QToolButton:hover {{ background: {c["button_hover"]}; }}
     QPushButton:pressed, QToolButton:pressed {{ background: {c["sel"]}; color: {c["sel_text"]}; }}
@@ -845,13 +845,13 @@ def stylesheet(name: str = "dark") -> str:
         padding: 4px 8px; }}
     QToolBar QToolButton:hover {{ background: {c["button"]}; }}
     QToolBar QToolButton:pressed {{ background: {c["sel"]}; color: {c["sel_text"]}; }}
-    #ribbon QToolButton {{ font-size: 8.5pt; font-weight: 400; color: {c["text"]}; }}
+    #ribbon QToolButton {{ font-size: 9.5pt; font-weight: 400; color: {c["text"]}; }}
     QToolBar#ribbon::separator {{ background: {c["border"]}; width: 1px; margin: 9px 5px; }}
 
     QLineEdit, QSpinBox, QComboBox {{
         background: {c["input"]}; border: 1px solid {c["border"]}; border-radius: 6px;
         padding: 4px 8px; color: {c["text"]}; selection-background-color: {c["accent"]};
-        selection-color: {c["on_accent"]}; font-size: 9pt;
+        selection-color: {c["on_accent"]}; font-size: 10.5pt;
     }}
     QLineEdit:hover, QSpinBox:hover, QComboBox:hover {{ border-color: {c["frame"]}; }}
     QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{ border: 1px solid {c["accent_text"]}; }}
@@ -884,7 +884,7 @@ def stylesheet(name: str = "dark") -> str:
     QComboBox QAbstractItemView {{
         background: {c["raised"]}; color: {c["text"]}; border: 1px solid {c["border"]};
         selection-background-color: {c["sel"]}; selection-color: {c["sel_text"]}; outline: 0;
-        padding: 4px; font-size: 9pt;
+        padding: 4px; font-size: 10.5pt;
     }}
     QComboBox QAbstractItemView::item {{ min-height: 22px; padding: 2px 6px; color: {c["text"]}; }}
     QPlainTextEdit, QTextEdit {{
@@ -894,7 +894,7 @@ def stylesheet(name: str = "dark") -> str:
     }}
 
     QListWidget, QTreeWidget {{
-        background: transparent; border: none; outline: 0; font-size: 9pt;
+        background: transparent; border: none; outline: 0; font-size: 10.5pt;
     }}
     QListWidget::item {{ padding: 5px 8px; border-radius: 6px; }}
     QListWidget::item:hover, QTreeWidget::item:hover, QTreeView::item:hover {{
@@ -915,7 +915,7 @@ def stylesheet(name: str = "dark") -> str:
     QTableWidget, QTableView {{
         background: {c["panel"]}; alternate-background-color: {c["raised"]};
         color: {c["text"]}; gridline-color: {c["panel"]};
-        border: 1px solid {c["border"]}; border-radius: 8px; outline: 0; font-size: 9pt;
+        border: 1px solid {c["border"]}; border-radius: 8px; outline: 0; font-size: 10.5pt;
         selection-background-color: {c["sel"]}; selection-color: {c["sel_text"]};
     }}
     QTableWidget::item, QTableView::item {{ padding: 4px 6px; border: none; }}
@@ -926,7 +926,7 @@ def stylesheet(name: str = "dark") -> str:
     QHeaderView {{ background: transparent; border: none; }}
     QHeaderView::section {{
         background: {c["panel"]}; color: {c["dim"]}; padding: 6px 8px; border: none;
-        border-bottom: 1px solid {c["border"]}; font-weight: 600; font-size: 8.5pt;
+        border-bottom: 1px solid {c["border"]}; font-weight: 600; font-size: 9.5pt;
     }}
     QHeaderView::section:hover {{ color: {c["text"]}; }}
     QHeaderView::section:pressed {{ background: {c["sel"]}; color: {c["sel_text"]}; }}
@@ -936,7 +936,7 @@ def stylesheet(name: str = "dark") -> str:
     /* Group boxes are rounded cards: the title sits above, the fill does the rest. */
     QGroupBox {{
         background: {c["panel"]}; border: 1px solid {c["border"]}; border-radius: 8px;
-        margin-top: 22px; padding: 10px 8px 8px 8px; font-weight: 600; font-size: 9pt;
+        margin-top: 22px; padding: 10px 8px 8px 8px; font-weight: 600; font-size: 10.5pt;
     }}
     QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top left; left: 4px;
         top: 3px; padding: 0 4px; color: {c["section_text"]}; }}
@@ -990,7 +990,7 @@ def stylesheet(name: str = "dark") -> str:
        document tabs; its ::tab rules live with the rest of the shell below. */
     QTabWidget#terminalTabs::pane {{ border: none; border-radius: 0; background: {c["input"]}; }}
 
-    QCheckBox {{ background: transparent; color: {c["text"]}; spacing: 6px; font-size: 9pt; }}
+    QCheckBox {{ background: transparent; color: {c["text"]}; spacing: 6px; font-size: 10.5pt; }}
     /* A box that reads at a glance: its edge in the secondary text's colour
        (7:1 on the dark field, 6:1 on the light one; the line colour was 3.5:1
        and 4.2:1, and hard to see), a filled box with a tick when ticked. */
@@ -1005,7 +1005,7 @@ def stylesheet(name: str = "dark") -> str:
         border-color: {c["accent_hover"]}; }}
     QCheckBox::indicator:disabled {{ border-color: {c["border"]}; background: {c["panel"]}; }}
     QCheckBox::indicator:checked:disabled {{ background: {c["frame"]}; border-color: {c["frame"]}; }}
-    QRadioButton {{ background: transparent; color: {c["text"]}; spacing: 8px; font-size: 9pt; }}
+    QRadioButton {{ background: transparent; color: {c["text"]}; spacing: 8px; font-size: 10.5pt; }}
     QRadioButton::indicator {{ width: 16px; height: 16px;
         border: 1px solid {c["dim"]}; border-radius: 9px; background: {c["input"]}; }}
     QRadioButton::indicator:hover {{ border-color: {c["accent_text"]}; }}
@@ -1018,7 +1018,7 @@ def stylesheet(name: str = "dark") -> str:
     QSplitter::handle:vertical {{ height: 6px; }}
     QSplitter::handle:hover {{ background: {c["button"]}; }}
     QProgressBar {{ border: none; border-radius: 6px; background: {c["button"]};
-        text-align: center; color: {c["text"]}; height: 12px; font-size: 8pt; }}
+        text-align: center; color: {c["text"]}; height: 12px; font-size: 9pt; }}
     QProgressBar::chunk {{ background: {progress_chunk}; border-radius: 6px; }}
     QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
     QScrollBar::handle:vertical {{ background: {c["button_hover"]}; border-radius: 4px;
@@ -1034,13 +1034,13 @@ def stylesheet(name: str = "dark") -> str:
     #welcomeCard {{ background: {c["panel"]}; border: 1px solid {c["border"]}; border-radius: 12px; }}
     #welcomeLogo {{ color: {c["accent_text"]}; font-size: 20pt; font-weight: 800;
         letter-spacing: 0.5px; }}
-    #welcomeTag {{ color: {c["dim"]}; font-size: 9.5pt; }}
-    #welcomeSection {{ color: {c["section_text"]}; font-size: 8.5pt; font-weight: 800;
+    #welcomeTag {{ color: {c["dim"]}; font-size: 10.5pt; }}
+    #welcomeSection {{ color: {c["section_text"]}; font-size: 10pt; font-weight: 600;
         letter-spacing: 1px; padding-top: 4px; }}
-    #welcomeHint {{ color: {c["text"]}; font-size: 9pt; }}
-    #welcomeFoot {{ color: {c["dim"]}; font-size: 8.5pt; }}
-    #welcomeTileSub {{ color: {c["dim"]}; font-size: 8.5pt; background: transparent; padding: 0px; }}
-    QLabel#welcomeTileTitle {{ color: {c["text"]}; font-weight: 700; font-size: 9.5pt;
+    #welcomeHint {{ color: {c["text"]}; font-size: 10.5pt; }}
+    #welcomeFoot {{ color: {c["dim"]}; font-size: 9.5pt; }}
+    #welcomeTileSub {{ color: {c["dim"]}; font-size: 9.5pt; background: transparent; padding: 0px; }}
+    QLabel#welcomeTileTitle {{ color: {c["text"]}; font-weight: 700; font-size: 10.5pt;
         background: transparent; padding: 0px; }}
     QToolButton#welcomeBadge {{ padding: 0px; border-radius: 10px; }}
     QToolButton#iconButton[flush="true"] {{ padding: 0px; }}
@@ -1060,10 +1060,10 @@ def stylesheet(name: str = "dark") -> str:
     }}
     QWidget#splitWorkspace {{ background: {c["panel"]}; }}
     QFrame#splitPane {{ background: {c["panel"]}; border: none; }}
-    QLabel#iviPreviewTitle {{ color: {c["text"]}; font-weight: 700; font-size: 10pt; }}
-    QLabel#iviPreviewStatus {{ color: {c["dim"]}; font-size: 8.5pt; }}
-    QLabel#settingsPageTitle {{ color: {c["accent_text"]}; font-size: 14pt; font-weight: 700; }}
-    QLabel#settingsHint, QLabel#mutedHint {{ color: {c["dim"]}; font-size: 8.5pt; }}
+    QLabel#iviPreviewTitle {{ color: {c["text"]}; font-weight: 600; font-size: 12pt; }}
+    QLabel#iviPreviewStatus {{ color: {c["dim"]}; font-size: 9.5pt; }}
+    QLabel#settingsPageTitle {{ color: {c["accent_text"]}; font-size: 14pt; font-weight: 600; }}
+    QLabel#settingsHint, QLabel#mutedHint {{ color: {c["dim"]}; font-size: 9.5pt; }}
     /* Settings pages scroll inside the dialog: no frame, and the viewport and
        body show the dialog's own fill instead of painting a second slab. */
     QScrollArea#displayWallScroll, QScrollArea#displayWallScroll > QWidget,
@@ -1072,13 +1072,13 @@ def stylesheet(name: str = "dark") -> str:
     QScrollArea#settingsPageScroll, QScrollArea#settingsPageScroll > QWidget,
     QWidget#settingsPageBody {{ background: transparent; border: none; }}
     QLabel#sidebarSection {{
-        color: {c["section_text"]}; font-weight: 800; font-size: 9.5pt;
+        color: {c["section_text"]}; font-weight: 600; font-size: 10pt;
         padding: 7px 2px 2px 2px; letter-spacing: 1px;
     }}
 
     /* ---- production shell: app bar, sidebar, page header, toolbars, cards ---- */
     QWidget#appBar {{ background: {c["chrome"]}; border-bottom: 1px solid {c["border"]}; }}
-    QLabel#appTitle {{ color: {c["text"]}; font-size: 10.5pt; font-weight: 700;
+    QLabel#appTitle {{ color: {c["text"]}; font-size: 12pt; font-weight: 600;
         padding: 0 10px 0 4px; }}
     QFrame#barSeparator {{ background: {c["border"]}; min-width: 1px; max-width: 1px;
         margin: 7px 6px; }}
@@ -1088,23 +1088,23 @@ def stylesheet(name: str = "dark") -> str:
     QToolButton#iconButton:checked {{ background: {c["sel"]}; }}
     QWidget#sidebarPanel {{ background: {c["chrome"]}; border-right: 1px solid {c["border"]}; }}
     QWidget#sidebarPanel QListWidget {{ background: transparent; border: none; }}
-    QLabel#sidebarTitle {{ color: {c["text"]}; font-size: 10pt; font-weight: 700; }}
+    QLabel#sidebarTitle {{ color: {c["text"]}; font-size: 12pt; font-weight: 600; }}
     QLabel#countBadge {{ background: {c["button"]}; color: {c["dim"]}; border-radius: 8px;
-        padding: 1px 7px; font-size: 8pt; font-weight: 700; }}
-    QLabel#emptyState {{ color: {c["dim"]}; font-size: 8.5pt; padding: 6px 8px; }}
+        padding: 1px 7px; font-size: 9pt; font-weight: 700; }}
+    QLabel#emptyState {{ color: {c["dim"]}; font-size: 9.5pt; padding: 6px 8px; }}
     QWidget#pageHeader {{ background: {c["win"]}; border-bottom: 1px solid {c["border"]}; }}
-    QLabel#pageTitle {{ color: {c["text"]}; font-size: 12.5pt; font-weight: 700; }}
+    QLabel#pageTitle {{ color: {c["text"]}; font-size: 14pt; font-weight: 600; }}
     QLabel#deviceChip {{ background: {c["panel"]}; color: {c["dim"]}; border: 1px solid {c["border"]};
-        border-radius: 9px; padding: 1px 8px; font-size: 8.5pt; }}
+        border-radius: 9px; padding: 1px 8px; font-size: 9.5pt; }}
     QLabel#statePill {{ background: {c["panel"]}; color: {c["dim"]}; border: 1px solid {c["border"]};
-        border-radius: 9px; padding: 1px 9px; font-size: 8.5pt; font-weight: 600; }}
+        border-radius: 9px; padding: 1px 9px; font-size: 9.5pt; font-weight: 600; }}
     QLabel#statePill[state="ok"] {{ color: {c["ok_text"]}; }}
     QLabel#statePill[state="warn"] {{ color: {c["warn_text"]}; }}
     QLabel#statePill[state="error"] {{ color: {c["danger_text"]}; }}
     QWidget#pageToolbar {{ background: {c["win"]}; border-bottom: 1px solid {c["border"]}; }}
     QFrame#card {{ background: {c["panel"]}; border: 1px solid {c["border"]}; border-radius: 8px; }}
     QWidget#cardHeader {{ background: transparent; border-bottom: 1px solid {c["border"]}; }}
-    QLabel#cardTitle {{ color: {c["section_text"]}; font-size: 9pt; font-weight: 700; }}
+    QLabel#cardTitle {{ color: {c["section_text"]}; font-size: 10pt; font-weight: 600; }}
     QFrame#videoWell {{ background: #000; border: 1px solid {c["border"]}; border-radius: 8px; }}
     QWidget#dialogFooter {{ background: {c["chrome"]}; border-top: 1px solid {c["border"]}; }}
     /* A dialog's buttons read as buttons on the footer: an edge round each
@@ -1117,13 +1117,13 @@ def stylesheet(name: str = "dark") -> str:
     QWidget#dialogFooter QPushButton[role="ok"]:hover {{ border-color: {c["accent_hover"]}; }}
     QWidget#dialogFooter QPushButton:disabled {{ border-color: {c["border"]}; }}
     QWidget#dialogHeader {{ background: transparent; }}
-    QLabel#dialogTitle {{ color: {c["text"]}; font-size: 12pt; font-weight: 700; }}
-    QLabel#dialogLead {{ color: {c["dim"]}; font-size: 9pt; }}
-    QLabel#dialogSection {{ color: {c["section_text"]}; font-size: 9pt; font-weight: 700; }}
-    QLabel#dialogError {{ color: {c["danger_text"]}; font-size: 9pt; }}
+    QLabel#dialogTitle {{ color: {c["text"]}; font-size: 14pt; font-weight: 600; }}
+    QLabel#dialogLead {{ color: {c["dim"]}; font-size: 10.5pt; }}
+    QLabel#dialogSection {{ color: {c["section_text"]}; font-size: 10pt; font-weight: 600; }}
+    QLabel#dialogError {{ color: {c["danger_text"]}; font-size: 10.5pt; }}
     QToolBar#ribbon {{ padding: 0 2px; spacing: 2px; border: none;
         border-bottom: 1px solid {c["border"]}; background: {c["ribbon"]}; }}
-    QLabel#treeBranchTitle {{ color: {c["text"]}; font-size: 9pt; font-weight: 600;
+    QLabel#treeBranchTitle {{ color: {c["text"]}; font-size: 10pt; font-weight: 600;
         padding: 0; }}
     QWidget#treeBranchHeader {{ background: transparent; }}
     QWidget#tabCorner {{ background: transparent; }}
@@ -1145,7 +1145,7 @@ def stylesheet(name: str = "dark") -> str:
     /* Terminal shells are a segmented control, one level below the section tabs. */
     QTabWidget#terminalTabs QTabBar::tab {{
         background: transparent; color: {c["dim"]}; border: 1px solid transparent;
-        border-radius: 6px; margin: 6px 2px 4px 2px; padding: 3px 12px; font-size: 8.5pt;
+        border-radius: 6px; margin: 6px 2px 4px 2px; padding: 3px 12px; font-size: 9.5pt;
     }}
     QTabWidget#terminalTabs QTabBar::tab:hover {{ background: {c["button"]}; color: {c["text"]}; }}
     QTabWidget#terminalTabs QTabBar::tab:selected {{
@@ -1173,7 +1173,7 @@ def stylesheet(name: str = "dark") -> str:
     {scroll_arrow_rules}
     QFrame#sidebarCard {{ background: transparent; border: none; }}
     QToolButton#treeBranch {{ background: transparent; border: none; color: {c["section_text"]};
-        font-size: 8pt; font-weight: 800; padding: 3px 2px; text-align: left; }}
+        font-size: 10pt; font-weight: 600; padding: 3px 2px; text-align: left; }}
     QToolButton#treeBranch:hover {{ color: {c["text"]}; }}
     QWidget#sidebarPanel QListWidget::item {{ padding: 3px 4px; border-radius: 0; }}
     QWidget#sidebarPanel QListWidget::item:selected {{ background: {c["sel"]};
@@ -1181,7 +1181,7 @@ def stylesheet(name: str = "dark") -> str:
     QToolButton#railDevice {{ background: transparent; border: none; border-radius: 5px; padding: 2px; }}
     QToolButton#railDevice:hover {{ background: {c["button_hover"]}; }}
     QFrame#sidebarCard QLabel#sidebarSection {{ padding: 0; color: {c["section_text"]};
-        font-size: 8.5pt; }}
+        font-size: 10pt; }}
     QWidget#sidebarCardHeader {{ background: transparent; border: none;
         border-bottom: 1px solid {c["border"]}; }}
     QWidget#sidebarHandle {{ background: {c["chrome"]}; border: none;
@@ -1211,7 +1211,7 @@ def stylesheet(name: str = "dark") -> str:
     QToolButton#newButton:hover {{ background: {c["button_hover"]}; }}
     QToolButton#newButton:pressed {{ background: {c["sel"]}; color: {c["sel_text"]}; }}
     QLineEdit#quickConnect {{ background: {c["input"]}; border: 1px solid {c["border"]};
-        border-radius: 5px; padding: 2px 6px; font-size: 9pt; }}
+        border-radius: 5px; padding: 2px 6px; font-size: 10.5pt; }}
     QLineEdit#quickConnect:focus {{ border: 1px solid {c["accent_text"]}; }}
     QWidget#sidebarPanel, QWidget#sessionTree, QFrame#sessionPopup {{
         background: {tree_background(name)}; }}
@@ -1222,16 +1222,16 @@ def stylesheet(name: str = "dark") -> str:
     QFrame#sessionPopup QListWidget::item:selected {{ background: {c["sel"]};
         color: {c["sel_text"]}; border-left: 3px solid {c["accent_text"]}; }}
     QWidget#sessionHeader {{ background: {c["chrome"]}; border-bottom: 1px solid {c["border"]}; }}
-    QLabel#sessionTitle {{ color: {c["text"]}; font-weight: 700; font-size: 9pt; }}
+    QLabel#sessionTitle {{ color: {c["text"]}; font-weight: 700; font-size: 10.5pt; }}
     QFrame#pageBar {{ background: {c["win"]}; border: none; border-right: 1px solid {c["border"]}; }}
-    QLabel#pageBarHead {{ color: {c["text"]}; font-size: 8pt; padding: 0 2px; }}
+    QLabel#pageBarHead {{ color: {c["text"]}; font-size: 9pt; padding: 0 2px; }}
     QFrame#pageBarRule {{ background: {c["border"]}; border: none; margin: 0 8px; }}
     QScrollArea#pageBarScroll, QScrollArea#pageBarScroll > QWidget, QWidget#pageBarList {{
         background: transparent; border: none; }}
     QScrollArea#pageBarScroll QScrollBar:vertical {{ width: 6px; margin: 0; }}
     QToolButton#pageButton {{ background: transparent; color: {c["dim"]}; border: none;
         border-left: 3px solid transparent; border-radius: 7px; padding: 3px 0 2px 0;
-        font-size: 8pt; font-weight: 600; }}
+        font-size: 9pt; font-weight: 600; }}
     QToolButton#pageButton:hover {{ background: {c["button_hover"]}; color: {c["text"]}; }}
     QToolButton#pageButton:checked {{ background: {c["raised"]}; color: {c["text"]};
         border-left: 3px solid {c["accent_text"]}; }}
@@ -1239,7 +1239,7 @@ def stylesheet(name: str = "dark") -> str:
     /* Compact (View > Layout): slimmer rows */
     QMenuBar[compact="true"] {{ padding: 0 4px; }}
     QMenuBar[compact="true"]::item {{ padding: 3px 8px; }}
-    QStatusBar[compact="true"] {{ font-size: 8pt; }}
+    QStatusBar[compact="true"] {{ font-size: 9pt; }}
     QTabWidget#mainTabs[compact="true"] QTabBar::tab {{ padding: 2px 9px; }}
     /* The ribbon theme toggle is a split button: the icon switches light/dark,
        the arrow lists every theme. Other menu buttons hide their arrow. */
@@ -1255,10 +1255,10 @@ def stylesheet(name: str = "dark") -> str:
        switch, so page styling lives here, keyed by object name or property. */
     /* Device controls: geometry only; fills come from the tone rules. */
     QToolButton#ctlNav {{ border-radius: 14px; padding: 4px; }}
-    QToolButton#ctlTile {{ border-radius: 10px; padding: 6px 2px 5px 2px; font-size: 8.5pt; }}
+    QToolButton#ctlTile {{ border-radius: 10px; padding: 6px 2px 5px 2px; font-size: 9.5pt; }}
     QToolButton#ctlKey {{ border-radius: 8px; padding: 4px 8px; }}
     QToolButton#ctlMedia {{ border-radius: 10px; padding: 4px; }}
-    QToolButton#ctlSeg {{ border-radius: 7px; padding: 2px 6px; font-size: 8.5pt; }}
+    QToolButton#ctlSeg {{ border-radius: 7px; padding: 2px 6px; font-size: 9.5pt; }}
     QToolButton#ctlAction {{ border-radius: 8px; padding: 4px 10px; }}
     /* Section titles align with their buttons. Same specificity as the
        #sidePanel caption rule above, so this one must stay after it. */
@@ -1270,8 +1270,8 @@ def stylesheet(name: str = "dark") -> str:
         {{ background: transparent; border: none; }}
     QWidget#screenOptions QComboBox {{ background: {c["raised"]}; }}
     QWidget#screenOptions QLabel#mutedHint {{ padding-left: 22px; }}
-    QLabel#screenOptionsTitle {{ color: {c["accent_text"]}; font-weight: 700; font-size: 11pt; }}
-    QLabel#screenOptionsSection {{ color: {c["accent_text"]}; font-weight: 700; font-size: 8pt;
+    QLabel#screenOptionsTitle {{ color: {c["accent_text"]}; font-weight: 600; font-size: 12pt; }}
+    QLabel#screenOptionsSection {{ color: {c["accent_text"]}; font-weight: 600; font-size: 10pt;
         letter-spacing: 1px; padding-top: 10px; }}
     QLabel#iviPreviewImage {{ background: #000; border-radius: 4px; }}
     QStackedWidget#phoneStack {{ background: transparent; }}
@@ -1283,7 +1283,7 @@ def stylesheet(name: str = "dark") -> str:
        2px margins show the page colour around the terminal-dark tracks. */
     QPlainTextEdit#logcatView QScrollBar, QPlainTextEdit#logcatView .QWidget {{
         background: {TERM_BG}; }}
-    QLabel#logcatEmptyHint {{ color: {LOG_TIMESTAMP}; font-size: 10pt; }}
+    QLabel#logcatEmptyHint {{ color: {LOG_TIMESTAMP}; font-size: 11pt; }}
     QPlainTextEdit#logBox {{ {_LOG_BOX_DECL} }}
     QLineEdit[invalid="true"] {{ color: {c["danger_text"]}; }}
     """

@@ -5033,6 +5033,10 @@ class _ControlView(QWidget):
         self._check_narrow()
         self.schedule_layout()
 
+    def showEvent(self, event):  # noqa: N802 (Qt's name)
+        super().showEvent(event)
+        self.schedule_layout()  # (judged again with the room it has once shown)
+
     def _on_splitter_moved(self, *_args):
         if not self._applying:
             self._user_sized = True  # respect a dragged divider until the mode changes
@@ -5059,6 +5063,10 @@ class _ControlView(QWidget):
         ]
 
     def _apply(self):
+        # Judged again once laid out: the fold was judged at a resize only, and
+        # one before the controls could measure themselves left them folded
+        # in a view wide enough for both (930 x 522, with 1.2.0's larger text)
+        self._check_narrow()
         width, height = self.split.width(), self.split.height()
         if (self.mirror is None or width < 200 or height < 150
                 or not self.controls_card.isVisibleTo(self)):

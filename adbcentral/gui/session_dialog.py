@@ -137,6 +137,7 @@ class SessionDialog(QDialog):
         btns, self.ok_btn, self.cancel_btn = parts.buttons(footer, "Save", glyph="check")
         btns.accepted.connect(self.accept)
         parts.enter_presses(self, self.ok_btn)
+        parts.keep_text_whole(self)
         btns.rejected.connect(self.reject)
 
         if existing:

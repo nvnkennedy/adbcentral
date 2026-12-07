@@ -15,6 +15,16 @@ All notable changes are recorded here. Versions follow
   text and colours are brighter too. The sixteen other themes (Ocean, Slate, Night,
   High contrast and the rest) are gone: a settings file that names one opens Black
   or White, whichever is of its kind.
+- **Larger text, the same sizes as the host program it lives in**: body, lists, fields
+  and buttons 10.5 pt (they were 9 pt), second lines and hints 9.5 pt, nothing under
+  9 pt anywhere (8 pt before), section captions 10 pt semibold in the heading colour,
+  card titles 12 pt and page and dialog titles 14 pt semibold, logs 10 pt monospace.
+  Every page and dialog is checked whole at 1049 × 562, 930 × 522 and 704 × 379. Where
+  the page list is too low for the pages' names and the device's name at its head, the
+  head shows the device's icon alone (the tab shows its name) and the pages keep their
+  names; it shows a page's name only where the name fits its button (in a wider font
+  the names were cut), and dialogs grow to their wrapped text (Pair a device's lead was
+  cut at its bottom line).
 - **No program file of ADB Central's own making, and nothing that unpacks itself on every
   start**: antivirus programs reported ADB Central as a threat. Up to 1.1.2 the GUI ran as
   ADBCentral.exe, a copy of the Python interpreter in `~/.adbcentral/launcher` whose icon
@@ -60,6 +70,9 @@ All notable changes are recorded here. Versions follow
   font, it showed icons only and looked like Compact until a layout switch), and Remote
   Control's Screen, Screenshot and Reboot are placed again whenever the controls fold,
   unfold, move or change size (they stayed over the screen until a layout switch).
+- **Remote Control's controls stay beside the screen** where there is room for both:
+  the fold was judged at a resize only, and one before the controls could measure
+  themselves left them folded in a view wide enough (930 × 522).
 - **The start page's card sits in the middle** of its area (it sat in the upper quarter).
   In a host program's area narrower than the window, the session tree floats over the
   page instead of docking beside it (Sessions opens it), so the window fits the area and

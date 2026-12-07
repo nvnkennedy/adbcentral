@@ -446,7 +446,7 @@ class _KeyButton(QPushButton):
                 QRect(0, 0, rect.width(), split + 3), Qt.AlignHCenter | Qt.AlignBottom, self.digit
             )
             small = QFont(self.font())
-            small.setPointSizeF(6.5)
+            small.setPointSizeF(9.0)  # (nothing under 9 pt)
             small.setWeight(QFont.Bold)
             small.setLetterSpacing(QFont.AbsoluteSpacing, 1.0)
             painter.setFont(small)
@@ -500,10 +500,10 @@ class _RowDelegate(QStyledItemDelegate):
 
         base = QFont(option.font)
         title_font = QFont(base)
-        title_font.setPointSizeF(10.0)
+        title_font.setPointSizeF(10.5)
         title_font.setWeight(QFont.DemiBold)
         small_font = QFont(base)
-        small_font.setPointSizeF(8.5)
+        small_font.setPointSizeF(9.5)
         fm_title = QFontMetrics(title_font)
         fm_small = QFontMetrics(small_font)
 

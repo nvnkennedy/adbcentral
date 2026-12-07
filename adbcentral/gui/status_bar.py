@@ -46,7 +46,7 @@ def _blend(base: QColor, over: QColor, amount: float) -> QColor:
 
 def _bar_font(widget: QWidget, bold: bool = False) -> QFont:
     font = QFont(widget.font())
-    font.setPointSizeF(8.5)
+    font.setPointSizeF(9.5)  # (a second line's size: nothing under 9 pt)
     font.setWeight(QFont.DemiBold if bold else QFont.Normal)
     return font
 

@@ -319,10 +319,13 @@ class WelcomeScreen(QScrollArea):
         roomy = not mode["compact"]
         self._card_layout.setContentsMargins(*((32, 28, 32, 24) if roomy else (16, 12, 16, 12)))
         self._outer.setContentsMargins(*((24, 24, 24, 24) if roomy else (8, 8, 8, 8)))
-        # one row of full tiles is wider than the 2 x 2 card
-        self.card.setMaximumWidth(1040 if mode["columns"] == 4 else 720)
         for layout in [self._card_layout] + self.card.findChildren(QLayout):
             layout.invalidate()
+        # one row of full tiles is wider than the 2 x 2 card; never narrower
+        # than what the card's content needs (a larger font squeezed the tiles'
+        # titles under a cap of 720 px: "Discover Wi-Fi devices" was cut)
+        least = self._card_layout.totalMinimumSize().width()
+        self.card.setMaximumWidth(max(1040 if mode["columns"] == 4 else 720, least))
         self.mode = mode
 
     def _needs(self, width: int) -> tuple:

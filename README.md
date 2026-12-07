@@ -17,7 +17,8 @@
 
 ---
 
-> **New in 1.2.0:** two bright, vivid themes, **Black** and **White**; Remote Control
+> **New in 1.2.0:** two bright, vivid themes, **Black** and **White**, and larger text
+> (10.5 pt, nothing under 9 pt); Remote Control
 > zooms with **Ctrl + wheel** and pans with **Ctrl + drag**; Tab lists choices on one
 > press; and nothing in ADB Central copies or rewrites a program file or unpacks itself
 > on every start (the Windows app is now a zip of one folder).

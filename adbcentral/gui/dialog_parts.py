@@ -11,7 +11,7 @@ and Discover a Yes / No message box."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (QAbstractSpinBox, QDialogButtonBox, QFormLayout, QHBoxLayout,
                                QLabel, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
@@ -159,3 +159,38 @@ def enter_presses(dialog, action) -> None:
             button.setDefault(False)
     action.setAutoDefault(True)
     action.setDefault(True)
+
+
+def fit_height(dialog) -> None:
+    """Make *dialog* as tall as its word-wrapped text needs at its width.
+    Qt sizes a window from its layout's minimum, which counts a wrapped label
+    at its widest: with a larger font or a narrower dialog the label wraps to
+    another line and was cut at the bottom (Pair a device's lead, 1.2.0's
+    10.5 pt text in the offscreen font)."""
+    layout = dialog.layout()
+    if layout is None:
+        return
+    layout.activate()
+    width = max(dialog.width(), dialog.minimumWidth())
+    if not layout.hasHeightForWidth():
+        return
+    need = layout.totalHeightForWidth(width)
+    if need > dialog.height():
+        dialog.resize(width, need)
+
+
+class _FitHeight(QObject):
+    """Calls :func:`fit_height` on its dialog's show and resizes."""
+
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt's name)
+        if event.type() in (QEvent.Show, QEvent.Resize, QEvent.LayoutRequest):
+            fit_height(watched)
+        return False
+
+
+def keep_text_whole(dialog) -> None:
+    """Keep *dialog* as tall as its wrapped text needs, whenever it shows or
+    its size changes (see :func:`fit_height`)."""
+    keeper = _FitHeight(dialog)
+    dialog.installEventFilter(keeper)
+    dialog._fit_height_keeper = keeper  # (kept alive with the dialog)
