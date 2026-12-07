@@ -3,6 +3,69 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.2.0
+
+### Changed
+
+- **Two themes, bright and vivid: Black and White.** Text was grey on grey and the
+  colours muted: Black (the default) is a black page with white text (21:1; it was
+  9-13:1 on dark grey), second lines nearly as bright, bars, cards, menus and toasts a
+  step lighter than the page, and saturated blues, greens, reds and icon colours;
+  White is a white page with near-black text and the same vivid colours. The terminals'
+  text and colours are brighter too. The sixteen other themes (Ocean, Slate, Night,
+  High contrast and the rest) are gone: a settings file that names one opens Black
+  or White, whichever is of its kind.
+- **No program file of ADB Central's own making, and nothing that unpacks itself on every
+  start**: antivirus programs reported ADB Central as a threat. Up to 1.1.2 the GUI ran as
+  ADBCentral.exe, a copy of the Python interpreter in `~/.adbcentral/launcher` whose icon
+  and version information ADB Central rewrote (which breaks the interpreter's signature),
+  and the wheel carried a one-file exe that unpacked Python and Qt to the temporary folder
+  on every start (run from a copy in `~/.adbcentral/gui`). Now the GUI runs in the
+  installed Python's own `pythonw.exe`, and the shortcuts start `pythonw -m adbcentral gui`.
+  In a Python without PySide6 it runs the app the wheel carries, built as one folder and
+  unpacked once per version to `%LOCALAPPDATA%\ADB Centralpp-<version>\`. Nothing is
+  packed (UPX). The first start after the upgrade points the shortcuts and taskbar pins
+  that started an old copy at the new start, and removes the copies.
+- Task Manager now names the GUI of a pip install after Python's `pythonw.exe` (the
+  renamed copy is what named it ADB Central); the taskbar, the pins and the shortcuts keep
+  ADB Central's name and icon.
+- **The GitHub release has the app as a zip**, `ADBCentral-1.2.0-win64.zip`: unzip it and
+  run `ADBCentral.exe` (it was a one-file exe).
+- **A faster first start**: no interpreter copy to build and check, and no second start of
+  the GUI (about 1.2 s on a test PC, more where an antivirus scans a new program). On a new
+  install the adb server starts, and the devices show, as soon as adb is in, while scrcpy
+  is still downloading.
+
+### Added
+
+- **Remote Control: Ctrl + mouse wheel zooms** in and out where the pointer is (Fit and
+  Fill were in the zoom menu only). A zoomed picture moves with **Ctrl + drag**, or a
+  middle-button drag around it, with the wheel around it, or with the scroll bars. While
+  Ctrl is held over the screen the mouse is ADB Central's: scrcpy's own Ctrl + drag (a
+  pinch on the device) works in a separate window.
+- **A program that holds ADB Central gives its layout and theme at start**:
+  `--layout standard|compact` and `--theme NAME`, also `embed.launch(layout=, theme=)` and
+  `ADBCentralWidget(layout=, theme=)`. They hold from the first paint and are not saved.
+
+### Fixed
+
+- **Tab in a terminal lists the choices on one press** when the word begun has several
+  (bash's show-all-if-ambiguous): in a folder with `firmware` and `fs`, `f` + Tab lists
+  both, after completing as far as they agree (it took a second Tab). After a finished
+  word the first Tab still lists nothing, so a stray Tab never fills the screen.
+- **No toast when the theme changes**, from the menus or from a program that holds ADB
+  Central: it covered the page. The log has the line.
+- **The first start inside a program's area**: the page list judges its room again once
+  it shows and after a font or style change (judged before the window had its size and
+  font, it showed icons only and looked like Compact until a layout switch), and Remote
+  Control's Screen, Screenshot and Reboot are placed again whenever the controls fold,
+  unfold, move or change size (they stayed over the screen until a layout switch).
+- **The start page's card sits in the middle** of its area (it sat in the upper quarter).
+  In a host program's area narrower than the window, the session tree floats over the
+  page instead of docking beside it (Sessions opens it), so the window fits the area and
+  the card shows whole; it docks again once there is room. Where no arrangement of the
+  page fits, the one that leaves the least out of sight is shown.
+
 ## 1.1.2
 
 ### Changed

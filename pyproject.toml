@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "adbcentral"
-version = "1.1.2"
+version = "1.2.0"
 description = "ADB Central — Android ADB + scrcpy device toolkit for automotive/embedded (Android Automotive OS / IVI) & general Android: Python API, CLI, and a full PySide6 (Qt 6) GUI."
 readme = "README.md"
 requires-python = ">=3.8"
@@ -36,8 +36,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 # Batteries-included: the engine + CLI wrap adb/scrcpy and need no third-party
-# Python deps. PySide6 is OPTIONAL ([gui]); the wheel also bundles the Windows GUI
-# executable (adbcentral/bin/adbcentral-gui.exe, copied in by scripts/release.py), so
+# Python deps. PySide6 is OPTIONAL ([gui]); the wheel also bundles the Windows app,
+# zipped (adbcentral/bin/adbcentral-gui.zip, copied in by scripts/release.py), so
 # `adbcentral-gui` runs even where PySide6 has no wheel. Making PySide6 mandatory would
 # break `pip install` on Pythons without a PySide6 wheel, so it stays optional.
 dependencies = []
@@ -67,12 +67,12 @@ Changelog = "https://github.com/NVNKENNEDY/adbcentral/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 packages = ["adbcentral", "adbcentral.gui"]
-# Assets and the bundled Windows executable are explicitly declared below as
+# Assets and the bundled Windows app are explicitly declared below as
 # package data; do not treat their directories as implicit Python packages.
 include-package-data = false
 
 [tool.setuptools.package-data]
-adbcentral = ["*.md", "py.typed", "assets/*.ico", "assets/*.png", "bin/*.exe", "licenses/*"]
+adbcentral = ["*.md", "py.typed", "assets/*.ico", "assets/*.png", "bin/*.zip", "licenses/*"]
 
 [tool.pytest.ini_options]
 addopts = "--ignore=tests/test_offline.py"

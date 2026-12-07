@@ -17,6 +17,11 @@
 
 ---
 
+> **New in 1.2.0:** two bright, vivid themes, **Black** and **White**; Remote Control
+> zooms with **Ctrl + wheel** and pans with **Ctrl + drag**; Tab lists choices on one
+> press; and nothing in ADB Central copies or rewrites a program file or unpacks itself
+> on every start (the Windows app is now a zip of one folder).
+
 > **ADB Central is the successor of TurboADB.** Version 1.1.0 brings **Screens** (every
 > connected device's screen side by side), **split view across devices**, **another
 > session** of a device that is open, **Copy all** and logs saved **in colour** (HTML,
@@ -63,12 +68,13 @@ Pick whichever fits — both give you the full GUI.
 
 ### A · Windows app — no Python needed
 
-1. Download **`ADBCentral-1.1.2-win64.exe`** from the
+1. Download **`ADBCentral-1.2.0-win64.zip`** from the
    **[latest GitHub Release](https://github.com/NVNKENNEDY/adbcentral/releases/latest)**
-   (also linked from the [website](https://nvnkennedy.github.io/adbcentral/)).
-2. Double-click it. The first run installs `adb` and `scrcpy` through winget, with
-   no administrator prompt, and it adds a desktop shortcut. From then on ADB Central
-   keeps them at their newest releases by itself, once a day.
+   (also linked from the [website](https://nvnkennedy.github.io/adbcentral/)), and unzip it
+   into a folder of its own.
+2. Double-click `ADBCentral.exe` in it. The first run installs `adb` and `scrcpy` through
+   winget, with no administrator prompt, and it adds a desktop shortcut. From then on
+   ADB Central keeps them at their newest releases by itself, once a day.
 
 ### B · With pip — CLI, Python API, and GUI
 
@@ -192,14 +198,9 @@ abort a run.
   unit, TV, watch, tablet or phone; the device tab's icon shows it, and `adbcentral
   info` / `device_kind()` report it. Cars get their screen's sound as car playback and
   the **IVI Displays** page.
-- **Themes** — Graphite (dark) and Porcelain (light) by default, plus Ocean /
-  Sky (navy and crisp blue-white), Dusk / Lavender (violet), Evergreen /
-  Meadow (green), Black / White, Slate / Mist (cool blue-grey), Night / Paper (a warm
-  reading pair), Mocha / Latte and High contrast (dark and light, the most
-  readable) — never pure black or glaring white. **View → Toggle dark / light
-  theme** switches between your last dark and your last light theme (pick Slate,
-  and it toggles Slate ↔ Porcelain); the **Themes** menu and **Settings → Themes**
-  pick any theme directly.
+- **Themes** — **Black** (the default) and **White**: white text and vivid colours
+  on a black page, or near-black text on a white one. **View → Toggle dark / light theme** (or the theme button) switches
+  between them; the **Themes** menu and **Settings → Themes** pick one directly.
 - **Notifications** — every action shows in the status bar and a small toast;
   errors show a red popup with a sound and a **Copy** button. The status bar
   is coloured by state: a green **Connected**, a red **Error** or amber
@@ -220,7 +221,8 @@ abort a run.
 
 ## Interactive shell
 
-A real terminal, not a one-shot: history, `Tab` completion, copy/paste, and a
+A real terminal, not a one-shot: history, `Tab` completion (as bash's: one Tab on
+a word begun completes as far as the choices agree and lists them), copy/paste, and a
 **Stop** button that actually stops a runaway command like `logcat`. The Android
 shell runs on a device terminal (`adb shell -t -t`), so the device prints its own
 prompt, output such as `ping`, `logcat | grep` or a `sed` pipeline shows as it
@@ -542,6 +544,13 @@ The toolbar also has **Stop**, a screenshot icon, **Record…**, **Audio on / of
 **Options**, **Maximize view** and **Hide controls** (hides the controls without
 stopping the screen; it works while maximized too). The controls sit beside the screen or in a strip below it,
 whichever shows the screen larger for your window and the screen's shape.
+
+**Zoom**: the zoom buttons and menu (Fit, Fill, Actual pixels, 200 % to 400 %), or
+**Ctrl + mouse wheel** over the screen, which zooms where the pointer is. Move a zoomed
+picture with **Ctrl + drag** (or a middle-button drag around it), with the wheel around
+it, or with its scroll bars. Clicks and touches still land in the right place on the
+device. While Ctrl is held over the screen the mouse is ADB Central's, so scrcpy's own
+Ctrl + drag (a pinch on the device) works in a separate window.
 
 The display picker lists every display by number, name and size (for example
 `Display 2 · Instrument cluster · 1920x720`) as soon as the device connects.
@@ -1061,7 +1070,7 @@ view.started.connect(lambda: view.client.open("R58M12345", page="files"))
 layout.addWidget(view)
 ```
 
-From another language, start `ADBCentral-x.y.z-win64.exe --embed-into <window handle>
+From another language, start `ADBCentral.exe --embed-into <window handle>
 --api-port 0 --handshake-file <file>` and call the API. [EMBEDDING.md](https://github.com/NVNKENNEDY/adbcentral/blob/main/EMBEDDING.md) has the
 whole API, and examples for Python, Delphi and C#.
 
