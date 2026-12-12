@@ -56,6 +56,10 @@ class ScreenRegistry(QObject):
     # A screen started or stopped somewhere: pages that show where a screen
     # runs look again.
     changed = Signal()
+    # A device (its device_key) rebooted or was unplugged: every panel that
+    # shows one of its screens ends it, also those that hold no display here
+    # (a camera view, a paused screen).
+    device_gone = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)

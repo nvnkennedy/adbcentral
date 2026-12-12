@@ -193,10 +193,10 @@ def _sections() -> list:
                     "window is never paused. With none to pause, the start is refused. From the "
                     "next screen start.", lo=1, hi=12, step=1),
              _field("lighter_screens", "Lighter video from the third screen on", "bool",
-                    "While two screens run, each further one starts with a smaller picture (1280 "
-                    "pixels on its longer side, 30 pictures a second), so that all of them stay "
-                    "smooth. The first two, separate windows and recordings keep scrcpy's own "
-                    "video. From the next screen start."),
+                    "While two screens run, each further one starts with less resolution and 30 "
+                    "frames a second, never below 720 lines, so that all of them stay smooth. "
+                    "The first two, separate windows and recordings keep scrcpy's own video. "
+                    "From the next screen start."),
          ]},
         {"key": "logcat", "title": "Logcat", "help": "The Logcat page.",
          "fields": [

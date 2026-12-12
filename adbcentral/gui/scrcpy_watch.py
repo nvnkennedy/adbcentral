@@ -26,6 +26,9 @@ _WM_NULL = 0x0000
 
 # Silent for this long, through at least MIN_ASKED questions: scrcpy hangs.
 HUNG_S = 4.0
+# One that records gets longer: ended, its MP4 has no index and does not play,
+# while a recorder that stalls for some seconds (a slow disk) recovers.
+HUNG_RECORDING_S = 15.0
 MIN_ASKED = 4
 # Every watched window is asked this often; the answer of a healthy one takes
 # a few dozen microseconds.
@@ -34,9 +37,10 @@ ASK_TIMEOUT_MS = 250
 # A window that was silent once is asked one question after the other, each
 # waiting this long: a busy scrcpy that handles a single message is healthy.
 SUSPECT_TIMEOUT_MS = 1000
-# One question that took this much longer than it may: the PC slept, or
-# everything on it stood still.  That says nothing about scrcpy.
-_STOOD_STILL_S = 2.0
+# A question counts as silence when it came back within this of its timeout.
+# Much later, the PC slept or is slow to wake, and all on it stood still; much
+# earlier, the window could not be asked.  Neither says scrcpy hangs.
+_NEAR_S = 0.4
 
 
 def _user32():
@@ -90,10 +94,11 @@ def answers(hwnd, timeout_ms: int) -> bool:
     return not _user32().IsWindow(int(hwnd))
 
 
-def hangs(hwnd, wanted=None) -> bool:
-    """Ask *hwnd* until it answers (False) or has been silent for
-    :data:`HUNG_S` (True).  *wanted*: asked between the questions; False ends
-    it early (then False).  Never on the UI thread."""
+def hangs(hwnd, wanted=None, limit=None) -> bool:
+    """Ask *hwnd* until it answers (False) or has been silent for *limit*
+    seconds (True; :data:`HUNG_S`).  *wanted*: asked between the questions;
+    False ends it early (then False).  Never on the UI thread."""
+    limit = HUNG_S if limit is None else limit
     silent_since, asked = time.monotonic(), 0
     while True:
         began = time.monotonic()
@@ -102,11 +107,14 @@ def hangs(hwnd, wanted=None) -> bool:
         now = time.monotonic()
         if wanted is not None and not wanted():
             return False
-        if now - began > SUSPECT_TIMEOUT_MS / 1000.0 + _STOOD_STILL_S:
+        late = now - began - SUSPECT_TIMEOUT_MS / 1000.0
+        if late < -_NEAR_S:
+            return False
+        if late > _NEAR_S:
             silent_since, asked = now, 0
             continue
         asked += 1
-        if asked >= MIN_ASKED and now - silent_since >= HUNG_S:
+        if asked >= MIN_ASKED and now - silent_since >= limit:
             return True
 
 
@@ -116,13 +124,14 @@ class Watched:
     :attr:`hung`: it stopped answering and is being ended (or has been);
     :attr:`ended`: that is done; :attr:`kept_log`: the copy of its log."""
 
-    __slots__ = ("session", "hwnd", "pid", "keep_log", "hung", "ended", "kept_log", "suspect")
+    __slots__ = ("session", "hwnd", "pid", "keep_log", "limit", "hung", "ended", "kept_log", "suspect")
 
-    def __init__(self, session, hwnd, keep_log=None):
+    def __init__(self, session, hwnd, keep_log=None, limit=None):
         self.session = session
         self.hwnd = int(hwnd)
         self.pid = window_process(hwnd)
         self.keep_log = keep_log
+        self.limit = limit
         self.hung = False
         self.ended = False
         self.kept_log = None
@@ -135,11 +144,12 @@ _wake = threading.Event()
 _thread = None
 
 
-def watch(session, hwnd, keep_log=None) -> Watched:
+def watch(session, hwnd, keep_log=None, limit=None) -> Watched:
     """Watch *session*'s embedded window *hwnd* until :func:`unwatch`.
+    *limit*: the seconds of silence it is given (:data:`HUNG_S`).
     *keep_log(session)* keeps its log once it was ended, and returns where."""
     global _thread
-    entry = Watched(session, hwnd, keep_log)
+    entry = Watched(session, hwnd, keep_log, limit)
     if not entry.pid:
         return entry  # (off Windows, or gone already: nothing to ask)
     with _lock:
@@ -187,7 +197,7 @@ def _look_after() -> None:
 
 def _judge(entry) -> None:
     try:
-        if not hangs(entry.hwnd, wanted=lambda: _watched(entry)):
+        if not hangs(entry.hwnd, wanted=lambda: _watched(entry), limit=entry.limit):
             return
         with _lock:
             # (a window handle Windows gave to another process meanwhile says

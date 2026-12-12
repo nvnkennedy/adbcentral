@@ -1293,6 +1293,27 @@ class ADBHandler:
         """This target's state in the adb server's device list, or None when
         it is not listed (or adb did not answer in *timeout* seconds).  Without
         a serial: the one device's, None for none or several."""
+        return self._state_among(self._listed(cancel=cancel, timeout=timeout) or [])
+
+    def has_left(self, cancel=None, timeout: float = 5) -> Optional[bool]:
+        """Whether the device is gone for sure: the adb server delivered its
+        device list, and this target is missing in it or ``offline``.  None
+        when there is no list (adb is slow or does not answer): that says
+        nothing about the device, where :meth:`get_state` says ``unknown``
+        for both."""
+        rows = self._listed(cancel=cancel, timeout=timeout)
+        if rows is None or (not self._serial and len(rows) > 1):
+            return None
+        return self._state_among(rows) in (None, "offline")
+
+    def _state_among(self, rows) -> Optional[str]:
+        if self._serial:
+            found = next((d for d in rows if d.serial == self._serial), None)
+            return found.state if found is not None else None
+        return rows[0].state if len(rows) == 1 else None
+
+    def _listed(self, *, cancel=None, timeout: float = 5.0) -> Optional[list]:
+        """The adb server's device list, or None when it delivered none."""
         try:
             res = self._run_global(["devices", "-l"], timeout=timeout, cancel=cancel)
         except ADBCancelledError:
@@ -1301,11 +1322,7 @@ class ADBHandler:
             return None
         if not res.ok:
             return None
-        rows = [d for d in (_parse_line(line) for line in res.text.splitlines()) if d is not None]
-        if self._serial:
-            found = next((d for d in rows if d.serial == self._serial), None)
-            return found.state if found is not None else None
-        return rows[0].state if len(rows) == 1 else None
+        return [d for d in (_parse_line(line) for line in res.text.splitlines()) if d is not None]
 
     @classmethod
     def _parse_state(cls, res) -> str:

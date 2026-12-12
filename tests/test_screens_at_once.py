@@ -279,6 +279,70 @@ def test_a_screen_that_starts_again_keeps_its_place(made, qapp):
     assert one._launch_pending and one.screen_place() == place
 
 
+def test_a_paused_screen_in_sight_can_be_stopped_and_outlives_a_refused_start(made, qapp):
+    settings_mod.set("max_live_screens", 1)
+    one, two = made(2)
+    _run(one)
+    two.start(embed=False)
+    two._on_mirror_launched(_Session(), False)
+    _Stop.made[0].finish()
+    made.stack.setCurrentWidget(one)
+    _pump(qapp, 40)
+    assert not one.btn_stop.isHidden() and one.btn_stop.isEnabled() and one.btn_mirror.isHidden()
+    one.start()  # (the idle picture's Start: no room yet, and it stays paused)
+    assert one.is_paused() and "Paused" in one.status.text()
+    one.btn_stop.click()
+    assert not one.is_paused() and one.ended_how() == "stopped"
+    assert one.btn_stop.isHidden() and not one.btn_mirror.isHidden()
+    two.stop()
+    _pump(qapp, 40)
+    assert not one.wants_screen()
+
+
+def test_a_paused_screen_in_sight_takes_the_place_of_one_that_goes_out_of_sight(made, qapp):
+    settings_mod.set("max_live_screens", 1)
+    one, two = made(2)
+    _run(one)
+    made.stack.setCurrentWidget(two)
+    two.start(embed=True)  # (launching: it cannot be paused yet)
+    assert one.is_paused()
+    _Stop.made[0].finish()
+    made.stack.setCurrentWidget(one)
+    _pump(qapp, 40)
+    assert one.is_paused() and not two.is_paused()
+    _embedded(two)  # its launch is over
+    _pump(qapp, 40)
+    assert two.is_paused() and one.wants_screen()
+    launches = len(_Launch.made)
+    _pump(qapp, 100)  # …and that is the end of it
+    assert len(_Launch.made) == launches and two.is_paused()
+
+
+@pytest.mark.parametrize("over", ["recording", "sound"])
+def test_a_screen_that_may_be_paused_again_lets_a_waiting_one_in(made, qapp, over):
+    settings_mod.set("max_live_screens", 1)
+    one, two = made(2)
+    _run(one)
+    two.start()
+    _Stop.made[0].finish()
+    _embedded(two)
+    if over == "recording":
+        two._recording, two._rec_mode = True, "device"
+    else:
+        two._sound_asked = True
+    two._refresh_buttons()
+    made.stack.setCurrentWidget(one)
+    _pump(qapp, 40)
+    assert one.is_paused()
+    if over == "recording":
+        two._reset_record_state()
+    else:
+        two._restart_for_audio = lambda: None
+        two._on_audio_enabled_changed(False)
+    _pump(qapp, 40)
+    assert two.is_paused() and one.wants_screen()
+
+
 def test_a_refused_recording_leaves_no_recording_behind(made, monkeypatch):
     settings_mod.set("max_live_screens", 1)
     one, two = made(2)
@@ -293,20 +357,77 @@ def test_the_third_screen_gets_lighter_video(made, monkeypatch):
     monkeypatch.setattr(mp, "_IS_WIN", True)  # embedding is Windows-only
     monkeypatch.setattr(mp.MirrorPanel, "_take_back_keyboard", lambda self: None)
     settings_mod.set("max_live_screens", 12)
-    panels = made(6)
-    for panel in panels[:4]:
+    panels = made(7)
+    for panel, size in zip(panels, ("1080x2400", "1080x2400", "1080x2400", "1920x720")):
+        panel._displays = [{"id": 0, "size": size}]
         panel.start(embed=True)
+    panels[4].start(embed=True)  # (a display of unknown size)
     sizes = [(launch.opts.max_size, launch.opts.max_fps) for launch in _Launch.made]
-    assert sizes == [(None, None), (None, None), (1280, 30), (1280, 30)]
+    assert sizes == [(None, None), (None, None), (1600, 30), (None, 30), (None, 30)]
     args = _Launch.made[2].opts.to_args()
-    assert args[:4] == ["--max-size", "1280", "--max-fps", "30"]
+    assert args[:4] == ["--max-size", "1600", "--max-fps", "30"]
     said = [line for panel in panels for line in panel.logged if "lighter video" in line]
     assert len(said) == 1
-    panels[4].start(embed=False)
-    assert _Launch.made[-1].opts.max_size is None
+    panels[5].start(embed=False)
+    assert _Launch.made[-1].opts.max_fps is None
     settings_mod.set("lighter_screens", False)
-    panels[5].start(embed=True)
-    assert _Launch.made[-1].opts.max_size is None
+    panels[6].start(embed=True)
+    assert _Launch.made[-1].opts.max_fps is None
+
+
+@pytest.mark.parametrize("size, edge", [
+    ((1920, 720), None),  # 1920 keeps 720 lines: no smaller than the display
+    ((4096, 672), None),
+    ((1080, 2400), 1600),
+    ((2560, 1440), 1280),
+    ((3840, 2160), 1280),
+    ((3840, 1080), 2560),
+    ((1280, 720), None),
+    ((2340, 1080), 1560),
+    ((2400, 1000), 1728),
+    ((None, None), None),
+    ((0, 0), None),
+])
+def test_lighter_video_keeps_720_lines(size, edge):
+    got = screen_limit.lighter_max_size(*size)
+    assert got == edge
+    if got:
+        assert got % 8 == 0 and got * min(size) / max(size) >= 720 and got < max(size)
+
+
+def test_a_known_shape_is_enough_for_lighter_video(made, monkeypatch):
+    """The size is not listed, but this display's video was seen before."""
+    monkeypatch.setattr(mp, "_IS_WIN", True)
+    one, two, three = made(3)
+    three._video_aspect, three._launch_spec = 4096 / 672, {"display_id": None}
+    for panel in (one, two, three):
+        panel.start(embed=True)
+    assert _Launch.made[-1].opts.max_size == 4392  # (scrcpy never enlarges)
+
+
+@pytest.mark.parametrize("how", ["no launch", "early exit", "no audio"])
+def test_a_retry_of_the_first_screen_stays_scrcpys_own(made, monkeypatch, qapp, how):
+    monkeypatch.setattr(mp, "_IS_WIN", True)
+    schedule = mp.MirrorPanel._schedule_retry
+    monkeypatch.setattr(mp.MirrorPanel, "_schedule_retry",
+                        lambda self, _ms, callback: schedule(self, 0, callback))
+    monkeypatch.setattr(mp.MirrorPanel, "_scrcpy_window_up", lambda self: False)
+    one, two, three = made(3)
+    for panel in (one, two, three):
+        panel.start(embed=True)
+    first = _Launch.made[0]
+    if how == "no launch":
+        first.fail.emit("adb: device offline")
+    else:
+        session = _Session()
+        first.done.emit(session)
+        if how == "no audio":
+            session.read_log = lambda: "ERROR: Failed to start audio capture"
+        session.running = False
+        one._check_alive()
+    _pump(qapp, 40)
+    assert len(_Launch.made) == 4 and _Launch.made[-1].handler is one.handler
+    assert _Launch.made[-1].opts.max_fps is None and _Launch.made[2].opts.max_fps == 30
 
 
 def test_the_first_screen_stays_scrcpys_own_when_it_starts_again(made, monkeypatch, qapp):
@@ -363,6 +484,58 @@ def test_start_all_starts_what_may_run_and_says_how_many_wait(made, qapp, monkey
         wall.deleteLater()
 
 
+def _wall(serial, count):
+    from adbcentral.gui.display_wall import DisplayWall
+
+    wall = DisplayWall(type("H", (), {"serial": serial, "config": None})(), {"name": serial},
+                       automotive=True, dispatcher=_Dispatcher())
+    wall.setAttribute(Qt.WA_DontShowOnScreen, True)
+    wall.set_displays([{"id": i, "size": "1280x720"} for i in range(count)])
+    return wall
+
+
+def _bring_up(qapp, *walls):
+    """What launches on the walls comes up, until nothing launches any more."""
+    for _ in range(8):
+        for wall in walls:
+            if wall._waiting is not None and wall._waiting.panel._launch_pending:
+                panel = wall._waiting.panel
+                _embedded(panel)
+                panel.screen_ready.emit()
+        for stop in _Stop.made:
+            if stop.running:
+                stop.finish()
+        _pump(qapp, 30)
+
+
+def test_two_hidden_walls_that_wait_never_take_each_others_places(made, qapp, monkeypatch):
+    from adbcentral.gui.display_wall import DisplayWall
+
+    monkeypatch.setattr(DisplayWall, "START_GAP_MS", 5)
+    settings_mod.set("max_live_screens", 2)
+    a, b = _wall("a", 3), _wall("b", 3)
+    try:
+        a.start_all()
+        _bring_up(qapp, a, b)
+        b.start_all()  # (the click may pause one; what follows by itself may not)
+        _bring_up(qapp, a, b)
+        launches = len(_Launch.made)
+        assert launches == 3  # a's two, and the one of the click on b
+        for _ in range(3):
+            screen_limit.room().ask()
+            _bring_up(qapp, a, b)
+        assert len(_Launch.made) == launches and len(screen_limit.running()) == 2
+        # in sight, a wall that waits may take the place of a screen that is not
+        b.show()
+        _bring_up(qapp, a, b)
+        assert sum(tile.panel.wants_screen() for tile in b._tiles) == 2
+        assert not any(tile.panel.wants_screen() for tile in a._tiles)
+    finally:
+        for wall in (a, b):
+            wall.close_panel()
+            wall.deleteLater()
+
+
 # ---- the device goes away --------------------------------------------------------
 def test_an_embedded_screen_ends_at_once_when_its_device_goes(made):
     one, two, three = made(3)
@@ -386,15 +559,94 @@ def test_a_recording_is_still_finished_when_its_device_goes(made):
     assert one._record_finalizing and not _Stop.made[-1].at_once
 
 
-def test_a_device_tab_tells_its_screens_that_the_device_went(monkeypatch):
-    from adbcentral.gui.device_tab import DeviceTab
+class _Lost:
+    """A device tab whose shell ended, as far as its screens are concerned."""
 
-    told = []
-    page = type("Page", (), {"device_gone": lambda self: told.append(self)})
-    tab = DeviceTab.__new__(DeviceTab)
-    tab.__dict__.update(mirror_tab=page(), display_wall=page())
-    tab._screens_device_gone()
-    assert len(told) == 2
+    _session_closed = _reboot_in_progress = _adb_restart_in_progress = _adbd_busy = False
+
+    def __init__(self, handler):
+        from adbcentral.gui.device_tab import DeviceTab
+
+        self.handler, self._threads, self.waits = handler, [], 0
+        self._adb_gate = type("Gate", (), {"wrap": staticmethod(lambda fn: fn)})()
+        self.log = type("Log", (), {"emit": staticmethod(lambda _text: None)})()
+        for name in ("_on_shell_lost_state", "_end_screens_if_gone", "_screens_device_gone"):
+            if hasattr(DeviceTab, name):
+                setattr(self, name, getattr(DeviceTab, name).__get__(self))
+
+    def _wait_and_reconnect(self):
+        self.waits += 1
+
+
+@pytest.mark.parametrize("state, left, ends", [
+    ("offline", None, True),
+    ("unknown", True, True),  # adb's list came, without the device
+    ("unknown", None, False),  # adb did not answer: the screen may be healthy
+    (None, None, False),
+    ("unknown", False, False),  # there again
+    ("unauthorized", True, False),
+])
+def test_screens_end_only_when_adb_says_the_device_left(made, qapp, state, left, ends):
+    (one,) = made(1)
+    _run(one)
+    one.handler.has_left = lambda: left
+    tab = _Lost(one.handler)
+    tab.mirror_tab = one
+    tab._on_shell_lost_state(one.handler, state)
+    _pump(qapp, 150)
+    assert (one.ended_how() == "device-gone") is ends and tab.waits == 1
+
+
+def test_every_page_with_a_screen_of_the_device_hears_that_it_left(made, qapp):
+    """Device Control, another tab of the device, the Screens page; a paused
+    screen and what is left of a Start all too.  Other devices run on."""
+    one, other_tab, paused, another = made(4)
+    for panel in (other_tab, paused):
+        panel.handler = type("H", (), {"serial": "s1", "config": None})()
+    one.start(embed=True, display_id=None)
+    _embedded(one)
+    other_tab.start(embed=True, display_id=2)
+    _embedded(other_tab)
+    paused.start(embed=True, display_id=3)
+    _embedded(paused)
+    paused.pause_screen()
+    _run(another)
+    wall = _wall("s1", 2)
+    wall._queue, wall._held = list(wall._tiles), True
+    try:
+        _Lost(one.handler)._screens_device_gone()
+        assert one.ended_how() == other_tab.ended_how() == "device-gone"
+        assert not paused.is_paused() and not wall.waiting_tiles()
+        assert another.wants_screen()
+    finally:
+        wall.close_panel()
+        wall.deleteLater()
+
+
+def test_adb_says_for_sure_whether_a_device_left():
+    import types
+
+    from adbcentral import ADBHandler
+    from adbcentral.config import ADBConfig
+    from adbcentral.exceptions import ADBError
+
+    handler = ADBHandler(ADBConfig(serial="X"), quiet=True)
+
+    def says(text, ok=True):
+        handler._run_global = lambda *a, **k: types.SimpleNamespace(ok=ok, text=text)
+        return handler.has_left()
+
+    head = "List of devices attached\n"
+    assert says(head) is True and says(head + "Y\tdevice\n") is True
+    assert says(head + "X\toffline\n") is True
+    assert says(head + "X\tdevice\n") is False
+    assert says("", ok=False) is None
+
+    def late(*_a, **_k):
+        raise ADBError("timed out")
+
+    handler._run_global = late
+    assert handler.has_left() is None and handler.get_state() == "unknown"
 
 
 def test_the_stop_worker_ends_a_gone_devices_scrcpy_without_asking(monkeypatch):
@@ -423,6 +675,43 @@ def test_a_hidden_screen_is_looked_after_slowly(made, qapp):
     # the page may still ask for the slow pace itself
     one.set_polling_paused(True)
     assert one._mon.interval() == one.IDLE_POLL_MS
+
+
+def test_a_rescan_of_the_displays_leaves_zoom_its_shape(made, tmp_path):
+    (one,) = made(1)
+    one.set_fixed_display({"id": 0, "size": "1920x720"})
+    _run(one)
+    log = tmp_path / "scrcpy.log"
+    log.write_text("INFO: Texture: 1920x720\n", encoding="utf-8")
+    one._scrcpy.log_path = str(log)
+    one._follow_video_shape()
+    assert abs(one._video_aspect - 1920 / 720) < 0.01
+    one.set_fixed_display({"id": 0, "size": "1920x720", "name": "Centre"})
+    assert one._video_aspect is None
+    one._follow_video_shape()  # (the log has not changed since)
+    assert abs(one._video_aspect - 1920 / 720) < 0.01
+
+
+def test_a_paused_tile_offers_stop(made, qapp):
+    from adbcentral.gui.screens_page import ScreensPage
+
+    page = ScreensPage(make_handler=lambda serial, log: type(
+        "H", (), {"serial": serial, "config": None,
+                  "list_displays": lambda self, **k: [{"id": 0}],
+                  "getprop": lambda self, **k: {}})())
+    try:
+        page.set_devices([type("D", (), {"serial": "t", "is_online": True, "model": "T"})()])
+        _pump(qapp, 100)
+        (tile,) = page.tiles()
+        _run(tile.panel)
+        tile.panel.pause_screen()
+        _Stop.made[-1].finish()
+        assert tile.btn_run.text() == "Stop"
+        tile.btn_run.click()
+        assert not tile.panel.is_paused() and tile.btn_run.text() == "Start"
+    finally:
+        page.close_session()
+        page.deleteLater()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Win32 windows")

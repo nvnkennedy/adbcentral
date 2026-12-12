@@ -423,6 +423,7 @@ class TileWall(QWidget):
         # their screens run, and Start all / Stop all follow.
         screen_registry.registry().changed.connect(self._on_screens_changed)
         screen_limit.room().changed.connect(self._on_room)
+        screen_registry.registry().device_gone.connect(self._on_device_gone)
 
     # ---- tiles ----
     def _wire_tile(self, tile) -> None:
@@ -436,6 +437,7 @@ class TileWall(QWidget):
             lambda on, t=tile: self._on_tile_active_changed(t, on)
         )
         tile.panel.screen_failed.connect(lambda _message: self._idle_check.start(0))
+        tile.panel.pause_changed.connect(lambda _on: self._sync_buttons())
 
     def _remove_tile(self, tile) -> None:
         """Take a tile off the wall and close its screen.
@@ -501,6 +503,8 @@ class TileWall(QWidget):
         super().showEvent(event)
         self._set_tiles_paused(False)
         self._schedule_layout()
+        if self._held:  # (in sight, they may take the place of a screen that is not)
+            screen_limit.room().ask()
 
     def hideEvent(self, event):
         # Hiding the tab stops nothing either. Running displays keep running
@@ -527,12 +531,12 @@ class TileWall(QWidget):
             return
         self._queue = [tile for tile in self._tiles if self._startable(tile)]
         if self._waiting is None:
-            self._start_next()
+            self._start_next(clicked=True)
         self._sync_buttons()
 
     def _on_room(self) -> None:
-        """A screen ended somewhere, or more may run: the tiles that waited
-        for that go on."""
+        """A screen ended somewhere, or more may run or be paused: the tiles
+        that waited for that go on."""
         if not self._closing and self._held and self._waiting is None:
             self._start_next()
 
@@ -546,7 +550,10 @@ class TileWall(QWidget):
         queued = 0 if self._held else len(self._queue)
         return tiles_state(count, active, elsewhere, queued, len(self.waiting_tiles()))
 
-    def _start_next(self) -> None:
+    def _start_next(self, clicked=False) -> None:
+        """Start the next tile of Start all.  Only the click itself, or a wall
+        in sight, pauses other screens for it: two hidden walls that wait
+        would otherwise take the places from each other."""
         self._next_timer.stop()
         self._waiting = None
         was_held, self._held = self._held, False
@@ -556,7 +563,8 @@ class TileWall(QWidget):
                 continue
             # (never a screen of this wall: hidden, Start all would pause the
             # displays it has just started to start the next ones)
-            if not screen_limit.make_room(tile.panel, spare=[t.panel for t in self._tiles]):
+            if not screen_limit.make_room(tile.panel, spare=[t.panel for t in self._tiles],
+                                          may_pause=clicked or self.isVisible()):
                 self._queue.insert(0, tile)
                 self._held = True
                 if not was_held:
@@ -613,6 +621,16 @@ class TileWall(QWidget):
         for tile in self._tiles:
             if tile.panel.is_active() or tile.panel.is_paused():
                 tile.panel.stop()
+        self._sync_buttons()
+
+    def _on_device_gone(self, device) -> None:
+        """A device went away: its tiles leave what is left of Start all
+        (their screens end by themselves, see MirrorPanel)."""
+        if self._closing:
+            return
+        self._queue = [tile for tile in self._queue
+                       if screen_registry.device_key(tile.handler) != device]
+        self._held = self._held and bool(self._queue)
         self._sync_buttons()
 
     def device_gone(self) -> None:
@@ -745,6 +763,7 @@ class TileWall(QWidget):
         try:
             screen_registry.registry().changed.disconnect(self._on_screens_changed)
             screen_limit.room().changed.disconnect(self._on_room)
+            screen_registry.registry().device_gone.disconnect(self._on_device_gone)
         except (RuntimeError, TypeError):
             pass
         self._esc_restore.setEnabled(False)

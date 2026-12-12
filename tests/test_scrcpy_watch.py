@@ -193,18 +193,55 @@ def test_letting_the_mouse_through_never_waits_for_a_hung_scrcpy(stand_in, paren
 
 
 @real_windows
-def test_stopping_a_hung_embedded_recorder_frees_the_input_in_seconds(stand_in, parent_window):  # noqa: F811
-    """Its file had fifteen seconds to be finished, with the input blocked."""
+def test_stopping_a_hung_embedded_screen_frees_the_input_in_seconds(stand_in, parent_window):  # noqa: F811
     window = stand_in()
     mp._reparent(window.hwnd, parent_window, 300, 200)
     window.hang(60)
     session, ended = _Session(window), []
-    worker = mp._RecWaitThread(session, window_title=None, window_handle=window.hwnd)
+    worker = mp._MirrorStopThread(session, window_title=None, window_handle=window.hwnd)
     worker.done.connect(ended.append, mp.Qt.DirectConnection)
     began = time.monotonic()
     worker.run()
     assert time.monotonic() - began < 9.0
     assert session.stops == [0] and not session.running and ended == [False]
+
+
+@real_windows
+def test_a_recorder_that_stalls_for_seconds_is_left_to_finish(stand_in, parent_window):  # noqa: F811
+    """Ended, its MP4 has no index.  Watched, and while it is being stopped."""
+    watched, stopped = stand_in(), stand_in()
+    mp._reparent(stopped.hwnd, parent_window, 300, 200)
+    entry = scrcpy_watch.watch(_Session(watched), watched.hwnd,
+                               limit=scrcpy_watch.HUNG_RECORDING_S)
+    try:
+        for window in (watched, stopped):
+            window.hang(7)
+        session = _Session(stopped)
+        stopped.proc.stdin.write("quit\n")  # (its window closes once it answers)
+        stopped.proc.stdin.flush()
+        worker = mp._RecWaitThread(session, window_title=None, window_handle=stopped.hwnd)
+        worker.run()
+        assert 0 not in session.stops  # never ended without being asked
+        time.sleep(2)
+        assert entry.session.running and not entry.hung
+    finally:
+        scrcpy_watch.unwatch(entry)
+
+
+@pytest.mark.parametrize("took", [0.0, 2.0, 2.9])
+def test_only_a_question_that_ran_into_its_timeout_counts_as_silence(monkeypatch, took):
+    """A PC slow to wake gives answers seconds late; a window that cannot be
+    asked fails at once."""
+    clock, asked = [0.0], []
+
+    def answers(_hwnd, _timeout_ms):
+        asked.append(1)
+        clock[0] += took
+        return False
+
+    monkeypatch.setattr(scrcpy_watch, "answers", answers)
+    monkeypatch.setattr(scrcpy_watch.time, "monotonic", lambda: clock[0])
+    assert scrcpy_watch.hangs(1, wanted=lambda: len(asked) < 12) is False
 
 
 # ---- the panel, with a watched entry made by hand ------------------------------
@@ -261,6 +298,32 @@ def test_the_panel_says_that_scrcpy_was_closed_and_starts_nothing(panel):
         "scrcpy stopped answering and was closed. Start shows the screen again.")
     assert not panel.is_active() and panel.ended_how() == "hung"
     assert any("scrcpy-hung.log" in line for line in panel.logged)
+
+
+def test_an_end_the_watch_made_during_the_look_is_still_told_as_one(panel):
+    entry = _hung(panel)
+    entry.hung = False
+
+    class Ends(_Runs):
+        @property
+        def running(self):  # the watch ends it just before the panel asks
+            entry.hung = entry.ended = True
+            return False
+
+    panel._scrcpy = Ends()
+    panel._start_t = time.time() - 60
+    panel._check_alive()
+    assert panel.ended_how() == "hung" and "stopped answering" in panel.status.text()
+
+
+def test_a_recording_is_watched_with_more_patience(panel, monkeypatch):
+    limits = []
+    monkeypatch.setattr(scrcpy_watch, "watch", lambda *a, limit=None, **k: limits.append(limit))
+    panel._watch_child()
+    panel._rec_mode = "integrated"
+    panel._watch_child()
+    panel._rec_mode = None
+    assert limits == [None, scrcpy_watch.HUNG_RECORDING_S]
 
 
 @pytest.mark.parametrize("data, said", [

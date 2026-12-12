@@ -16,6 +16,7 @@ moment it is let through, so two quick starts cannot both take the last place.
 from __future__ import annotations
 
 import itertools
+import math
 import weakref
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -26,16 +27,31 @@ from .fileutil import _alive
 MOST = 12  # the setting's upper end
 # The third and later embedded screen (Settings › scrcpy › Lighter video…)
 LIGHTER_FROM = 3
-LIGHTER_MAX_SIZE = 1280
+LIGHTER_LONG_EDGE = 1280  # at least this, and more where that would leave…
+LIGHTER_SHORT_EDGE = 720  # …fewer pixels than this on the short edge
 LIGHTER_MAX_FPS = 30
 
 _panels = weakref.WeakSet()
 _order = itertools.count(1)
 
 
+def lighter_max_size(width, height, whole=True):
+    """The ``--max-size`` (longest edge) of lighter video for a display of
+    *width* x *height*, a multiple of 8; None to leave it out: the size is not
+    known, or the display is no larger than that.  *whole* False: the two
+    numbers are only a shape (the video last seen), not the display's size."""
+    if not width or not height or width <= 0 or height <= 0:
+        return None
+    long_edge, short_edge = max(width, height), min(width, height)
+    wanted = max(LIGHTER_LONG_EDGE, math.ceil(LIGHTER_SHORT_EDGE * long_edge / short_edge))
+    wanted = -(-wanted // 8) * 8
+    return None if whole and long_edge <= wanted else wanted
+
+
 class _Room(QObject):
-    """Says that a place may have become free (a screen ended, or the setting
-    changed), once the event that did it is over."""
+    """Says that a place may have become free (a screen ended, one may be
+    paused that could not be before, or the setting changed), once the event
+    that did it is over."""
 
     changed = Signal()
     _asked = Signal()
@@ -99,13 +115,17 @@ def running(exclude=None) -> list:
     return found
 
 
-def _plan(panel, spare=()):
+def _plan(panel, spare=(), may_pause=True):
     """The screens to pause so that *panel*'s may start: [] when there is a
-    place, None when there is none to be had.  *spare*: never paused."""
+    place, None when there is none to be had.  *spare*: never paused.
+    *may_pause* False: only a free place counts (a start that follows from no
+    click and shows nothing on the page in sight)."""
     others = running(exclude=panel)
     need = len(others) + 1 - limit()
     if need <= 0:
         return []
+    if not may_pause:
+        return None
     unseen = [p for p in others if p not in spare and p.can_pause()]
     if len(unseen) < need:
         return None
@@ -113,16 +133,11 @@ def _plan(panel, spare=()):
     return unseen[:need]
 
 
-def has_room(panel, spare=()) -> bool:
-    """Whether :func:`make_room` would let *panel*'s screen start."""
-    return _plan(panel, spare) is not None
-
-
-def make_room(panel, spare=()) -> bool:
+def make_room(panel, spare=(), may_pause=True) -> bool:
     """Let *panel*'s screen start, pausing as many screens out of sight as
     that takes, the least recently seen first.  False, and nothing is paused,
-    when too few can be."""
-    plan = _plan(panel, spare)
+    when too few can be (or none may: *may_pause*)."""
+    plan = _plan(panel, spare, may_pause)
     if plan is None:
         return False
     for other in plan:

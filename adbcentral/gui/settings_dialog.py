@@ -414,8 +414,9 @@ class SettingsDialog(QDialog):
         self.lighter_screens = QCheckBox("Lighter video from the third screen on")
         self.lighter_screens.setChecked(bool(self.cfg.get("lighter_screens", True)))
         f.addRow("", self.lighter_screens)
-        f.addRow("", _hint("1280 pixels on the longer side, 30 pictures a second. The first two "
-                           "screens, separate windows and recordings keep scrcpy's own video."))
+        f.addRow("", _hint("Less resolution and 30 frames a second, never below 720 lines. The "
+                           "first two screens, separate windows and recordings keep scrcpy's own "
+                           "video."))
         return w
 
     def _page_logcat(self):

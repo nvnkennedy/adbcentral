@@ -1748,6 +1748,7 @@ class _ScrcpyCloseThread(QThread):
 
     done = Signal(bool)
     CLOSE_TIMEOUT = 5.0
+    HUNG_S = scrcpy_watch.HUNG_S
 
     def __init__(self, session, window_title: str | None = None, window_handle=None):
         super().__init__()
@@ -1767,7 +1768,11 @@ class _ScrcpyCloseThread(QThread):
             return True
         if not _is_child_window(self.window_handle):
             return False
-        if scrcpy_watch.hangs(self.window_handle, wanted=lambda: self.session.running):
+        # (on a PC so slow that its silence proves nothing, the normal wait follows)
+        give_up = time.monotonic() + 2 * self.HUNG_S
+        if scrcpy_watch.hangs(
+                self.window_handle, limit=self.HUNG_S,
+                wanted=lambda: self.session.running and time.monotonic() < give_up):
             self.at_once = True
             return False
         return _post_close(self.window_title, self.window_handle)
@@ -1800,6 +1805,7 @@ class _RecWaitThread(_ScrcpyCloseThread):
     """Finish a recording session; scrcpy needs time to write the MP4 index."""
 
     CLOSE_TIMEOUT = 15.0
+    HUNG_S = scrcpy_watch.HUNG_RECORDING_S
 
 
 class _MirrorStopThread(_ScrcpyCloseThread):
@@ -1956,6 +1962,8 @@ class MirrorPanel(QWidget):
     # A start was not made because as many screens run as may (screen_limit);
     # the text says so, and where the setting is.
     screen_refused = Signal(str)
+    # The screen was paused to make room for another (True), or that is over.
+    pause_changed = Signal(bool)
     # How often the running session is re-fitted to the container and its
     # process polled, and the slower rate used while the panel is off screen
     # (nothing is visible to correct there, but the session stays live).
@@ -2051,6 +2059,7 @@ class MirrorPanel(QWidget):
         # last seen, and whether the user turned the sound on at this screen.
         self._place = None
         self._counted = False
+        self._pausable = False
         self._start_due = False
         self._paused_spec = None
         self._seen_at = 0.0
@@ -2061,6 +2070,7 @@ class MirrorPanel(QWidget):
         self._resume_timer.timeout.connect(self._resume_screen)
         screen_limit.add(self)
         screen_limit.room().changed.connect(self._resume_soon)
+        screen_registry.registry().device_gone.connect(self._on_device_gone)
         self._watched = None  # the embedded scrcpy's entry with scrcpy_watch
         self._how_ended = ""  # see ended_how()
         self._shape_stamp = None  # the log's size and time when its shape was read
@@ -2378,6 +2388,7 @@ class MirrorPanel(QWidget):
             self._out_of_sight = False
             self._seen_at = time.monotonic()
             self._sync_polling()
+            self._sync_place()
             self._host_sync_timer.start()
             self._resume_soon()
 
@@ -2387,6 +2398,7 @@ class MirrorPanel(QWidget):
             self._out_of_sight = True
             self._seen_at = time.monotonic()
             self._sync_polling()
+            self._sync_place()  # (out of sight, it may be paused for another)
             self._resume_timer.stop()
             self._release_native_keyboard()
             self._host_sync_timer.start()
@@ -3308,6 +3320,7 @@ class MirrorPanel(QWidget):
                 if not panel._closing and panel._audio_enabled() != bool(enabled):
                     panel._on_audio_enabled_changed(bool(enabled))
                     panel._sound_asked = False  # (asked for everywhere, not at this screen)
+                    panel._sync_place()
             except RuntimeError:  # a panel being destroyed
                 pass
 
@@ -3804,6 +3817,7 @@ class MirrorPanel(QWidget):
         self._sync_audio_button()
         self._save_audio_options()
         self._restart_for_audio()
+        self._sync_place()
 
     def _save_audio_options(self, *_args) -> None:
         """Persist the audio choice without touching unrelated workspace settings."""
@@ -3947,8 +3961,9 @@ class MirrorPanel(QWidget):
             or self._install_spec is not None
         )
         self._sync_screen_claim(active)
-        self._sync_place(active)
-        self.btn_mirror.setVisible(not active)
+        self._sync_place()
+        paused = self.is_paused()  # (Stop ends that; the idle picture has Start)
+        self.btn_mirror.setVisible(not active and not paused)
         self.btn_mirror.setEnabled(not active)
         if hasattr(self, "btn_popout"):
             # Keep this affordance visible throughout the session.  It either
@@ -3958,11 +3973,12 @@ class MirrorPanel(QWidget):
             self.btn_popout.setEnabled(not self._launch_pending)
         if self.__dict__.get("act_mirror_all") is not None:
             self.act_mirror_all.setEnabled(True)
-        self.btn_stop.setVisible(active)
+        self.btn_stop.setVisible(active or paused)
         # While a session closes, Stop only has something to do if a start
         # waits behind it (see stop()).
         self.btn_stop.setEnabled(
-            active and (not self._stopping_mirror or self._queued_start is not None)
+            paused
+            or (active and (not self._stopping_mirror or self._queued_start is not None))
         )
         # Screenshot remains available while a mirror is running; it is disabled
         # only during its own short capture worker to prevent duplicate writes.
@@ -4396,6 +4412,7 @@ class MirrorPanel(QWidget):
             c_idx = self.cmb_display.findData(None if disp_id == 0 else 0)
         if c_idx >= 0 and c_idx != self.cmb_display.currentIndex():
             self._video_aspect = None  # another display: its real shape is unknown yet
+            self._shape_stamp = None
         if c_idx >= 0:
             self.cmb_display.blockSignals(True)
             self.cmb_display.setCurrentIndex(c_idx)
@@ -4586,7 +4603,8 @@ class MirrorPanel(QWidget):
         return not self._closing and (self._start_due or self._screen_wanted())
 
     def screen_place(self):
-        """The order number of this panel's screen, None without one."""
+        """The order number of this panel's screen (of its last one, while
+        none runs; a failed start keeps it for its retries)."""
         return self._place
 
     def last_seen(self) -> float:
@@ -4611,8 +4629,8 @@ class MirrorPanel(QWidget):
         spec = dict(self._launch_spec or {})
         spec.pop("_retry", None)
         self.stop()
-        self._paused_spec = spec
         self._how_ended = "paused"
+        self._set_paused(spec)
         self.status.show()
         self.status.setText(
             "Paused while other screens run. It starts again when this page shows.")
@@ -4626,8 +4644,15 @@ class MirrorPanel(QWidget):
 
     def forget_pause(self) -> None:
         """A paused screen does not start again by itself any more."""
-        self._paused_spec = None
         self._resume_timer.stop()
+        self._set_paused(None)
+
+    def _set_paused(self, spec) -> None:
+        changed = (spec is None) != (self._paused_spec is None)
+        self._paused_spec = spec
+        if changed and not self._closing:
+            self._refresh_buttons()
+            self.pause_changed.emit(spec is not None)
 
     def _resume_soon(self) -> None:
         if self._paused_spec is not None and not self._closing and self.isVisible():
@@ -4638,14 +4663,19 @@ class MirrorPanel(QWidget):
             return
         self.start(**dict(self._paused_spec), _resume=True)
 
-    def _refuse_start(self, resume, record) -> None:
-        """As many screens run as may, and too few of them can be paused."""
+    def _refuse_start(self, requested, resume) -> None:
+        """As many screens run as may, and too few of them can be paused.  A
+        paused screen that the user starts stays paused, with what was asked
+        for now: it starts once there is room, or Stop ends that."""
+        record = requested.get("record")
+        paused = self.is_paused()
+        if paused and not record:
+            self._paused_spec = dict(requested)
         count = len(screen_limit.running(exclude=self))
         run = f"{count} screens run" if count != 1 else "1 screen runs"
-        if resume:
+        if paused and not record:
             text = f"Paused: {run}, the most at once. It starts again when one of them stops."
         else:
-            self.forget_pause()
             text = (f"Not started: {run}, the most at once. Stop one, or raise "
                     "Settings › scrcpy › Screens at once.")
         if record:
@@ -4657,14 +4687,15 @@ class MirrorPanel(QWidget):
             self.log.emit(f"[WARNING] screen: {text}")
             self.screen_refused.emit(text)
 
-    def _sync_place(self, active) -> None:
-        """Give this panel's place back once its screen has ended."""
+    def _sync_place(self) -> None:
+        """Tell those that wait for a place when this panel's screen has ended,
+        or can be paused for one in sight (its launch or recording is over,
+        its page went out of sight, its sound went off)."""
         counted = self.wants_screen()
-        if self._counted and not counted:
+        pausable = counted and self.can_pause()
+        if (self._counted and not counted) or (pausable and not self._pausable):
             screen_limit.room().ask()
-        self._counted = counted
-        if not active and not counted:
-            self._place = None
+        self._counted, self._pausable = counted, pausable
 
     # ----- what runs here, for a program that asks (read only) -----
     def screen_pid(self):
@@ -4768,6 +4799,7 @@ class MirrorPanel(QWidget):
         display_id = int(display.get("id", 0) or 0)
         if self._displays[:1] != [display]:
             self._video_aspect = None
+            self._shape_stamp = None  # (a running screen's log tells it again)
         self._fixed_display = True
         self._displays = [display]
         self._displays_loaded = True
@@ -5252,11 +5284,11 @@ class MirrorPanel(QWidget):
         ):
             return
         if not has_place and not screen_limit.make_room(self):
-            self._refuse_start(_resume, record)
+            self._refuse_start(requested, _resume)
             return
         self.forget_pause()
         self._how_ended = ""
-        if self._place is None:
+        if not has_place or self._place is None:
             self._place = screen_limit.next_place()
         # Starting is a replace operation. Queue exactly one requested launch,
         # cancel an in-flight launch, and wait for the previous process to close
@@ -5397,13 +5429,18 @@ class MirrorPanel(QWidget):
             return
         if screen_limit.started_before(self) < screen_limit.LIGHTER_FROM - 1:
             return
-        opts.max_size = screen_limit.LIGHTER_MAX_SIZE
+        size = _parse_display_size(self._selected_display_entry(opts.display_id).get("size"))
+        if size is not None:
+            opts.max_size = screen_limit.lighter_max_size(*size)
+        elif (self._video_aspect and _picked_display((self._launch_spec or {}).get("display_id"))
+                == opts.display_id):
+            opts.max_size = screen_limit.lighter_max_size(self._video_aspect, 1.0, whole=False)
         opts.max_fps = screen_limit.LIGHTER_MAX_FPS
         if screen_limit.say_lighter_once():
             self.log.emit(
                 "[INFO] from the third screen on, screens start with lighter video "
-                f"(--max-size {opts.max_size} --max-fps {opts.max_fps}); "
-                "Settings › scrcpy turns that off")
+                f"(less resolution, never below {screen_limit.LIGHTER_SHORT_EDGE} lines, and "
+                f"{opts.max_fps} frames a second); Settings › scrcpy turns that off")
 
     def _scrcpy_needs_installing(self) -> bool:
         """True when no scrcpy can be found and ADB Central can download one.
@@ -5718,7 +5755,8 @@ class MirrorPanel(QWidget):
         the mouse and the keyboard of the whole window wait for it."""
         scrcpy_watch.unwatch(self._watched)
         self._watched = scrcpy_watch.watch(
-            self._scrcpy, self._child_hwnd, keep_log=lambda s: keep_scrcpy_log(s, "hung"))
+            self._scrcpy, self._child_hwnd, keep_log=lambda s: keep_scrcpy_log(s, "hung"),
+            limit=scrcpy_watch.HUNG_RECORDING_S if self._rec_mode == "integrated" else None)
 
     def _unwatch_child(self) -> None:
         watched, self._watched = self._watched, None
@@ -5758,6 +5796,10 @@ class MirrorPanel(QWidget):
                     "a player may not open it, as scrcpy could not finish the file.")
         self._rec_error = text
         return text
+
+    def _on_device_gone(self, device) -> None:
+        if not self._closing and screen_registry.device_key(self.handler) == device:
+            self.device_gone()
 
     def device_gone(self) -> bool:
         """The device went away (a reboot, unplugged): end the scrcpy embedded
@@ -5874,6 +5916,11 @@ class MirrorPanel(QWidget):
             self._refresh_buttons()
             return
         if running:
+            return
+        if watched is not None and watched.hung:
+            # scrcpy_watch ended it since the look at the top of this method
+            if watched.ended:
+                self._on_scrcpy_hung(watched)
             return
 
         err = (self._scrcpy.read_log() or "").strip()
@@ -6512,10 +6559,10 @@ class MirrorPanel(QWidget):
     def stop(self):
         # the Stop button stops the scrcpy viewer; a device-side recording runs
         # independently.
+        if self.is_active() or self.is_paused():
+            self._how_ended = "stopped"
         self.forget_pause()
         self._start_due = False
-        if self.is_active():
-            self._how_ended = "stopped"
         if self._install_spec is not None:
             # (the download itself goes on: the next Start will want it)
             self._install_spec = None

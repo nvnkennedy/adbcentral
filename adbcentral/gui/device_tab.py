@@ -31,6 +31,7 @@ from .logcat_view import LogcatPanel
 from .file_browser import FileBrowser
 from .apps_panel import AppsPanel
 from .controls_panel import ControlsPanel
+from . import screen_registry
 from .mirror_panel import MirrorPanel
 from .phone_panel import PhonePanel
 from .adb_path import gui_adb_path
@@ -5773,12 +5774,34 @@ class DeviceTab(QWidget):
             # waits for this to resume; one still running is left alone.
             self._logcat_recovery("resume_after_reconnect")
             return
-        self._screens_device_gone()
+        self._end_screens_if_gone(handler, state)
         self._wait_and_reconnect()
 
+    def _end_screens_if_gone(self, handler, state) -> None:
+        """End the device's screens only when adb says it left: "unknown" is
+        also the state of a healthy device whose adb server is slow, and its
+        screens run on.  (One that hangs meanwhile is the watch's: scrcpy_watch.)"""
+        if state in ("offline", "recovery", "sideload", "bootloader"):
+            self._screens_device_gone()
+            return
+        ask = getattr(handler, "has_left", None)
+        if state not in (None, "unknown") or not callable(ask):
+            return
+
+        def answered(left):
+            if left is True and handler is self.handler and not self._session_closed:
+                self._screens_device_gone()
+
+        run_job(self._threads, self._adb_gate.wrap(ask), answered, lambda _message: None)
+
     def _screens_device_gone(self) -> None:
-        """The device rebooted or was unplugged: the screens embedded in this
-        tab end at once (MirrorPanel.device_gone), each on a worker."""
+        """The device rebooted or was unplugged: the screens embedded in any
+        page of this window (this tab, another tab of the device, the Screens
+        page) end at once (MirrorPanel.device_gone), each on a worker."""
+        device = screen_registry.device_key(self.handler)
+        if device is not None:
+            screen_registry.registry().device_gone.emit(device)
+            return
         for page in (self.__dict__.get("mirror_tab"), self.__dict__.get("display_wall")):
             if page is None:
                 continue

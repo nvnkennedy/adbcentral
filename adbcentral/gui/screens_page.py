@@ -194,6 +194,7 @@ class ScreenTile(DisplayTile):
         )
         self.panel.video_active_changed.connect(lambda _on: self._sync_run_button())
         self.panel.screen_stopped.connect(self._sync_run_button)
+        self.panel.pause_changed.connect(lambda _on: self._sync_run_button())
         self._sync_run_button()
 
     def _make_controls(self):
@@ -306,7 +307,8 @@ class ScreenTile(DisplayTile):
         if self._closed:
             return
         try:
-            active = self.panel.is_active()
+            paused = self.panel.is_paused()
+            active = self.panel.is_active() or paused  # (Stop ends the pause too)
             elsewhere = not active and self.runs_elsewhere() is not None
             button = self.btn_run
         except RuntimeError:  # being destroyed
@@ -315,7 +317,9 @@ class ScreenTile(DisplayTile):
         button.setProperty("role", "danger" if active else "ok")
         button.setIcon(icons.icon("stop", "on-danger") if active else icons.icon("play", "on-accent"))
         button.setEnabled(not elsewhere)
-        if active:
+        if paused:
+            button.setToolTip("Paused while other screens run: Stop keeps it from starting again")
+        elif active:
             button.setToolTip("Stop this screen")
         elif elsewhere:
             button.setToolTip("This screen shows in another page: Go there, or stop it there")
@@ -334,7 +338,7 @@ class ScreenTile(DisplayTile):
         """Start / Stop in the tile's header."""
         if self._closed:
             return
-        if self.panel.is_active():
+        if self.panel.is_active() or self.panel.is_paused():
             self.panel.stop()
         else:
             self.start_screen()
