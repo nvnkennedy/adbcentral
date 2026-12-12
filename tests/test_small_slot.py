@@ -504,8 +504,8 @@ def _head_unit_cut(window) -> str:
 def test_the_start_page_fits_a_hosts_area_without_scrolling(qapp, start_window, theme_name):
     """The start page (logo, QUICK START, GETTING STARTED) ran past the bottom
     of a host's area with a scroll bar of its own, and the host was told a
-    minimum of 375 x 98.  It now shows less as the room shrinks (GETTING
-    STARTED first, then the tagline, then the tiles' second lines), whole
+    minimum of 375 x 98.  It shows less as the room shrinks (the
+    shortcuts first, then the tiles' second lines), whole
     and without a scroll bar, down to the minimum the window reports."""
     from adbcentral.gui import theme
 

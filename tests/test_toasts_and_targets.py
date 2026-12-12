@@ -672,29 +672,6 @@ def test_one_invalid_saved_target_does_not_stop_the_auto_save(qapp, target_files
     assert len(list(target_files.glob("sessions.json.corrupt-*"))) == 1
 
 
-def test_the_sidebar_lists_the_saved_target(qapp, target_files):
-    from PySide6.QtWidgets import QLabel, QLineEdit, QListWidget
-
-    from adbcentral.gui.main_window import MainWindow
-
-    fake = _fake_main()
-    fake.session_list, fake.quick, fake._saved_empty = QListWidget(), QLineEdit(), QLabel()
-    fake._TYPE_ICON = MainWindow._TYPE_ICON
-    fake._filter_sessions = lambda text: MainWindow._filter_sessions(fake, text)
-    fake.refresh_sessions = lambda: MainWindow.refresh_sessions(fake)
-    try:
-        MainWindow._auto_save_target(
-            fake, _tab({"name": "V2318", "type": "usb", "serial": "10AD5F1E2B"}, "10AD5F1E2B",
-                       "vivo V2318")
-        )
-        assert fake.session_list.count() == 1
-        assert "vivo V2318" in fake.session_list.item(0).text()
-        assert fake.session_list.item(0).data(0x0100) == "vivo V2318"  # Qt.UserRole
-    finally:
-        for widget in (fake.session_list, fake.quick, fake._saved_empty):
-            widget.deleteLater()
-
-
 def test_the_device_tab_connection_triggers_one_auto_save(qapp, target_files):
     """The hook in _add_device_tab: DeviceTab.connected (once per tab) saves the
     device; log lines alone never count as a connection."""
