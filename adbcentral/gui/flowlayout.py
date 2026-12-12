@@ -50,7 +50,15 @@ class FlowLayout(QLayout):
         return True
 
     def heightForWidth(self, width):
-        return self._do_layout(QRect(0, 0, width, 0), test_only=True)
+        # asked for the same width again and again in one layout pass: kept
+        # until something in it changes (invalidate)
+        height = self._rows_height.get(width)
+        if height is None:
+            height = self._do_layout(QRect(0, 0, width, 0), test_only=True)
+            if len(self._rows_height) > 16:
+                self._rows_height = {}
+            self._rows_height[width] = height
+        return height
 
     def setGeometry(self, rect):
         super().setGeometry(rect)
@@ -104,12 +112,7 @@ class FlowLayout(QLayout):
         widget = self.parentWidget()
         if self._width <= 0 or widget is None or not widget.isVisible():
             return 0
-        height = self._rows_height.get(self._width)
-        if height is None:
-            if len(self._rows_height) > 16:
-                self._rows_height = {}
-            height = self._rows_height[self._width] = self.heightForWidth(self._width)
-        return height
+        return self.heightForWidth(self._width)
 
     def sizeHint(self):
         return self.minimumSize()
@@ -162,6 +165,7 @@ class ToolbarFlowLayout(FlowLayout):
 
     def setSpacing(self, spacing):
         self._hspace = spacing
+        self.invalidate()  # (the heights kept were for the old one)
 
     def addWidget(self, widget, stretch=0, alignment=None):
         super().addWidget(widget)
@@ -224,6 +228,17 @@ class ToolbarFlowLayout(FlowLayout):
             return True
         return bool(button.property("flowLabel"))
 
+    @staticmethod
+    def set_label_first_to_go(widget, first: bool = True) -> None:
+        """*widget*'s label goes before the others': a nice to have, shown
+        where the row has room for every label."""
+        widget.setProperty("flowFirst", bool(first))
+
+    @staticmethod
+    def _early(item) -> bool:
+        widget = item.widget()
+        return widget is not None and bool(widget.property("flowFirst"))
+
     def _widths(self, entries):
         """``{index: (full width, compact width)}`` of *entries*."""
         out = {}
@@ -254,6 +269,10 @@ class ToolbarFlowLayout(FlowLayout):
             return max(widget.sizeHint().width(), least)
         return max(self._measure(button, False), least)
 
+    def icon_width(self, button) -> int:
+        """The width *button* takes with its icon alone."""
+        return max(self._measure(button, True), button.minimumWidth())
+
     def _measure(self, button, icon_alone: bool) -> int:
         """The width *button* takes with its label or its icon alone, as its
         style and the theme draw it (a minimum width included); measured once
@@ -266,7 +285,8 @@ class ToolbarFlowLayout(FlowLayout):
         if tool and style is None:
             style = int(button.toolButtonStyle().value)
         key = (id(button), icon_alone, label, style, button.font().key(),
-               button.iconSize().toTuple(), button.styleSheet(), button.style().name())
+               button.iconSize().toTuple(), button.styleSheet(), button.style().name(),
+               button.logicalDpiX())
         cache = self.__dict__.setdefault("_measured", {})
         if key in cache:
             return cache[key]
@@ -291,13 +311,15 @@ class ToolbarFlowLayout(FlowLayout):
         cache[key] = width
         return width
 
-    def _set_labels(self, entries, shown: bool) -> None:
-        """Show every label (*shown*) or every icon alone."""
+    def _set_labels(self, entries, show) -> None:
+        """Show the label of each entry *show(item)* is true for, and the
+        others' icon alone."""
         if getattr(self, "_relabelling", False):
             return
         self._relabelling = True
         try:
             for _index, item, _hint in entries:
+                shown = show(item)
                 button = self._labelled(item)
                 if button is None:
                     continue
@@ -451,15 +473,20 @@ class ToolbarFlowLayout(FlowLayout):
         gap = self._hspace
         sizes = self._widths(entries)
 
-        def total(column):
-            return sum(sizes[e[0]][column] for e in entries) + gap * (len(entries) - 1)
+        # every label, then all but those that go first, then none
+        def total(show):
+            return (sum(sizes[i][0 if show(item) else 1] for i, item, _hint in entries)
+                    + gap * (len(entries) - 1))
 
-        labels = total(0) <= width
+        for show in (lambda _item: True, lambda item: not self._early(item), lambda _item: False):
+            fits = total(show) <= width
+            if fits:
+                break
         if not test_only:
-            self._set_labels(entries, labels)
+            self._set_labels(entries, show)
             entries = [(i, item, item.sizeHint()) for i, item, _hint in entries]
-        widths = {i: sizes[i][0 if labels else 1] for i, _item, _hint in entries}
-        if labels or total(1) <= width:
+        widths = {i: sizes[i][0 if show(item) else 1] for i, item, _hint in entries}
+        if fits:
             rows = [entries]
         else:
             rows = self._rows(entries, widths, width, gap)

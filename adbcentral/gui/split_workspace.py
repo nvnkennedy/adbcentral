@@ -1,5 +1,7 @@
 """Split view across sessions.
 
+This is about single pages; whole sessions side by side are session_grid.py's.
+
 A device tab splits its own pages into two or four panes (DeviceTab's
 ``_activate_split``).  This module holds what such a split is made of (a pane
 with its slim header, the splitters, even sizes, the room Device Control
@@ -18,7 +20,7 @@ persistent pages, it never starts a second shell, logcat or screen.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                                QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
@@ -163,6 +165,17 @@ def host_tabs(widget):
     return None
 
 
+def _window_of(widget):
+    """The main window *widget* is open in, in a tab or side by side with
+    other sessions (session_grid), or None."""
+    try:
+        window = widget.window()
+        pages = getattr(window, "all_pages", None)
+        return window if callable(pages) and widget in pages() else None
+    except RuntimeError:  # (deleted)
+        return None
+
+
 def _alive(session) -> bool:
     try:
         return bool(getattr(session, "handler", None)) and not getattr(
@@ -175,11 +188,11 @@ def open_sessions(tab):
     """*tab* first, then every other open device session of its window that
     has pages a split can show, in the order of their tabs."""
     found = [tab]
-    tabs = host_tabs(tab)
-    if tabs is None:
+    window, tabs = _window_of(tab), host_tabs(tab)
+    if window is None and tabs is None:
         return found
-    for index in range(tabs.count()):
-        other = tabs.widget(index)
+    for other in (window.all_pages() if window is not None
+                  else [tabs.widget(index) for index in range(tabs.count())]):
         if (other is tab or not hasattr(other, "lend_page") or not _alive(other)
                 or not other._split_choices()):
             continue
@@ -189,8 +202,12 @@ def open_sessions(tab):
 
 def session_name(session) -> str:
     """The name a session goes by: its tab's title ("vivo V2318 (2)")."""
-    tabs = host_tabs(session)
-    if tabs is not None:
+    window, tabs = _window_of(session), host_tabs(session)
+    if window is not None:
+        text = window.page_title(session).strip()
+        if text:
+            return text
+    elif tabs is not None:
         text = tabs.tabText(tabs.indexOf(session)).strip()
         if text:
             return text
@@ -203,8 +220,10 @@ def session_name(session) -> str:
 
 
 def show_tab(widget) -> None:
-    tabs = host_tabs(widget)
-    if tabs is not None:
+    window, tabs = _window_of(widget), host_tabs(widget)
+    if window is not None:
+        window.show_page(widget)
+    elif tabs is not None:
         tabs.setCurrentWidget(widget)
 
 
@@ -212,7 +231,8 @@ def open_split(origin, entries, orientation=None):
     """Open the pages *entries* (``(session, key)`` in reading order, from
     more than one session) as a split tab of their own in *origin*'s window.
     Returns the split tab, or None."""
-    tabs = host_tabs(origin)
+    window = _window_of(origin)
+    tabs = window.tabs if window is not None else host_tabs(origin)
     if tabs is None:
         return None
     workspace = SplitWorkspace()
@@ -274,10 +294,10 @@ class LentPage(QWidget):
 # a session's device actions in a pane header of the split tab
 # --------------------------------------------------------------------------- #
 class _SessionActions(QWidget):
-    """A session's device actions (Screen, Screenshot, Reboot…) as icons, for
-    a pane header of the split tab.  Each one stands in for the session's own
-    button: the same menu, a click clicks it, and it shows, hides and enables
-    with it.  The session's own row stays where it is, in its own tab."""
+    """A session's actions (Screen, Reboot, and Reconnect when there is one to
+    make) as icons, for a pane header of the split tab, where the session's own
+    strip is not on screen.  Each one stands in for the session's own button:
+    the same menu, a click clicks it, and it shows, hides and enables with it."""
 
     _SYNC = (QEvent.ShowToParent, QEvent.HideToParent, QEvent.EnabledChange,
              QEvent.ToolTipChange)
@@ -289,17 +309,10 @@ class _SessionActions(QWidget):
         row.setContentsMargins(0, 2, 4, 2)
         row.setSpacing(6)
         self.pairs = []
-        source = getattr(session, "_device_actions", None)
-        layout = source.layout() if source is not None else None
-        skip = getattr(session, "btn_restore_split", None)  # (the split tab has its own)
-        for index in range(layout.count() if layout is not None else 0):
-            original = layout.itemAt(index).widget()
-            if (not isinstance(original, QToolButton) or original is skip
-                    or original.icon().isNull()):
-                continue
+        for original in session.pane_actions():
             button = QToolButton(self)
             button.setIcon(original.icon())
-            button.setIconSize(original.iconSize())
+            button.setIconSize(QSize(18, 18))
             button.setText(original.text())
             button.setAccessibleName(original.text().replace(" ▾", ""))
             button.setToolButtonStyle(Qt.ToolButtonIconOnly)
@@ -320,7 +333,8 @@ class _SessionActions(QWidget):
     def sync(self) -> None:
         for original, button in self.pairs:
             try:
-                button.setVisible(not original.isHidden())
+                button.setVisible(not (original.isHidden() and original.testAttribute(
+                    Qt.WA_WState_ExplicitShowHide)))
                 button.setEnabled(original.isEnabled())
                 button.setToolTip(original.toolTip() or original.text().replace(" ▾", ""))
             except RuntimeError:  # the session's button is gone (closing)
@@ -649,8 +663,8 @@ class SplitWorkspace(QWidget):
             tabs.removeTab(index)
             self.deleteLater()
         try:
-            if was_current and home is not None and _alive(home) and tabs.indexOf(home) >= 0:
-                tabs.setCurrentWidget(home)
+            if was_current and home is not None and _alive(home):
+                show_tab(home)
         except RuntimeError:
             pass  # (that session's tab is gone too)
 

@@ -1,5 +1,5 @@
 """The ``android_shell_pty`` setting: the Android shell on a device terminal
-(the default) or over plain pipes, from Settings → Appearance."""
+(the default) or over plain pipes, from Settings → Terminal."""
 
 import pytest
 

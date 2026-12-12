@@ -37,8 +37,8 @@ from adbcentral.results import OperationResult  # noqa: E402
 
 SLOTS = {"100%": (930, 520), "125%": (718, 386)}
 # what a host gives the embedded window, in logical px: 1920 x 1080 at 125 %,
-# 1366 x 768 at 100 % and at 125 %, and a host's page on a laptop
-HOST_SLOTS = ((1049, 562), (930, 522), (704, 379), (1000, 490))
+# 1366 x 768 at 100 % and at 125 %, and a laptop's area beside the host's own panels
+HOST_SLOTS = ((1049, 562), (1000, 490), (930, 522), (704, 379))
 # (Remote Control, key "controls": see test_remote_control_shows_whole_at_every_width;
 # File Transfer's key is "files")
 PAGES = ("shell", "logcat", "files", "apps", "phone")
@@ -202,8 +202,8 @@ def _cut(win, *, page_list=True):
 
 @pytest.mark.parametrize("slot, theme_name", [
     (SLOTS["100%"], "light"), (SLOTS["125%"], "dark"),
-    (HOST_SLOTS[0], "dark"), (HOST_SLOTS[1], "light"), (HOST_SLOTS[2], "dark"),
-    (HOST_SLOTS[3], "dark"), (HOST_SLOTS[3], "light"),
+    (HOST_SLOTS[0], "dark"), (HOST_SLOTS[1], "light"), (HOST_SLOTS[1], "dark"),
+    (HOST_SLOTS[2], "light"), (HOST_SLOTS[3], "dark"),
 ])
 def test_every_page_shows_whole_in_a_small_area_and_at_its_minimum(qapp, window, slot,
                                                                     theme_name):
@@ -321,16 +321,15 @@ def test_a_wrapped_toolbar_asks_for_its_rows_while_it_shows(qapp):
 
 
 def _page_bar(pages=7):
-    from adbcentral.gui import icons, page_bar
+    from adbcentral.gui import page_bar
 
     bar = page_bar.PageBar()
-    bar.set_device(icons.icon("smartphone", "green"), "Nordic IVI Head Unit")
     names = ["Terminal", "Logcat", "File Transfer", "Remote Control", "Apps", "Phone",
              "IVI Displays"]
     bar.set_pages([(f"p{i}", QIcon(), name, "blue") for i, name in enumerate(names[:pages])],
                   "p0")
-    for label in ("Split", "More"):
-        bar.add_footer(QToolButton(), label)
+    for label in ("Screen", "Split ▾", "Reboot ▾", "More ▾"):
+        bar.add_action(QToolButton(), label)
     host = QWidget()
     lay = QVBoxLayout(host)
     lay.setContentsMargins(0, 0, 0, 0)
@@ -345,7 +344,9 @@ def test_a_low_page_list_shows_its_icons_and_scrolls(qapp, monkeypatch):
     from adbcentral.gui import page_bar
 
     monkeypatch.setattr(page_bar.PageBar, "_names_fit", lambda self: True)  # (the room, not the names' widths)
-    from adbcentral.gui import page_bar
+    from adbcentral.gui import page_bar, theme
+
+    theme.apply_to_app(qapp, "dark")  # (its slim scroll bar leaves the icons their width)
 
     host, bar = _page_bar()
     scroll = bar.findChild(QScrollArea, "pageBarScroll")
@@ -355,7 +356,11 @@ def test_a_low_page_list_shows_its_icons_and_scrolls(qapp, monkeypatch):
         _wait(100)
         assert not bar.icons_only()
         assert not scroll.verticalScrollBar().isVisible()
-        assert bar.button_for("p6").toolButtonStyle() == Qt.ToolButtonTextUnderIcon
+        assert bar.button_for("p6").toolButtonStyle() == Qt.ToolButtonTextBesideIcon
+        assert bar.captions_shown()
+        host.resize(page_bar.STANDARD_WIDTH, bar._height_of(page_bar.NAMES) + 2)
+        _wait(100)
+        assert not bar.icons_only() and not bar.captions_shown()  # the captions go first
         host.resize(page_bar.STANDARD_WIDTH, 380)
         _wait(100)
         assert bar.icons_only()

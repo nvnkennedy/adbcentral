@@ -86,11 +86,13 @@ class SettingsDialog(QDialog):
         body.addWidget(self.pages, 1)
 
         theme_glyph = "sun" if theme_mod.is_light(self._orig_theme) else "moon"
-        self._add_page("Appearance", self._page_appearance(), "terminal", "teal")
+        # The order and the names Shell Central's Settings have too
+        # (tests/test_ui_contract.py); Screen and Tools are ADB Central's own.
+        self._add_page("Appearance", self._page_appearance(), theme_glyph, "pink")
+        self._add_page("Terminal", self._page_terminal(), "terminal", "teal")
+        self._add_page("Screen", self._page_scrcpy(), "monitor", "purple")
         self._add_page("Tools", self._page_tools(), "folder", "blue")
-        self._add_page("scrcpy", self._page_scrcpy(), "monitor", "purple")
-        self._add_page("Logcat", self._page_logcat(), "logcat", "amber")
-        self._add_page("Themes", self._page_themes(), theme_glyph, "pink")
+        self._add_page("Logs and saving", self._page_logs(), "logcat", "amber")
         self._add_page("Startup", self._page_startup(), "power", "green")
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.nav.setCurrentRow(0)
@@ -136,8 +138,8 @@ class SettingsDialog(QDialog):
         head.addWidget(title)
         head.addStretch(1)
         v.addLayout(head)
-        # The page body scrolls under its fixed title: the tallest pages (scrcpy,
-        # Themes) otherwise set the dialog's minimum height, which pushed OK and
+        # The page body scrolls under its fixed title: the tallest pages (Screen,
+        # Appearance) otherwise set the dialog's minimum height, which pushed OK and
         # Cancel off a ~680 px work area. The footer sits outside the pages.
         body = QWidget()
         body.setObjectName("settingsPageBody")
@@ -240,7 +242,6 @@ class SettingsDialog(QDialog):
         for column in column_layouts.values():
             column.addStretch(1)
         v.addLayout(columns)
-        v.addStretch(1)
         return w
 
     def _select_theme(self, name: str) -> None:
@@ -252,6 +253,29 @@ class SettingsDialog(QDialog):
             theme_mod.apply_to_app(app, name)
 
     def _page_appearance(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(16)
+        v.addWidget(self._page_themes())
+        window = QWidget()
+        f = _form(window)
+        self.sessions_layout = QComboBox()
+        for key, text in (("auto", "Automatic (by window size)"), ("compact", "Never (tabs)"),
+                          ("pinned", "Always")):
+            self.sessions_layout.addItem(text, key)
+        self.sessions_layout.setCurrentIndex(
+            max(0, self.sessions_layout.findData(self.cfg.get("sessions_layout", "auto"))))
+        f.addRow("Sessions side by side", self.sessions_layout)
+        f.addRow("", _hint(
+            "Right-click a device tab, Show side by side: up to four sessions share the Pinned "
+            "tab. Automatic shows it from 1500 x 820 on; in less room the same sessions are "
+            "tabs. Always: at any size that shows every session's page whole."))
+        v.addWidget(window)
+        v.addStretch(1)
+        return w
+
+    def _page_terminal(self):
         w = QWidget()
         f = _form(w)
         self.font_combo = QFontComboBox()
@@ -267,7 +291,8 @@ class SettingsDialog(QDialog):
         f.addRow("Terminal font", self.font_combo)
         f.addRow("Terminal font size", self.font_size)
         f.addRow(
-            "", _hint("Choose colours in Themes. Terminal font applies to newly opened terminal tabs.")
+            "", _hint("The size holds for every terminal and Logcat page at once, the font for "
+                      "terminals opened afterwards.")
         )
         self.android_pty = QCheckBox("Run the Android shell on a device terminal (PTY)")
         self.android_pty.setChecked(bool(self.cfg.get("android_shell_pty", True)))
@@ -280,25 +305,6 @@ class SettingsDialog(QDialog):
                 "Ctrl+C. Untick for plain pipes with an ADB Central prompt, where Stop "
                 "reopens the shell. A device or adb that gives no terminal uses pipes "
                 "by itself. Applies to shells opened afterwards."
-            ),
-        )
-        from . import log_export
-
-        self.save_format = QComboBox()
-        for fmt in log_export.FORMATS:
-            self.save_format.addItem(f"{log_export.LABELS[fmt]} ({log_export.EXTENSIONS[fmt]})", fmt)
-        current = self.cfg.get("save_format") or log_export.DEFAULT_FORMAT
-        index = self.save_format.findData(current)
-        self.save_format.setCurrentIndex(
-            index if index >= 0 else self.save_format.findData(log_export.DEFAULT_FORMAT)
-        )
-        f.addRow("Save logs as", self.save_format)
-        f.addRow(
-            "",
-            _hint(
-                "The file type a save of the terminal, Logcat or the log offers first; the "
-                "save dialog still lists every type. Coloured HTML opens in any browser "
-                "looking like the terminal."
             ),
         )
         return w
@@ -419,9 +425,28 @@ class SettingsDialog(QDialog):
                            "video."))
         return w
 
-    def _page_logcat(self):
+    def _page_logs(self):
         w = QWidget()
         f = _form(w)
+        from . import log_export
+
+        self.save_format = QComboBox()
+        for fmt in log_export.FORMATS:
+            self.save_format.addItem(f"{log_export.LABELS[fmt]} ({log_export.EXTENSIONS[fmt]})", fmt)
+        current = self.cfg.get("save_format") or log_export.DEFAULT_FORMAT
+        index = self.save_format.findData(current)
+        self.save_format.setCurrentIndex(
+            index if index >= 0 else self.save_format.findData(log_export.DEFAULT_FORMAT)
+        )
+        f.addRow("Save logs as", self.save_format)
+        f.addRow(
+            "",
+            _hint(
+                "The file type a save of the terminal, Logcat or the log offers first; the "
+                "save dialog still lists every type. Coloured HTML opens in any browser "
+                "looking like the terminal."
+            ),
+        )
         self.logfmt = QComboBox()
         self.logfmt.addItems(["threadtime", "brief", "time", "long", "tag"])
         self.logfmt.setCurrentText(self.cfg.get("logcat_format", "threadtime"))
@@ -490,7 +515,7 @@ class SettingsDialog(QDialog):
         v.addWidget(self.stop_adb_on_exit)
         v.addWidget(self.keep_adb_server)
         v.addSpacing(8)
-        v.addWidget(QLabel("When the same device is opened again"))
+        v.addWidget(QLabel("A saved target that is open"))
         v.addWidget(self.duplicate_device_action)
         v.addWidget(
             _hint(
@@ -560,6 +585,7 @@ class SettingsDialog(QDialog):
         return dict(
             {
                 "theme": self._selected_theme,
+                "sessions_layout": self.sessions_layout.currentData(),
                 "term_font": self.font_combo.currentFont().family(),
                 "term_font_size": self.font_size.value(),
                 "android_shell_pty": self.android_pty.isChecked(),

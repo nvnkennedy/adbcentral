@@ -73,13 +73,13 @@
           switch a USB device with <b>More ▾ → Go wireless (USB → Wi-Fi)</b>.</p></div>
         <div class="mode"><span class="tag cli">CLI</span>
           <div class="code"><pre><code>adbcentral devices
-adbcentral -s 10BE330KG9000AF info
-adbcentral -s 10BE330KG9000AF wireless     # USB -> Wi-Fi adb
+adbcentral -s R5CT30ABCDE info
+adbcentral -s R5CT30ABCDE wireless     # USB -> Wi-Fi adb
 adbcentral discover                         # find wireless-debugging devices
 adbcentral --adb-host lab-pc-01 -s DEVICE info</code></pre></div></div>
         <div class="mode"><span class="tag py">Python</span>
           <div class="code"><pre><code>from adbcentral import ADBHandler, ADBConfig
-dev = ADBHandler(ADBConfig(serial="10BE330KG9000AF"))
+dev = ADBHandler(ADBConfig(serial="R5CT30ABCDE"))
 # remote: ADBConfig(adb_server_host="lab-pc-01", serial="DEVICE")
 dev.connect()</code></pre></div></div>
       </article>
@@ -109,6 +109,9 @@ dev.connect()</code></pre></div></div>
             shell (<code>ping</code> prints its summary); a command that ignores it is
             ended by reopening the shell in the same folder. <b>A−</b> /
             <b>A+</b> resize every terminal together (11 pt by default).</li>
+            <li>The <b>Quick</b> row above the Android shell runs a command with one
+            click. The pencil edits the list, × hides the row, and the flash in the
+            toolbar has the same commands and shows the row again.</li>
             <li>Click <b>PowerShell</b> or <b>CMD</b> in the switcher for a Windows
             shell with ADB Central's <code>adb</code> first on PATH and
             <code>ANDROID_SERIAL</code> set — Python, Git and <code>where</code> work
@@ -244,8 +247,8 @@ dev.open_url("https://maps.google.com"); dev.input_text("hello world")</code></p
         the device's own camera.</p>
         <div class="mode"><span class="tag gui">GUI</span>
           <ol class="steps">
-            <li>Open the device's <b>Remote Control</b> page (or use <b>Screen ▾</b> at
-            the top right of any page).</li>
+            <li>Open the device's <b>Remote Control</b> page (or click <b>Screen</b>
+            under <b>Actions</b>, which starts it too).</li>
             <li>Pick a display, then <b>Start screen</b> (inside the tab) or <b>Separate
             window</b>. Click the screen to type on it with your PC keyboard.</li>
             <li><b>Audio</b> is on or off (the speaker button): a head unit's sound
@@ -255,7 +258,7 @@ dev.open_url("https://maps.google.com"); dev.input_text("hello world")</code></p
             <b>Options</b> also holds software rendering (only when ticked), the
             keyboard mode, <b>Device camera</b> (Back / Front), <b>Manage
             displays…</b> and <b>All displays</b>.</li>
-            <li><b>Record…</b> starts the screen again with scrcpy's own
+            <li><b>Record</b> starts the screen again with scrcpy's own
             <code>--record</code> (video and sound in one MP4); <b>Stop recording</b>
             finishes the file and brings the screen back without it.
             <b>Maximize view</b> and <b>Hide controls</b> give the screen more room
@@ -269,7 +272,7 @@ dev.open_url("https://maps.google.com"); dev.input_text("hello world")</code></p
             ones you need, or <b>Start all</b> to start them one after another.
             <b>Maximize</b> shows a single display (Esc restores); <b>Start all</b>,
             <b>Stop all</b> and <b>Rescan</b> are at the top.</li>
-            <li>If scrcpy can't run on a build, <b>Settings → scrcpy → Screen
+            <li>If scrcpy can't run on a build, <b>Settings → Screen → Screen
             renderer → ADB screencap</b> shows the screen through <code>adb
             screencap</code> — slower, but touch, drag, scroll and typing still
             work.</li>
@@ -295,8 +298,9 @@ dev.mirror(ScrcpyOptions(video_source="camera", camera_facing="front"))</code></
         <p class="desc">The CLI and Python recording use device-side
         <code>screenrecord</code>, so they work over RDP without a video tunnel.</p>
         <div class="mode"><span class="tag gui">GUI</span>
-          <p class="step"><b>Screenshot</b> at the top right of the page;
-          <b>Record…</b> in the Remote Control screen toolbar: the screen starts again
+          <p class="step"><b>Screenshot</b> above the device's screen in Remote
+          Control (or <b>More ▾ → Screenshot</b> on any page);
+          <b>Record</b> beside it: the screen starts again
           with scrcpy's own <code>--record</code>, and <b>Stop recording</b> saves a
           playable MP4 (with the ADB screencap renderer the device records instead).
           Closing ADB Central while a recording runs or is still being saved waits for
@@ -346,8 +350,8 @@ dev.send_sms("1800123456", "on my way")</code></pre></div></div>
         <h3>Root &amp; mount</h3>
         <p class="desc">For rooted / engineering builds.</p>
         <div class="mode"><span class="tag gui">GUI</span>
-          <p class="step"><b>More ▾ → Root and mount</b> at the bottom of the
-          device's page list.</p></div>
+          <p class="step"><b>More ▾ → Root and mount</b>, the last of the
+          device's actions.</p></div>
         <div class="mode"><span class="tag cli">CLI</span>
           <div class="code"><pre><code>adbcentral -s SERIAL root         # unroot to undo
 adbcentral -s SERIAL mount-rw
@@ -427,12 +431,16 @@ deploy_serve(["lab-pc-01", "lab-pc-02"], "DOMAIN\\user", "password", on_status=p
           <ul class="steps">
             <li><b>Themes</b> — Black (white text, vivid colours on black) and White
             (near-black text on white). <b>View → Toggle dark / light theme</b> switches
-            between them; the <b>Themes</b> menu and <b>Settings → Themes</b> pick one
+            between them; the <b>Themes</b> menu and <b>Settings → Appearance</b> pick one
             directly.</li>
-            <li><b>Layout</b> — <b>View → Layout</b>: Standard shows each page's name
-            under its icon, Compact shows icons only and slims every row.</li>
-            <li><b>Split view</b> — <b>Split</b> at the bottom of the page list (or
-            <b>Device → Split view</b>) shows two or four pages side by side, stacked or
+            <li><b>Layout</b> — <b>View → Layout</b>: Standard shows each page
+            and action with its name, Compact shows icons only and slims every row.</li>
+            <li><b>Sessions side by side</b> — right-click a device tab, <b>Show side by
+            side</b>: up to four whole sessions share the <b>Pinned</b> tab. With less room
+            than 1500 x 820 the same sessions are tabs; <b>View → Layout → Sessions side by
+            side</b> changes that to never or always.</li>
+            <li><b>Split pages</b> — <b>Split ▾</b> under <b>Actions</b> (or
+            <b>Device → Split pages</b>) shows two or four pages side by side, stacked or
             in a grid: Terminal, Remote Control, File Transfer, Logcat, Apps, Phone or a head
             unit's IVI Displays, of this device or of any other open one. Pages of
             several devices open in a Split tab of their own.</li>
@@ -447,7 +455,7 @@ deploy_serve(["lab-pc-01", "lab-pc-02"], "DOMAIN\\user", "password", on_status=p
             <li><b>Copy all</b> and <b>Save</b> in every terminal, Logcat and the log —
             the whole history, saved as plain text, coloured HTML (opens in any browser
             looking like the terminal), ANSI colour text, RTF or zipped HTML;
-            <b>Settings → Save logs as</b> picks the first choice.</li>
+            <b>Settings → Logs and saving</b> picks the first choice.</li>
             <li><b>Maximize view</b> and <b>Hide controls</b> in Remote Control give
             the screen the whole window; <b>F11</b> (or ⛶) leaves only the device tabs
             and their pages; <b>Sessions</b> or Ctrl+B shows the session tree.</li>

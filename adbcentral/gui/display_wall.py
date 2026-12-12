@@ -571,7 +571,7 @@ class TileWall(QWidget):
                     count = len(self._queue)
                     self.log.emit(
                         f"[INFO] {count} screen{'s wait' if count != 1 else ' waits'} to start: at "
-                        f"most {screen_limit.limit()} run at once (Settings › scrcpy)")
+                        f"most {screen_limit.limit()} run at once (Settings › Screen)")
                 break
             self._waiting = tile
             self._start_tile(tile)

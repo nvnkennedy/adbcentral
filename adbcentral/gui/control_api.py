@@ -654,9 +654,33 @@ class ControlApi(QObject):
     def _device_tabs(self):
         from .device_tab import DeviceTab
 
+        return [(i, page) for i, page in enumerate(self._pages()) if isinstance(page, DeviceTab)]
+
+    def _pages(self) -> list:
+        """Every open page, the sessions side by side one by one: their shared
+        Pinned tab is the window's business, not a tab of the API."""
+        pages = getattr(self.window, "all_pages", None)
+        if pages is not None:
+            return pages()
         tabs = self.window.tabs
-        return [(i, tabs.widget(i)) for i in range(tabs.count())
-                if isinstance(tabs.widget(i), DeviceTab)]
+        return [tabs.widget(i) for i in range(tabs.count())]
+
+    def _current_page(self):
+        current = getattr(self.window, "current_page", None)
+        return current() if current is not None else self.window.tabs.currentWidget()
+
+    def _in_grid(self, tab) -> bool:
+        side = getattr(self.window, "side_by_side", None)
+        return side is not None and side.holds(tab)
+
+    def _title(self, tab) -> str:
+        title = getattr(self.window, "page_title", None)
+        tabs = self.window.tabs
+        return title(tab) if title is not None else tabs.tabText(tabs.indexOf(tab))
+
+    def _bring_up(self, tab) -> None:
+        show = getattr(self.window, "show_page", None)
+        (show if show is not None else self.window.tabs.setCurrentWidget)(tab)
 
     @staticmethod
     def tab_serial(tab) -> str:
@@ -700,22 +724,22 @@ class ControlApi(QObject):
     def _tab_record(self, index, tab) -> dict:
         from .device_tab import DeviceTab
 
-        window = self.window
         if isinstance(tab, DeviceTab):
             kind = "terminal" if getattr(tab, "_terminal_only", False) else "device"
         else:
             kind = "other"
         return {
-            "tab": self._tab_id(tab), "index": index, "title": window.tabs.tabText(index),
+            "tab": self._tab_id(tab), "index": index, "title": self._title(tab),
             "kind": kind, "serial": self.tab_serial(tab) if kind in ("device", "terminal") else "",
             "page": self.page_of(tab) if kind == "device" else "",
             "connected": bool(getattr(tab, "handler", None)) if kind != "other" else False,
-            "current": index == window.tabs.currentIndex(),
+            "current": tab is self._current_page(),
+            # side by side with others in the window's Pinned tab
+            "grid": self._in_grid(tab),
         }
 
     def _tabs(self) -> list:
-        tabs = self.window.tabs
-        return [self._tab_record(i, tabs.widget(i)) for i in range(tabs.count())]
+        return [self._tab_record(i, page) for i, page in enumerate(self._pages())]
 
     def _devices(self) -> list:
         open_serials = {self.tab_serial(tab) for _i, tab in self._device_tabs()}
@@ -800,19 +824,22 @@ class ControlApi(QObject):
             else:
                 raise ApiError(404, f"{serial} is not connected (GET /v1/devices lists what is)")
             index, tab = self._find_tab({"serial": serial})
-        window.tabs.setCurrentIndex(index)
+        self._bring_up(tab)
         shown = self._show_page(tab, page) if page is not None else ""
         return dict(self._tab_record(index, tab), page_state=shown)
 
     def _show(self, body: dict) -> dict:
         index, tab = self._find_tab(body)
-        self.window.tabs.setCurrentIndex(index)
+        self._bring_up(tab)
         shown = self._show_page(tab, body["page"]) if body.get("page") is not None else ""
         return dict(self._tab_record(index, tab), page_state=shown)
 
     def _close(self, body: dict) -> dict:
         index, tab = self._find_tab(body, full=False)
-        self.window._close_tab(index)
+        if self._in_grid(tab):
+            self.window.close_page(tab)
+        else:
+            self.window._close_tab(self.window.tabs.indexOf(tab))
         return {"closed": self._tab_ids.pop(tab, None)}
 
     def _screen(self, body: dict) -> dict:
@@ -966,10 +993,9 @@ class ControlApi(QObject):
             self.events.publish("device", serial=serial, state="gone")
         seen["devices"] = devices
 
-        tabs = self.window.tabs
+        open_pages = self._pages()
         now = {}
-        for index in range(tabs.count()):
-            tab = tabs.widget(index)
+        for tab in open_pages:
             now[self._tab_id(tab)] = tab
             pending = tab.__dict__.get("_api_page") if hasattr(tab, "__dict__") else None
             if pending and tab.__dict__.get("_subtabs") and tab._subtabs.get(pending) is not None:
@@ -977,17 +1003,18 @@ class ControlApi(QObject):
                 tab.show_subtab(pending)
         for number, tab in now.items():
             if number not in seen["tabs"]:
-                record = self._tab_record(tabs.indexOf(tab), tab)
+                record = self._tab_record(open_pages.index(tab), tab)
                 self.events.publish("tab_opened", **record)
         for number in set(seen["tabs"]) - set(now):
             self.events.publish("tab_closed", tab=number)
             gone = seen["tabs"][number]
             self._tab_ids.pop(gone, None)
         seen["tabs"] = now
-        current = tabs.currentWidget()
-        if current is not None and seen["current"] is not current:
+        current = self._current_page()
+        if current in open_pages and seen["current"] is not current:
             seen["current"] = current
-            self.events.publish("tab_selected", **self._tab_record(tabs.currentIndex(), current))
+            self.events.publish("tab_selected",
+                                **self._tab_record(open_pages.index(current), current))
         pages = {}
         for number, tab in now.items():
             page = self.page_of(tab)

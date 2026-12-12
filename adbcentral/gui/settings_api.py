@@ -26,6 +26,7 @@ import math
 import os
 import sys
 import threading
+import unicodedata
 
 from .. import __version__
 from . import settings as settings_mod
@@ -37,14 +38,16 @@ APPLIES = ("now", "next_start")
 SCOPES = ("user", "host")
 
 # Kept in settings.json, but not settings: bookkeeping and remembered lists.
-NOT_SETTINGS = ("settings_version", "recent_network_hosts", "recent_remote_hosts")
+NOT_SETTINGS = ("settings_version", "recent_network_hosts", "recent_remote_hosts",
+                "grid_sessions", "grid_shares")
 
 # What :func:`apply_settings` with ``persist=False`` shows the window at once
 # without saving anything (a preview the host undoes by sending the saved
 # values the same way).  Every other setting is read where it is used, so it
 # takes effect only once saved.
-PREVIEW = frozenset(("theme", "term_font_size", "layout", "tree_pinned",
-                     "mute_popups_with_log", "apps_view"))
+PREVIEW = frozenset(("theme", "term_font_size", "layout", "sessions_layout", "tree_pinned",
+                     "mute_popups_with_log", "apps_view", "terminal_quick_row",
+                     "terminal_quick_commands"))
 
 # Older values a setting still accepts, and what they stand for now.
 _ALIASES = {"duplicate_device_action": {"ask": "full"}}
@@ -112,7 +115,7 @@ def _sections() -> list:
     and what the host itself sets (scope "host")."""
     font_size = (settings_mod.FONT_SIZE_MIN, settings_mod.FONT_SIZE_MAX)
     return [
-        {"key": "appearance", "title": "Appearance", "help": "Terminals and the Android shell.",
+        {"key": "appearance", "title": "Terminal", "help": "Terminals and the Android shell.",
          "fields": [
              _field("term_font", "Terminal font", "font",
                     "The font of terminal tabs opened afterwards (a fixed-width font reads best)."),
@@ -125,15 +128,35 @@ def _sections() -> list:
                     "plain pipes with an ADB Central prompt, where Stop reopens the shell. A device "
                     "or adb that gives no terminal uses pipes by itself. Applies to shells opened "
                     "afterwards."),
+             _field("terminal_quick_row", "Quick commands above the Android terminal", "bool",
+                    "A slim row of buttons, each running one command in the device's shell. Where "
+                    "the terminal is too low for the row, Quick commands in its toolbar has them."),
+             _field("terminal_quick_commands", "Quick commands", "list",
+                    "The buttons, in order: what each says (blank: its command) and what it runs.",
+                    list_fields=[
+                        _field("name", "Name", "text", "What the button says; blank: its command.",
+                               default=""),
+                        _field("command", "Command", "text",
+                               "One line, run as if it had been typed in the terminal.",
+                               default=""),
+                    ]),
          ]},
         {"key": "window", "title": "Window", "help": "How ADB Central's window is laid out.",
          "fields": [
              _field("layout", "Layout", "choice",
-                    "Standard: each page in the page bar with its name under its icon. Compact: "
+                    "Standard: the pages and actions of a device tab with their names. Compact: "
                     "icons only (the names in their tooltips) and slimmer rows: the most room for "
                     "the pages.",
                     default="standard", choices=_choices(("standard", "Standard"),
                                                          ("compact", "Compact"))),
+             _field("sessions_layout", "Sessions side by side", "choice",
+                    "The sessions chosen with a device tab's \"Show side by side\", up to four, "
+                    "share one tab. Automatic: while ADB Central's area is at least 1500 x 820 "
+                    "(logical pixels; inside a host program, the host's area); in less room the "
+                    "same sessions are tabs. Always: at any size that shows every session's page "
+                    "whole.",
+                    choices=_choices(("auto", "Automatic (by window size)"),
+                                     ("compact", "Never (tabs)"), ("pinned", "Always"))),
              _field("tree_pinned", "Keep the session tree beside the pages", "bool",
                     "While a device tab is open. Off: the tree folds away, and Sessions or Ctrl+B "
                     "brings it back over the page.", default=False),
@@ -217,7 +240,7 @@ def _sections() -> list:
                     "Phone page shows it for one tab). Device tabs opened afterwards.",
                     default=False),
          ]},
-        {"key": "logs", "title": "Log and saving",
+        {"key": "logs", "title": "Logs and saving",
          "help": "ADB Central's log, and saving what a terminal or a log shows.",
          "fields": [
              _field("save_format", "Save as", "choice",
@@ -247,7 +270,7 @@ def _sections() -> list:
                     "scan). Left running, the next start shows the devices with the window. "
                     "Untick to stop the server ADB Central started when it closes. Only while "
                     "stop_adb_on_exit is on (off, nothing is stopped)."),
-             _field("duplicate_device_action", "When the same device is opened again", "choice",
+             _field("duplicate_device_action", "A saved target that is open", "choice",
                     "Another session without the screen: every page except Remote Control, "
                     "opened without asking. Terminal only: Android Shell, PowerShell and Command "
                     "Prompt. Go to the open tab: no second session.",
@@ -510,6 +533,20 @@ def check_value(field: dict, value):
     return value, None
 
 
+def quick_command_problem(row: dict):
+    """Why *row* (``name``, ``command``) is no quick command, or None.  A command
+    of several lines is not joined to one: that would be another command."""
+    name, command = str(row.get("name") or ""), str(row.get("command") or "")
+    if not command.strip():
+        return "command is empty"
+    for key, text in (("command", command), ("name", name)):
+        if len(text.splitlines()) > 1 or text != text.rstrip("\r\n\u2028\u2029\x85\x0b\x0c"):
+            return f"{key} must be one line"
+        if any(unicodedata.category(char) == "Cc" for char in text):
+            return f"{key} has a control character (a tab, Esc, Ctrl+C)"
+    return None
+
+
 def _check_list(field, value):
     if not isinstance(value, list):
         return None, "must be a list"
@@ -527,6 +564,10 @@ def _check_list(field, value):
             if problem:
                 return None, f"item {number}: {sub_key} {problem}"
             row[sub_key] = kept
+        if field["key"] == "terminal_quick_commands":
+            problem = quick_command_problem(item)  # (as sent: the checks above strip it)
+            if problem:
+                return None, f"item {number}: {problem}"
         rows.append(row)
     return rows, None
 

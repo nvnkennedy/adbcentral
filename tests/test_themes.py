@@ -924,7 +924,7 @@ theme.apply_to_app(app, "dark")
 dlg = SettingsDialog()
 dlg.show()
 titles = [dlg.nav.item(i).text() for i in range(dlg.nav.count())]
-dlg.nav.setCurrentRow(titles.index("Themes"))
+dlg.nav.setCurrentRow(titles.index("Appearance"))
 app.processEvents()
 print(json.dumps({
     name: [QFontInfo(card.font()).family(), card.sizeHint().width(), card.width()]

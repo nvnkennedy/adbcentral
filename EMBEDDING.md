@@ -402,7 +402,7 @@ busy, for example with a dialog open).
 |---|---|---|
 | `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered, and `settings_schema` (the schema version of [Settings](#settings); missing before 1.1.0). Since 1.3.0 also `hosting` (`child`, `owned`, or `""` when it is in no other program's window), `paused`, `pause_reason`, `screens` (see [Pause, resume and screens](#pause-resume-and-screens)). |
 | `GET /v1/devices` | | Every device adb reports: `serial`, `state`, `online`, `network`, `model`, `open`. |
-| `GET /v1/tabs` | | The open tabs: `tab` (a number), `index`, `title`, `kind`, `serial`, `page`, `connected`, `current`. |
+| `GET /v1/tabs` | | The open tabs: `tab` (a number), `index`, `title`, `kind`, `serial`, `page`, `connected`, `current`. Since 1.4.0 also `grid`: true for a session shown side by side with others in the Pinned tab. Each of them is listed, and `show`, `open`, `close` and `screen` work on it, like any other; `index` counts them too. |
 | `POST /v1/open` | `{"serial"}` or `{"host", "port"}`, optional `"page"` | Opens the device's tab, or brings the open one up, on that page. A page asked for before the device has connected is shown once it has. |
 | `POST /v1/show` | `{"serial"}` or `{"tab"}`, optional `"page"` | Brings a device tab up. |
 | `POST /v1/close` | `{"serial"}` or `{"tab"}` | Closes a tab. |
@@ -585,7 +585,7 @@ result = central.apply_settings({"term_font_size": 14, "theme": "light"})
 ```json
 {"schema_version": 1, "tool": "ADB Central", "tool_version": "1.3.0",
  "sections": [
-  {"key": "appearance", "title": "Appearance", "help": "Terminals and the Android shell.",
+  {"key": "appearance", "title": "Terminal", "help": "Terminals and the Android shell.",
    "fields": [
     {"key": "term_font", "label": "Terminal font", "type": "font", "default": "Consolas",
      "help": "The font of terminal tabs opened afterwards (a fixed-width font reads best).",
@@ -759,16 +759,22 @@ PySide6 the executable of the Windows wheel is started (see
   `tab_opened` does; `set_ui(sidebar=True)` keeps it beside the pages. `GET /v1/ui`
   reports `sidebar` true while it shows.
 - **The pages.** Inside your area each device tab lists its pages down its left edge
-  (68 px with their names, 40 px with icons only in Compact or in a narrow area), with
-  Screen, Screenshot and Reboot at the top right of the page. A head unit's tab opens
+  (124 px with their names, 40 px with icons only in Compact or in a small area), and
+  below them its actions: Screen, Split, Reboot and More. A head unit's tab opens
   without its Phone page; `open(serial, page="phone")` still opens it.
+- **Sessions side by side** (since 1.4.0). In an area of at least 1500 x 820 logical
+  pixels the sessions the user pinned share one tab, up to four; in less they are tabs.
+  Nothing is asked of the host: the minimum size stays a tab's. The setting
+  `sessions_layout` (`auto`, `compact` for never, `pinned` for always) is in the
+  settings' `window` section.
 - **The minimum size** is the page's on screen. At 125 % with a phone's tab open and the
   menu bar hidden, in ADB Central's pixels: Terminal 680 × 245, Logcat 680 × 306, Files
   680 × 318, Remote Control 597 × 368, Apps 597 × 328, Phone 597 × 208 (the menu bar adds
   29; TurboADB 7.1.1 asked 676 × 340 for every page). The height is the one at the width
   ADB Central has: in a narrower area a page's toolbar wraps onto more rows and needs
-  more, and the `min_size` event says so. Below 700 px, or too low for the pages' names,
-  the page list shows icons only (and scrolls where even they do not fit), and Remote
+  more, and the `min_size` event says so. Where the pages need the width, or the area
+  is too low for the names, the list shows icons only (and scrolls where even they do
+  not fit), so the names never make the minimum larger. Below 700 px Remote
   Control folds its controls. F11 (ADB Central's work area) hides its own parts only; any
   `set_ui(...)` leaves the work area first.
 

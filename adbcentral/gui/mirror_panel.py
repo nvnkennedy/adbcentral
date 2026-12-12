@@ -39,6 +39,7 @@ from .fileutil import download_dir, saved_dialog
 from .flowlayout import ToolbarFlowLayout
 from .icons import icon as _icon
 from .qtutil import FunctionThread, park_thread, thread_running
+from .session_grid import frame_cell_of
 
 _log = logging.getLogger(__name__)
 
@@ -2110,6 +2111,7 @@ class MirrorPanel(QWidget):
         self._polling_held = False  # the page asked for that (set_polling_paused)
         self._out_of_sight = False  # this panel was hidden
 
+        self._named = ()  # the screen buttons that show their names (see name_screen_actions)
         # Screen options. The popover that edits them is built on first use
         # (see _ensure_options_menu): a wall of display tiles never opens one,
         # and each popover is a few hundred KB of widgets. Until then these
@@ -2291,10 +2293,10 @@ class MirrorPanel(QWidget):
             self.btn_zoom,
             self.btn_zoom_in,
             self.btn_popout,
-            self.btn_shot,
-            self.btn_record,
             self.btn_audio,
             self.btn_opts,
+            self.btn_shot,
+            self.btn_record,
             self.btn_max,
         ):
             bar.addWidget(w)
@@ -2587,6 +2589,7 @@ class MirrorPanel(QWidget):
         """
         if self._closing or not self._child_hwnd:
             return
+        frame_cell_of(self)  # (side by side with others: the keyboard is this one's)
         self._click_focus_recheck = True
         self._click_focus_timer.start(self._CLICK_FOCUS_DELAY_MS)
 
@@ -2824,6 +2827,27 @@ class MirrorPanel(QWidget):
         # the idle area shows the card surface; only live video sits on black
         self.container.setStyleSheet("background:#000;" if active else "")
         self.video_active_changed.emit(bool(active))
+
+    def name_screen_actions(self) -> None:
+        """Remote Control's toolbar: Screenshot, Record and Maximize with their
+        names where the row has room for them (a display's tile keeps the
+        icons).  They are no part of the width the toolbar asks for."""
+        self._named = (self.btn_shot, self.btn_record, self.btn_max)
+        for button in self._named:
+            button.setObjectName("screenAction")
+            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            self._toolbar.set_label_first_to_go(button)
+        self.btn_stop.setText("Stop screen")
+        # (on one row at 1366 px, beside one column of controls)
+        self.btn_zoom.setMinimumWidth(44)
+        for button in (self.btn_zoom_out, self.btn_zoom_in):
+            button.setProperty("flush", "true")
+            button.setMinimumSize(24, 28)
+        self._toolbar.setSpacing(4)
+        self._toolbar.setContentsMargins(8, 6, 8, 6)
+        self._sync_start_mode()
+        self._sync_max_buttons(self.act_max.isChecked())
+        self._refresh_buttons()
 
     def add_toolbar_widget(self, widget) -> None:
         """Append a caller-owned control to the screen toolbar."""
@@ -3257,6 +3281,8 @@ class MirrorPanel(QWidget):
         else:
             button.setText("Start separate window")
             button.setToolTip("Start the selected display in a native scrcpy window")
+        if self._named and (embed or screencap):
+            button.setText("Start screen")  # (as on the idle screen; Stop screen ends it)
         empty = getattr(self, "empty_state", None)
         if empty is not None:
             empty.set_mode(bool(embed) or screencap)
@@ -3315,7 +3341,7 @@ class MirrorPanel(QWidget):
 
     @classmethod
     def apply_audio_setting(cls, root, enabled: bool) -> None:
-        """Settings › scrcpy › Audio was changed and saved: every screen panel
+        """Settings › Screen › Audio was changed and saved: every screen panel
         under *root* takes it, as its speaker button would (a running screen
         is started again with it, in place)."""
         for panel in root.findChildren(cls):
@@ -3885,21 +3911,23 @@ class MirrorPanel(QWidget):
         """Keep the toolbar button, the options-panel entry, the action and the
         Esc shortcut in step with Maximize view."""
         on = bool(on)
-        text = "Restore view" if on else "Maximize view"
+        text = full = "Restore view" if on else "Maximize view"
         tip = self._RESTORE_TIP if on else self._MAX_TIP
         self.act_max.setText(text)
         self.act_max.setToolTip(tip)
         button = self.__dict__.get("btn_max")
         if button is not None:
+            if button in self._named:
+                text = text.replace(" view", "")  # (short: it shows beside the others)
             button.blockSignals(True)
             button.setChecked(on)
             button.blockSignals(False)
             button.setText(text)
-            button.setAccessibleName(text)
+            button.setAccessibleName(full)
             button.setToolTip(tip)
         entry = self.__dict__.get("btn_toggle_max")
         if entry is not None:
-            entry.setText(text)  # (its icon says it)
+            entry.setText(full)  # (its icon says it)
             entry.setToolTip(tip)
         shortcut = self.__dict__.get("_esc_restore")
         if shortcut is not None:
@@ -3993,12 +4021,16 @@ class MirrorPanel(QWidget):
         elif self._record_finalizing:
             self.btn_record.setText("Saving recording…")
         else:
-            self.btn_record.setText("Stop recording" if self._recording else "Record…")
+            idle = "Record" if self._named else "Record…"
+            self.btn_record.setText("Stop recording" if self._recording else idle)
         # Idle, Record is a glyph; while recording its state is spelled out.
         recording_state = self._recording or self._record_finalizing or rec_starting
-        self.btn_record.setToolButtonStyle(
-            Qt.ToolButtonTextBesideIcon if recording_state else Qt.ToolButtonIconOnly
-        )
+        if self._named:  # (its label stays; while recording, as long as Start's)
+            self._toolbar.set_label_first_to_go(self.btn_record, not recording_state)
+        else:
+            self.btn_record.setToolButtonStyle(
+                Qt.ToolButtonTextBesideIcon if recording_state else Qt.ToolButtonIconOnly
+            )
         self._sync_renderer_controls()
         self._sync_video_surface(active)
         self._sync_zoom_controls()
@@ -4478,9 +4510,10 @@ class MirrorPanel(QWidget):
                 status = self.status.sizeHint().height()
         return bar + status
 
-    def toolbar_width(self) -> int:
+    def toolbar_width(self, names: bool = False) -> int:
         """Width the screen toolbar needs to fit on ONE row (its shown items,
-        the gaps between them and the margins).
+        the gaps between them and the margins); *names*: with Screenshot,
+        Record and Maximize spelled out (see :meth:`name_screen_actions`).
 
         Record counts at its idle, icon-only width: its "Stop recording" label
         is transient, and re-planning Device Control around it would reflow
@@ -4501,6 +4534,8 @@ class MirrorPanel(QWidget):
         full = getattr(bar, "full_width", None)
 
         def width(widget):
+            if widget in self._named and not names:  # (shown only in room to spare)
+                return bar.icon_width(widget)
             return full(widget) if callable(full) else _hint_width(widget)
 
         widths = []
@@ -4639,7 +4674,7 @@ class MirrorPanel(QWidget):
             "Paused while other screens run. It starts again when this page shows.")
         self.log.emit(
             f"[INFO] screen of display {spec.get('display_id') or 0} paused: it is out of sight "
-            f"and at most {screen_limit.limit()} screens run at once (Settings › scrcpy)")
+            f"and at most {screen_limit.limit()} screens run at once (Settings › Screen)")
 
     def is_paused(self) -> bool:
         """True for a screen that was paused to make room for another."""
@@ -4680,7 +4715,7 @@ class MirrorPanel(QWidget):
             text = f"Paused: {run}, the most at once. It starts again when one of them stops."
         else:
             text = (f"Not started: {run}, the most at once. Stop one, or raise "
-                    "Settings › scrcpy › Screens at once.")
+                    "Settings › Screen › Screens at once.")
         if record:
             self._clear_cancelled_record_start()
         self._refresh_buttons()
@@ -5426,7 +5461,7 @@ class MirrorPanel(QWidget):
         self._refresh_buttons()
 
     def _lighten(self, opts) -> None:
-        """Settings › scrcpy › Lighter video: the third and later embedded
+        """Settings › Screen › Lighter video: the third and later embedded
         screens ask the device for a smaller picture, fewer times a second."""
         if not settings_mod.get("lighter_screens", True):
             return
@@ -5443,7 +5478,7 @@ class MirrorPanel(QWidget):
             self.log.emit(
                 "[INFO] from the third screen on, screens start with lighter video "
                 f"(less resolution, never below {screen_limit.LIGHTER_SHORT_EDGE} lines, and "
-                f"{opts.max_fps} frames a second); Settings › scrcpy turns that off")
+                f"{opts.max_fps} frames a second); Settings › Screen turns that off")
 
     def _scrcpy_needs_installing(self) -> bool:
         """True when no scrcpy can be found and ADB Central can download one.

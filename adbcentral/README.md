@@ -111,12 +111,12 @@ A tabbed, multi-device workspace:
   Startup). It stands beside the start page and folds away while a device tab is
   open: **Sessions** (or Ctrl+B) brings it over the page, the panel button in its
   header keeps it beside the pages.
-- **Device pages** — listed down the left edge of each device tab, under the
-  device's name, with **Split** (pages side by side, stacked or in a grid) and
-  **More ▾** (device health, build details, root and mount, go wireless,
-  bugreport, a head unit's Phone page) at the bottom. **Screen ▾**, **Screenshot**
-  and **Reboot ▾** sit at the top right of the page. **View › Layout**: Standard
-  (names under the icons) or Compact (icons only, slimmer rows). Icons are
+- **Device pages** — listed down the left edge of each device tab, with the
+  device's actions in a group of their own below them: **Screen** (opens Remote
+  Control and starts the screen), **Split ▾** (pages side by side, stacked or in a
+  grid), **Reboot ▾** and **More ▾** (device health, build details, root and mount,
+  go wireless, bugreport, a head unit's Phone page). **View › Layout**: Standard
+  (icons with their names) or Compact (icons only, slimmer rows). Icons are
   colour-coded per section and follow the theme.
 - **Per-device panels (tabs):**
   - **Terminal** — the Android shell, or **PowerShell** / **CMD** on this PC
@@ -165,8 +165,7 @@ A tabbed, multi-device workspace:
     `mount -o remount,rw /`,
     `disable-verity` (auto sync + reboot prompt).
   - **Screen** — scrcpy as it runs when started by hand, with a named display picker, shown
-    inside Device Control (Windows) or in a separate window from the **Screen ▾**
-    menu.
+    inside Device Control (Windows) or in a separate window (**More ▾**).
 - **Tools → Check for updates / Upgrade** updates ADB Central from GitHub Releases when a newer
   version exists (then refreshes adb/scrcpy and restarts); otherwise it checks
   adb/scrcpy and downloads **only if a newer version exists**.

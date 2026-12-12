@@ -193,13 +193,13 @@ def test_each_pane_header_has_its_sessions_actions_as_icons(win, qapp):
         buttons = actions.findChildren(QToolButton)
         assert buttons and all(b.toolButtonStyle() == Qt.ToolButtonIconOnly for b in buttons)
         menus = {b.menu() for b in buttons if b.menu() is not None}
-        assert session.btn_mirror.menu() in menus and session.btn_reboot.menu() in menus
+        assert session.btn_reboot.menu() in menus
         # a click is the session's own button's click
         clicked = []
-        session.btn_shot.clicked.disconnect()  # (no real screenshot)
-        session.btn_shot.clicked.connect(lambda *_a: clicked.append(True))
-        shot = next(b for b in buttons if b.text() == session.btn_shot.text())
-        shot.click()
+        session.btn_mirror.clicked.disconnect()  # (no real screen)
+        session.btn_mirror.clicked.connect(lambda *_a: clicked.append(True))
+        screen = next(b for b in buttons if b.text() == session.btn_mirror.text())
+        screen.click()
         assert clicked == [True]
     # they follow the session's own buttons (Reconnect shows when it fails)
     header = split.pane(win.phone, "logcat").findChild(QLabel, "splitPaneTitle").parentWidget()
@@ -211,8 +211,38 @@ def test_each_pane_header_has_its_sessions_actions_as_icons(win, qapp):
     # Return to tabs at the end of the top right pane's header
     right = split.pane(win.head_unit, "controls")
     assert split.btn_return.parentWidget() is _title_row(right)
-    # the session's own actions stayed in its own tab
-    assert win.phone._device_actions.parentWidget() is win.phone._content_stack
+    # the session's own actions stayed in its own strip
+    assert win.phone.btn_mirror in win.phone._page_bar.actions_shown()
+
+
+def _screen_button(split, session, key):
+    header = split.pane(session, key).findChild(QLabel, "splitPaneTitle").parentWidget()
+    return next(b for b in header.findChildren(QToolButton)
+                if b.text() == session.btn_mirror.text())
+
+
+def test_screen_in_a_pane_brings_its_screen_into_sight(win, qapp, monkeypatch):
+    """Screen in a pane started the screen in the session's own tab, behind the
+    split tab, where nobody saw it."""
+    started = []
+    for session in (win.phone, win.head_unit):
+        monkeypatch.setattr(session.mirror_tab, "start",
+                            lambda s=session, **_k: started.append(s))
+    split = sw.open_split(win.phone, [(win.phone, "logcat"), (win.head_unit, "controls")],
+                          Qt.Horizontal)
+    qapp.processEvents()
+    # its Remote Control is a pane here: it starts in sight, this tab stays
+    _screen_button(split, win.head_unit, "controls").click()
+    assert started == [win.head_unit] and win.tabs.currentWidget() is split
+    # the phone's is in its own tab: that tab comes forward, on Remote Control
+    _screen_button(split, win.phone, "logcat").click()
+    assert started[1:] == [win.phone] and win.tabs.currentWidget() is win.phone
+    assert win.phone.inner.currentWidget() is win.phone.combo_view
+    # and so it does for a screen that runs already
+    win.tabs.setCurrentWidget(split)
+    monkeypatch.setattr(win.phone.mirror_tab, "is_active", lambda: True)
+    _screen_button(split, win.phone, "logcat").click()
+    assert len(started) == 2 and win.tabs.currentWidget() is win.phone
 
 
 def _title_row(pane):

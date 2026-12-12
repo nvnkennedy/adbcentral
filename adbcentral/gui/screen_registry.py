@@ -156,6 +156,13 @@ def _tab_pages(widget) -> list:
     return pages
 
 
+def _session_in_grid(pages, widget):
+    """The session *widget* is in when its tab is the Pinned one (sessions side
+    by side: session_grid.py), else None.  *pages*: its :func:`_tab_pages`."""
+    page = pages[-1][1] if pages else None
+    return page.session_of(widget) if getattr(page, "is_session_grid", False) else None
+
+
 def _tab_text(tabs, page) -> str:
     return tabs.tabText(tabs.indexOf(page)).replace("&", "").strip()
 
@@ -167,8 +174,11 @@ def place_name(owner, viewer=None) -> str:
     try:
         pages = _tab_pages(owner)
         seen_from = _tab_pages(viewer) if viewer is not None else []
+        session, viewed = _session_in_grid(pages, owner), _session_in_grid(seen_from, viewer)
     except RuntimeError:
-        pages, seen_from = [], []
+        pages, seen_from, session, viewed = [], [], None, None
+    if session is not None and session is not viewed:
+        return f"{owner.window().page_title(session)}, side by side in the Pinned tab"
     if len(pages) > 1 and seen_from and seen_from[-1] == pages[-1]:
         text = _tab_text(*pages[-2])
         if text:
@@ -185,9 +195,12 @@ def reveal(owner) -> bool:
     window to the front.  False when it is gone."""
     if owner is None or not _alive(owner):
         return False
-    for tabs, page in reversed(_tab_pages(owner)):  # the window's tab first
+    pages, window = _tab_pages(owner), owner.window()
+    for tabs, page in reversed(pages):  # the window's tab first
         tabs.setCurrentWidget(page)
-    window = owner.window()
+    session = _session_in_grid(pages, owner)
+    if session is not None:
+        window.show_page(session)  # (its cell, if another one is maximized)
     if window is not None:
         if window.isMinimized():
             window.showNormal()

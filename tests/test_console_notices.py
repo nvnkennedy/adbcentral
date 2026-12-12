@@ -477,6 +477,30 @@ def test_android_stop_shows_one_prompt_after_the_notice(qapp, monkeypatch):
         widget.deleteLater()
 
 
+CLOSED = "[shell disconnected]  Press  Shift+R  to reconnect"
+
+
+def test_the_key_that_reconnects_stands_out(qapp, monkeypatch):
+    """A closed terminal names the key as a key: bold, on a ground of its own."""
+    from adbcentral.gui import theme
+
+    widget = _android(qapp, monkeypatch)
+    try:
+        term = widget.term
+        widget._show_banner_and_prompt()
+        widget._on_reader_closed()
+        _render(term)
+        cursor = term.document().find("Shift+R")
+        assert not cursor.isNull()
+        key = cursor.charFormat()
+        assert key.background().color().name() == theme.KEY_BG
+        assert key.fontWeight() >= 700
+        words = term.document().find("reconnect").charFormat()
+        assert words.fontWeight() >= 700 and words.background().color() != key.background().color()
+    finally:
+        widget.close_panel()
+
+
 def test_android_disconnect_and_reconnect_leave_no_blank_lines(qapp, monkeypatch):
     widget = _android(qapp, monkeypatch)
     try:
@@ -486,14 +510,14 @@ def test_android_disconnect_and_reconnect_leave_no_blank_lines(qapp, monkeypatch
         _out(term, "log line\n")
         widget._on_reader_closed()
         _render(term)
-        assert term.toPlainText().endswith(f"{ANDROID}logcat\nlog line\n[shell disconnected: Shift+R reconnects]\n")
+        assert term.toPlainText().endswith(f"{ANDROID}logcat\nlog line\n{CLOSED}\n")
         widget.reconnect(focus=False)
         _render(term)
-        assert term.toPlainText().endswith(f"log line\n[shell disconnected: Shift+R reconnects]\n{ANDROID}")
+        assert term.toPlainText().endswith(f"log line\n{CLOSED}\n{ANDROID}")
         widget.pause_for_adb_restart()
         _render(term)
         assert term.toPlainText().endswith(
-            f"[shell disconnected: Shift+R reconnects]\n{ANDROID}\n"
+            f"{CLOSED}\n{ANDROID}\n"
             "  ↻  ADB server restarting — this shell will reconnect automatically.\n"
         )
     finally:
