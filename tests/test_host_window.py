@@ -81,8 +81,16 @@ def test_the_end_waits_for_a_window_that_is_saving(qapp):
     embedding.close_window(window, "host_closed")
     QTimer.singleShot(400, lambda: setattr(window, "_tearing_down", False))
     assert _run(qapp) == 0
-    assert time.monotonic() - started >= 0.4 and window.closes == 0
+    # (a Qt timer may fire up to 5 % early)
+    assert time.monotonic() - started >= 0.37 and window.closes == 0
     window.deleteLater()
+
+
+def _without_adb(monkeypatch):
+    """No adb for the process to find: not on PATH, not in an Android SDK."""
+    monkeypatch.setenv("PATH", "")
+    for name in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_the_real_process_pauses_resumes_and_quits_while_paused(tmp_path, monkeypatch):
@@ -92,7 +100,7 @@ def test_the_real_process_pauses_resumes_and_quits_while_paused(tmp_path, monkey
                         lambda exe=None: [sys.executable, "-m", "adbcentral.gui.app"])
     # a port of its own: never this PC's real adb server
     monkeypatch.setenv("ANDROID_ADB_SERVER_PORT", "59371")
-    monkeypatch.setenv("PATH", "")
+    _without_adb(monkeypatch)
     tadb = embed.launch(None, timeout=120)
     try:
         answer = tadb.pause("replacing adb", timeout_s=60)
@@ -120,7 +128,7 @@ def test_two_real_ones_pause_and_go_on_together(tmp_path, monkeypatch):
     monkeypatch.setattr(embed, "command",
                         lambda exe=None: [sys.executable, "-m", "adbcentral.gui.app"])
     monkeypatch.setenv("ANDROID_ADB_SERVER_PORT", "59372")  # never this PC's adb server
-    monkeypatch.setenv("PATH", "")
+    _without_adb(monkeypatch)
     made = []
 
     def reason(central):

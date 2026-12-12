@@ -20,6 +20,7 @@ caller can fall back to its old method.
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import threading
@@ -188,10 +189,15 @@ else:
     def _created(pid: int) -> float:
         return 0.0
 
+    def _ps() -> str:
+        """``ps``, also for a program started with no PATH (or a bare one)."""
+        return shutil.which("ps") or next(
+            (path for path in ("/bin/ps", "/usr/bin/ps") if os.path.exists(path)), "ps")
+
     def _snapshot_raw() -> Optional[List[tuple]]:
         try:
             out = subprocess.run(
-                ["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="],
+                [_ps(), "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, timeout=5, check=False,
             ).stdout.decode("utf-8", "replace")

@@ -5684,12 +5684,12 @@ class _ControlView(QWidget):
 
                     screen, controls, columns = plan(toolbar)
                     # Screenshot, Record and Maximize with their names, unless
-                    # the controls would have to scroll for it
+                    # the controls would lose a column for it and have to scroll
                     named = self.mirror.toolbar_width(names=True) + frame
                     if screen < named:
                         wider = plan(named)
                         tall = {option[0]: option[3] for option in self._controls_options()}
-                        if wider[0] >= named and (tall.get(columns, 0) > height
+                        if wider[0] >= named and (wider[2] >= columns
                                                   or tall.get(wider[2], 0) <= height):
                             screen, controls, columns = wider
                     self.split.setSizes([screen, controls])

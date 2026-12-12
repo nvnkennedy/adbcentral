@@ -99,3 +99,12 @@ def test_kill_tree_ends_a_real_grandchild_and_keeps_the_root():
         if root.poll() is None:
             root.kill()
         root.stdout.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="reads ps")
+@pytest.mark.parametrize("path", ["", "/nowhere"])
+def test_the_processes_are_listed_without_a_usable_path(monkeypatch, path):
+    """A host that starts ADB Central with an empty PATH could not pause it:
+    "the system did not say which processes run"."""
+    monkeypatch.setenv("PATH", path)
+    assert os.getpid() in proctree.snapshot()

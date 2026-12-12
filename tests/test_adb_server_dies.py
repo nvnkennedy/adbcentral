@@ -118,6 +118,7 @@ def world(qapp, tmp_path, monkeypatch):
     def ensure(adb_path=None, timeout=15.0, port=None):
         w.starts.append(threading.current_thread() is threading.main_thread())
         if w.works:
+            w.server.die()  # (Linux gives the port away only then)
             w.server = Server(w.server.port)
         return w.works
 

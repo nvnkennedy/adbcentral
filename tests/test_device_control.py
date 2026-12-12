@@ -628,6 +628,24 @@ def test_device_control_lays_out_the_screen_and_controls_side_by_side(qapp, widt
         _close_view(tab, view)
 
 
+def test_button_names_never_take_a_column_from_controls_that_scroll(qapp, monkeypatch):
+    """In a low window two columns of controls scroll a little.  The names of
+    Screenshot, Record and Maximize took the second column for it (seen with
+    the narrower buttons on Linux), and the controls scrolled far more."""
+    tab, view = _control_view(qapp, 1346, 560)
+    try:
+        # room for two columns beside the icons, for one beside the names
+        two = view._controls_options()[1]
+        assert two[3] > view.split.height()  # they scroll
+        icons = view.split.width() - two[1] - 60
+        monkeypatch.setattr(
+            view.mirror, "toolbar_width", lambda names=False: icons + (200 if names else 0))
+        _settle(qapp, view)
+        assert view.controls._ncols == 2
+    finally:
+        _close_view(tab, view)
+
+
 def test_a_view_too_narrow_for_screen_and_controls_folds_the_controls(qapp):
     """A split-view pane (or a narrow host area) narrower than the screen and
     the narrowest controls column: the controls fold instead of being cut off,
