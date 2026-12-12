@@ -1253,6 +1253,25 @@ def stylesheet(name: str = "dark") -> str:
         border-left-color: {c["accent_text"]}; font-weight: 600; }}
     QToolButton#pageButton:checked:hover, QToolButton#pageButton:checked:focus {{
         background: {tint("blue", name, 0.09)}; }}
+    /* sessions side by side: the cells, the one with the keyboard framed */
+    QWidget#sessionGrid {{ background: {c["win"]}; }}
+    QFrame#gridCell {{ background: {c["panel"]}; border: 1px solid {_mix(c["border"], c["frame"], 0.2)};
+        border-radius: 5px; padding: 1px; }}
+    QFrame#gridCell[active="true"] {{ border: 2px solid {c["accent"]}; padding: 0; }}
+    QWidget#gridCellHead {{ background: {c["chrome"]}; border: none; border-radius: 3px; }}
+    QToolButton#gridCellButton {{ background: transparent; border: 1px solid transparent;
+        border-radius: 5px; padding: 0; }}
+    QToolButton#gridCellButton[on="true"] {{ background: {tint("blue", name)}; }}
+    QToolButton#gridCellButton:hover, QToolButton#gridCellButton:focus {{
+        background: {c["button_hover"]}; border-color: {c["accent_text"]}; }}
+    QFrame#pageRow {{ background: {c["panel"]}; border: none; border-bottom: 1px solid {c["border"]}; }}
+    QToolButton#pageRowButton {{ background: transparent; border: 1px solid transparent;
+        border-radius: 5px; padding: 0; }}
+    QToolButton#pageRowButton:checked {{ background: {tint("blue", name)}; }}
+    QToolButton#pageRowButton:hover, QToolButton#pageRowButton:focus {{
+        background: {c["button_hover"]}; border-color: {c["frame"]}; }}
+    QToolButton#pageRowButton:checked:hover, QToolButton#pageRowButton:checked:focus {{
+        background: {tint("blue", name, 0.09)}; border-color: {c["accent_text"]}; }}
     /* an action: a round, outlined button (its radius is half its height) */
     QToolButton#actionButton {{ background: {c["button"]}; color: {c["text"]};
         border: 1px solid {_mix(c["border"], c["frame"], 0.45)}; padding: 0 4px 0 3px; font-size: 10.5pt; font-weight: 400; }}

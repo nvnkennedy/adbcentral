@@ -264,6 +264,17 @@ class SettingsDialog(QDialog):
         self.font_size.setRange(settings_mod.FONT_SIZE_MIN, settings_mod.FONT_SIZE_MAX)
         default_size = settings_mod.DEFAULTS["term_font_size"]
         self.font_size.setValue(int(self.cfg.get("term_font_size", default_size)))
+        self.sessions_layout = QComboBox()
+        for key, text in (("auto", "Automatic (by window size)"), ("compact", "Never (tabs)"),
+                          ("pinned", "Always")):
+            self.sessions_layout.addItem(text, key)
+        self.sessions_layout.setCurrentIndex(
+            max(0, self.sessions_layout.findData(self.cfg.get("sessions_layout", "auto"))))
+        f.addRow("Sessions side by side", self.sessions_layout)
+        f.addRow("", _hint(
+            "Right-click a device tab, Show side by side: up to four sessions share the Pinned "
+            "tab. Automatic shows it from 1500 x 820 on; in less room the same sessions are "
+            "tabs. Always: at any size that shows every session's page whole."))
         f.addRow("Terminal font", self.font_combo)
         f.addRow("Terminal font size", self.font_size)
         f.addRow(
@@ -560,6 +571,7 @@ class SettingsDialog(QDialog):
         return dict(
             {
                 "theme": self._selected_theme,
+                "sessions_layout": self.sessions_layout.currentData(),
                 "term_font": self.font_combo.currentFont().family(),
                 "term_font_size": self.font_size.value(),
                 "android_shell_pty": self.android_pty.isChecked(),

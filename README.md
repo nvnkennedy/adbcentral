@@ -165,7 +165,7 @@ abort a run.
   discover Wi-Fi devices, pair, restart the ADB server), **Quick connect** and
   **⛶**. **F11** (or **⛶**) leaves only the device tabs and their pages until you
   press it again. Everything else is in the menus: **Device** (screen, screenshot,
-  **Split view**, **Run a command on ALL devices…**, share this PC's devices,
+  **Split pages**, **Run a command on ALL devices…**, share this PC's devices,
   deploy `serve`), **Tools** (updates, adb & scrcpy, settings), and the ADB server
   chip in the status bar opens the server's menu.
 - **Closing ADB Central closes ADB and scrcpy** — any mirror window it opened is
@@ -197,6 +197,15 @@ abort a run.
   terminal session**, the screen in a separate window, **Device health…**, **Build
   details…**, **Go wireless (USB → Wi-Fi)**, **Capture bugreport…** and **Root and mount**
   (plus **Phone page** on a head unit).
+- **Sessions side by side** — right-click a device tab → **Show side by side**: up to four
+  sessions share the **Pinned** tab, each in a cell with its name, its pages as icons and
+  **More** (⋯). The session goes on running as it is. ⛶ in a cell's head (or a double-click
+  there) lets it fill the tab, the pin takes it back to a tab; **Ctrl+1** to **Ctrl+4** go to
+  a cell, and a double-click on a divider evens the cells out. Sessions opened again go back
+  to their cells. In less room than 1500 x 820 the same sessions are ordinary tabs;
+  **View → Layout → Sessions side by side** (also in **Settings → Appearance**) changes that
+  to never or always. To see single pages together instead, use **Split ▾**. (The pin in the
+  session tree is another one: it marks a favourite.)
 - **Layout** — **View → Layout → Standard** shows each page and action with its name;
   **Compact** shows icons only and slims every row. At 1366 × 768 a terminal shows
   33 rows × 153 columns under the Quick row (Compact 33 × 163).

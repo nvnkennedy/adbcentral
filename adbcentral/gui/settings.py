@@ -91,6 +91,13 @@ DEFAULTS = {
     "max_live_screens": 4,
     "lighter_screens": True,
     "logcat_format": "threadtime",
+    # Pinned sessions side by side (gui/session_grid.py): "auto" (by the
+    # window's size), "compact" (never: tabs) or "pinned" (always).  Which
+    # sessions, the latest pinned last, and where the dividers are (shares of
+    # the room, as text): remembered, not settings.
+    "sessions_layout": "auto",
+    "grid_sessions": [],
+    "grid_shares": [],
     # How the Apps page lays out the packages: "list" (one column) or
     # "columns" (top to bottom, then across the page).
     "apps_view": "list",

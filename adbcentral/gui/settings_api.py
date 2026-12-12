@@ -38,13 +38,14 @@ APPLIES = ("now", "next_start")
 SCOPES = ("user", "host")
 
 # Kept in settings.json, but not settings: bookkeeping and remembered lists.
-NOT_SETTINGS = ("settings_version", "recent_network_hosts", "recent_remote_hosts")
+NOT_SETTINGS = ("settings_version", "recent_network_hosts", "recent_remote_hosts",
+                "grid_sessions", "grid_shares")
 
 # What :func:`apply_settings` with ``persist=False`` shows the window at once
 # without saving anything (a preview the host undoes by sending the saved
 # values the same way).  Every other setting is read where it is used, so it
 # takes effect only once saved.
-PREVIEW = frozenset(("theme", "term_font_size", "layout", "tree_pinned",
+PREVIEW = frozenset(("theme", "term_font_size", "layout", "sessions_layout", "tree_pinned",
                      "mute_popups_with_log", "apps_view", "terminal_quick_row",
                      "terminal_quick_commands"))
 
@@ -148,6 +149,14 @@ def _sections() -> list:
                     "the pages.",
                     default="standard", choices=_choices(("standard", "Standard"),
                                                          ("compact", "Compact"))),
+             _field("sessions_layout", "Sessions side by side", "choice",
+                    "The sessions chosen with a device tab's \"Show side by side\", up to four, "
+                    "share one tab. Automatic: while ADB Central's area is at least 1500 x 820 "
+                    "(logical pixels; inside a host program, the host's area); in less room the "
+                    "same sessions are tabs. Always: at any size that shows every session's page "
+                    "whole.",
+                    choices=_choices(("auto", "Automatic (by window size)"),
+                                     ("compact", "Never (tabs)"), ("pinned", "Always"))),
              _field("tree_pinned", "Keep the session tree beside the pages", "bool",
                     "While a device tab is open. Off: the tree folds away, and Sessions or Ctrl+B "
                     "brings it back over the page.", default=False),

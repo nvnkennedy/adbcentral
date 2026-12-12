@@ -13,13 +13,18 @@ strip; the shapes stay.  With too little room Standard gives up, in this order,
 the captions, the names (icons only, as Compact), and some of the icons' height.
 When even that does not fit the strip scrolls, with a slim scroll bar, so it
 never sets the window's minimum height, and its least width is Compact's.
+
+In a cell of sessions side by side (session_grid.py) a :class:`PageRow` stands
+in for the strip: the same pages as icons in one row, the actions behind More.
 """
 
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QFrame, QLabel, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMenu, QScrollArea, QSizePolicy,
+                               QToolButton, QVBoxLayout, QWidget)
+
+from . import icons
 
 # Short names for the strip (tooltips keep the page's full name).
 SHORT_NAMES = {
@@ -399,3 +404,143 @@ class PageBar(QFrame):
             button.setProperty("icons", icons)
             button.style().unpolish(button)
             button.style().polish(button)
+
+
+class PageRow(QFrame):
+    """A session's pages as one row of icons, the open one filled, and at its
+    end Reconnect (while there is something to reconnect) and More with the
+    session's actions.  It says what the strip says (the same signals)."""
+
+    page_clicked = Signal(str)
+    page_context_menu = Signal(str, object)  # key, global QPoint
+    page_middle_clicked = Signal(str)
+
+    HEIGHT, COMPACT_HEIGHT = 36, 32
+    WIDEST, NARROWEST = 34, 22  # a page's button: many pages in little room share it
+
+    def __init__(self, reconnect, menu: QMenu, parent=None):
+        """*reconnect*: the session's own Reconnect button, which the one here
+        follows (shown, enabled) and clicks."""
+        super().__init__(parent)
+        self.setObjectName("pageRow")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self._buttons = []
+        self._reconnect_of = reconnect
+        row = QHBoxLayout(self)
+        row.setContentsMargins(6, 0, 6, 0)
+        row.setSpacing(2)
+        pages = QWidget()
+        pages.setObjectName("pageBarGroup")  # (nothing drawn but the buttons)
+        pages.setAccessibleName("Pages")
+        self._list = QHBoxLayout(pages)
+        self._list.setContentsMargins(0, 0, 0, 0)
+        self._list.setSpacing(2)
+        row.addWidget(pages)
+        row.addStretch(1)
+        self.btn_reconnect = self._action(reconnect.icon(), "Reconnect")
+        self.btn_reconnect.setProperty("role", "ok")
+        self.btn_reconnect.clicked.connect(reconnect.click)
+        row.addWidget(self.btn_reconnect)
+        row.addSpacing(2)
+        self.btn_more = self._action(icons.icon("more", "text"), "More")
+        self.btn_more.setToolTip("More: the screen, split pages, reboot, device tools; back to a "
+                                 "tab, close")
+        self.btn_more.setPopupMode(QToolButton.InstantPopup)
+        self.btn_more.setMenu(menu)
+        row.addWidget(self.btn_more)
+        self.set_compact(False)
+        reconnect.installEventFilter(self)
+        self._follow_reconnect()
+
+    def _action(self, glyph, name) -> QToolButton:
+        button = QToolButton()
+        button.setObjectName("actionButton")
+        button.setIcon(glyph)
+        button.setIconSize(QSize(16, 16))
+        button.setText(name)
+        button.setAccessibleName(name)
+        button.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setFocusPolicy(Qt.TabFocus)
+        button.setFixedSize(26, 26)
+        button.setProperty("icons", "true")
+        button.setProperty("round", "13")  # (the stylesheet's radius)
+        return button
+
+    def set_compact(self, compact: bool) -> None:
+        self.setFixedHeight(self.COMPACT_HEIGHT if compact else self.HEIGHT)
+        self._fit()
+
+    def set_pages(self, pages, current=()) -> None:
+        """As :meth:`PageBar.set_pages`."""
+        have = {button.key: button for button in self._buttons}
+        self._buttons = []
+        for at, (key, glyph, name, _tone) in enumerate(pages):
+            button = have.pop(key, None)
+            if button is None:
+                button = PageButton(key)
+                button.setObjectName("pageRowButton")
+                button.setToolButtonStyle(Qt.ToolButtonIconOnly)
+                button.clicked.connect(lambda _=False, k=key: self.page_clicked.emit(k))
+                button.context_menu.connect(
+                    lambda pos, k=key: self.page_context_menu.emit(k, pos))
+                button.installEventFilter(self)
+            button.setIcon(glyph)
+            button.setToolTip(name)
+            button.setAccessibleName(name)
+            button.setChecked(key in current)
+            if self._list.indexOf(button) != at:
+                self._list.insertWidget(at, button)
+            self._buttons.append(button)
+        for button in have.values():
+            self._list.removeWidget(button)
+            button.hide()
+            button.deleteLater()
+        chain = [*self._buttons, self.btn_reconnect, self.btn_more]
+        for before, after in zip(chain, chain[1:]):
+            QWidget.setTabOrder(before, after)
+        self._fit()
+
+    def keys(self):
+        return [b.key for b in self._buttons]
+
+    def button_for(self, key: str):
+        return next((b for b in self._buttons if b.key == key), None)
+
+    def _room(self) -> int:
+        """The width beside the pages: the margins, Reconnect and More."""
+        return 12 + 26 + 2 + 2 + 26 + 8
+
+    def _fit(self) -> None:
+        count = max(1, len(self._buttons))
+        width = (self.width() - self._room()) // count - 2
+        width = max(self.NARROWEST, min(self.WIDEST, width))
+        glyph = 18 if width >= 26 else 16
+        for button in self._buttons:
+            button.setIconSize(QSize(glyph, glyph))
+            button.setFixedSize(width, self.height() - 6)
+
+    def minimumSizeHint(self):  # noqa: N802 (Qt's name)
+        return QSize(self._room() + len(self._buttons) * (self.NARROWEST + 2), self.height())
+
+    def resizeEvent(self, event):  # noqa: N802 (Qt's name)
+        super().resizeEvent(event)
+        self._fit()
+
+    def _follow_reconnect(self) -> None:
+        own = self._reconnect_of
+        self.btn_reconnect.setVisible(not (own.isHidden() and own.testAttribute(
+            Qt.WA_WState_ExplicitShowHide)))
+        self.btn_reconnect.setEnabled(own.isEnabled())
+        self.btn_reconnect.setToolTip(own.toolTip())
+
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt's name)
+        if watched is self._reconnect_of:
+            if event.type() in (QEvent.ShowToParent, QEvent.HideToParent, QEvent.EnabledChange,
+                                QEvent.ToolTipChange):
+                self._follow_reconnect()
+        elif (isinstance(watched, PageButton) and event.type() == QEvent.MouseButtonRelease
+                and event.button() == Qt.MiddleButton):
+            self.page_middle_clicked.emit(watched.key)
+            return True
+        return super().eventFilter(watched, event)
