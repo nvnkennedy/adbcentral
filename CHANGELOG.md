@@ -48,6 +48,8 @@ All notable changes are recorded here. Versions follow
 - **ADB Central's window could vanish without a message**: Python's garbage collector ran on
   worker threads and destroyed Qt timers there, which Windows ends as an access violation. It
   runs on the window's thread only.
+- **Closing ADB Central could end in a crash report of Windows**: Qt's clean-up deleted waiting
+  widgets after PySide6 had gone. Everything is saved first, then the process ends at once.
 - **A scrcpy that stopped answering froze mouse and keyboard**, also in the program that holds
   ADB Central, for as long as it hung. After four seconds without an answer ADB Central ends
   it, keeps its log and says so. A screen that is being recorded gets 15 seconds.

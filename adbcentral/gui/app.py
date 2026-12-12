@@ -559,7 +559,9 @@ def _exit_now(code: int):
             stream.flush()
         except Exception:
             pass
-    os._exit(code)
+    from ..proctree import end_this_process
+
+    end_this_process(code)
 
 
 def _end_unused(app, window, code: int):
