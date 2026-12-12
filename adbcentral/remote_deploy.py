@@ -7,15 +7,21 @@ client. That's why this works where PowerShell's ``Invoke-Command`` / ``Test-WSM
 (which insist on Negotiate/Kerberos) were failing.
 
 On each host it runs (as the admin credential): optionally a pip upgrade to this
-release's wheel, ``adbcentral fetch-tools --adb-only`` when the host has no adb yet,
+release's wheel (sent from here when the host cannot download it),
+``adbcentral fetch-tools --adb-only`` when the host has no adb yet,
 then ``adbcentral serve --startup-task`` — starting the shared adb
 server now and registering a SYSTEM startup task so the host keeps sharing its
 devices headlessly. Prereqs per host: WinRM on (``Enable-PSRemoting -Force``),
-the account a local admin, and Python + adbcentral installed."""
+the account a local admin, and Python installed for all users."""
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
 import os
+import re
+import socket
 import sys
 import subprocess
 import threading
@@ -29,6 +35,9 @@ from .update import current_version, wheel_url
 HOST_TIMEOUT = 120.0
 TOTAL_TIMEOUT = 600.0
 MAX_WORKERS = 4
+# How long a host gets to answer on its WinRM port at all: with WinRM off,
+# Windows drops the connection without a word.
+PORT_TIMEOUT = 5.0
 
 # What the log keeps of one note from a host.  A warning of serve names every
 # path it is about, and says what to do last: at 240 characters the one about
@@ -123,9 +132,62 @@ def _ensure_winrm(say=None) -> bool:
         return False
 
 
-# Runs ON each remote host (via pywinrm run_ps). Starts serve + the SYSTEM
+# How a script reaches the host: on PowerShell's standard input, as plain text.
+# WinRM hands a command line to cmd.exe, which takes 8191 characters, and virus
+# scanners stop long encoded ones.
+_READ_SCRIPT = "powershell -NoProfile -NonInteractive -Command -"
+# The folder on the host (in the account's own TEMP) a wheel is sent to
+_WHEEL_DIR = "adbcentral_deploy"
+_RECEIVE_WHEEL = (
+    "powershell -NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; "
+    f"$d = Join-Path $env:TEMP '{_WHEEL_DIR}'; "
+    "New-Item -ItemType Directory -Force -Path $d | Out-Null; "
+    "$f = [IO.File]::Create((Join-Path $d 'wheel')); "
+    "try { [Console]::OpenStandardInput().CopyTo($f) } finally { $f.Close() }; "
+    "'RECEIVED:' + (Get-Item (Join-Path $d 'wheel')).Length\""
+)
+# Bytes of one Send: in base64 they must fit pywinrm's envelope (150 KB)
+_SEND_SIZE = 96 * 1024
+
+# Where python.org's installers register themselves, on the host
+_PYTHON_KEYS = (
+    r"HKLM:\SOFTWARE\Python\PythonCore",
+    r"HKCU:\SOFTWARE\Python\PythonCore",
+    r"HKLM:\SOFTWARE\WOW6432Node\Python\PythonCore",
+)
+
+# The first Python that really answers: the PATH's, py, then the registered
+# ones.  Windows puts a "python.exe" on every PATH that only prints how to get
+# Python from the Microsoft Store, and the first one found was taken for it.
+_FIND_PYTHON_PS = r"""
+function Find-Python {
+    $ErrorActionPreference='Continue'
+    $all = @(Get-Command python -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Path })
+    $all += @(Get-Command py -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Path })
+    foreach ($key in @(@KEYS@)) {
+        foreach ($version in @(Get-ChildItem $key -ErrorAction SilentlyContinue)) {
+            $folder = (Get-ItemProperty (Join-Path $version.PSPath 'InstallPath') -ErrorAction SilentlyContinue).'(default)'
+            if ($folder) { $all += (Join-Path $folder 'python.exe') }
+        }
+    }
+    foreach ($one in $all) {
+        try { $said = (& $one -c "import sys; print('PY', sys.version_info >= (3, 8))" 2>$null | Out-String) } catch { $said = '' }
+        if ($said -match 'PY True') { return $one }
+    }
+}
+"""
+
+
+def _find_python_ps() -> str:
+    """The PowerShell function that finds Python on a host."""
+    return _FIND_PYTHON_PS.replace("@KEYS@", ",".join(f"'{key}'" for key in _PYTHON_KEYS))
+
+
+# Runs ON each remote host (see _run_ps). Starts serve + the SYSTEM
 # startup task, printing 'STATUS:…' on success, 'WARNING:…' for a non-fatal
-# problem, 'INFO:…' for something worth knowing, or 'ERROR:…' on failure.
+# problem, 'INFO:…' for something worth knowing, 'ERROR:…' on failure, or
+# 'NEED:<version there>|<why>' when pip could not get the wheel: the deploying
+# PC then sends its own and runs this again.
 #
 # Native commands run with $ErrorActionPreference='Continue': under 'Stop',
 # Windows PowerShell 5.1 turns ANY stderr line of a redirected (2>&1) native
@@ -144,52 +206,151 @@ def _ensure_winrm(say=None) -> bool:
 # status line has no room for it.
 _DEPLOY_PS = r"""
 $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
-function Join-Output($lines) {{ (($lines | ForEach-Object {{ "$_" }}) -join ' ') -replace '\s+',' ' }}
-try {{
-    $py = (Get-Command python -ErrorAction SilentlyContinue).Source
-    if (-not $py) {{ $py = (Get-Command py -ErrorAction SilentlyContinue).Source }}
-    if (-not $py) {{
-        'ERROR:Python not found on the host (install Python and ADB Central there)'
-    }} else {{
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+$env:PYTHONIOENCODING='utf-8'
+function Join-Output($lines) { (($lines | ForEach-Object { "$_" }) -join ' ') -replace '\s+',' ' }
+@FIND@
+try {
+    $py = Find-Python
+    if (-not $py) {
+        $other = @(Get-ChildItem "$env:SystemDrive\Users\*\AppData\Local\Programs\Python\Python3*\python.exe" -ErrorAction SilentlyContinue)
+        if ($other) {
+            'ERROR:Python is there only for another account (' + $other[0].FullName + '). Install it on that PC for all users, then deploy again'
+        } else {
+            'ERROR:Python not found on the host. Install it there for all users (python.org), then deploy again'
+        }
+    } else {
         $ErrorActionPreference='Continue'
-        if ('{upd}' -eq '1') {{
+        $have = "$(& $py -c "import importlib.metadata as m; print(m.version('adbcentral'))" 2>$null | Select-Object -First 1)".Trim()
+        $serve = $true
+        $why = ''
+        if ('@UPD@' -eq '1') {
             $want = $null
-            if ('{wheel}' -match 'adbcentral-([0-9][0-9A-Za-z.]*)-py3') {{ $want = $Matches[1] }}
-            $have = & $py -c "import importlib.metadata as m; print(m.version('adbcentral'))" 2>$null | Select-Object -First 1
+            if ('@WHEEL@' -match 'adbcentral-([0-9][0-9A-Za-z.]*)-py3') { $want = $Matches[1] }
             $current = $false
-            try {{ $current = [bool]($want -and $have -and ([version]"$have".Trim() -ge [version]$want)) }} catch {{ $current = $false }}
-            if ($current) {{
-                'INFO:ADB Central ' + "$have".Trim() + ' is there already (this PC has ' + $want + '): left as it is'
-            }} else {{
-                $pipOut = & $py -m pip install -U --quiet --disable-pip-version-check '{wheel}' 2>&1
-                if ($LASTEXITCODE -ne 0) {{
-                    'WARNING:pip upgrade of adbcentral failed (exit ' + $LASTEXITCODE + '): ' + (Join-Output $pipOut)
-                }}
-            }}
-        }}
-        & $py -c "import sys; from adbcentral import tools, toolsdl; d = tools.diagnose(); sys.exit(3 if toolsdl.auto_fetch_enabled() and not d.get('adb_path') and not d.get('adb_error') else 0)" 2>&1 | Out-Null
-        if ($LASTEXITCODE -eq 3) {{
-            $fetchOut = & $py -m adbcentral fetch-tools --adb-only 2>&1
-            if ($LASTEXITCODE -eq 0) {{
-                'INFO:the host had no adb: downloaded platform-tools for this account'
-            }} else {{
-                'WARNING:the host has no adb and it could not be downloaded (exit ' + $LASTEXITCODE + '): ' + (Join-Output $fetchOut)
-            }}
-        }}
-        $out = & $py -m adbcentral serve --port {port} --startup-task 2>&1
-        $code = $LASTEXITCODE
-        $ErrorActionPreference='Stop'
-        foreach ($line in $out) {{
-            if ("$line" -match '\[WARNING\] (?:adbcentral[\w.]*: )?(.+)') {{ 'WARNING:' + $Matches[1] }}
-        }}
-        if ($code -ne 0) {{
-            'ERROR:adbcentral serve exited with code ' + $code + ': ' + (Join-Output $out)
-        }} else {{
-            'STATUS:' + (Join-Output $out).Trim()
-        }}
-    }}
-}} catch {{ 'ERROR:' + $_.Exception.Message }}
+            try { $current = [bool]($want -and $have -and ([version]$have -ge [version]$want)) } catch { $current = $false }
+            if ($current) {
+                'INFO:ADB Central ' + $have + ' is there already (this PC has ' + $want + '): left as it is'
+            } elseif ('@SENT@') {
+                $folder = Join-Path $env:TEMP '@DIR@'
+                $file = Join-Path $folder ('adbcentral-' + $want + '-py3-none-any.whl')
+                Move-Item -LiteralPath (Join-Path $folder 'wheel') -Destination $file -Force
+                if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '@SENT@') {
+                    $why = 'it arrived damaged'
+                } else {
+                    $pipOut = & $py -m pip install -U --no-index --no-deps --quiet --disable-pip-version-check $file 2>&1
+                    if ($LASTEXITCODE -ne 0) { $why = 'pip exit ' + $LASTEXITCODE + ': ' + (Join-Output $pipOut) }
+                }
+                Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+                if ($why) { 'WARNING:ADB Central could not be installed from the copy sent there (' + $why + ')' }
+            } else {
+                $pipOut = & $py -m pip install -U --quiet --disable-pip-version-check --retries 1 --timeout 15 '@WHEEL@' 2>&1
+                if ($LASTEXITCODE -ne 0) {
+                    'NEED:' + $have + '|' + (Join-Output $pipOut)
+                    $serve = $false
+                }
+            }
+        }
+        if ($serve -and -not $have) {
+            $have = "$(& $py -c "import importlib.metadata as m; print(m.version('adbcentral'))" 2>$null | Select-Object -First 1)".Trim()
+            if (-not $have) {
+                'ERROR:ADB Central is not on that PC. Install it there once (pip install adbcentral), or deploy with the update on'
+                $serve = $false
+            }
+        }
+        if ($serve) {
+            & $py -c "import sys; from adbcentral import tools, toolsdl; d = tools.diagnose(); sys.exit(3 if toolsdl.auto_fetch_enabled() and not d.get('adb_path') and not d.get('adb_error') else 0)" 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 3) {
+                $fetchOut = & $py -m adbcentral fetch-tools --adb-only 2>&1
+                if ($LASTEXITCODE -eq 0) {
+                    'INFO:the host had no adb: downloaded platform-tools for this account'
+                } else {
+                    'WARNING:the host has no adb and it could not be downloaded (exit ' + $LASTEXITCODE + '): ' + (Join-Output $fetchOut)
+                }
+            }
+            $out = & $py -m adbcentral serve --port @PORT@ --startup-task 2>&1
+            $code = $LASTEXITCODE
+            $ErrorActionPreference='Stop'
+            foreach ($line in $out) {
+                if ("$line" -match '\[WARNING\] (?:adbcentral[\w.]*: )?(.+)') { 'WARNING:' + $Matches[1] }
+            }
+            if ($code -ne 0) {
+                'ERROR:adbcentral serve exited with code ' + $code + ': ' + (Join-Output $out)
+            } else {
+                'STATUS:' + (Join-Output $out).Trim()
+            }
+        }
+    }
+} catch { 'ERROR:' + $_.Exception.Message }
 """
+
+
+def _deploy_script(*, update, port, wheel, sent="") -> str:
+    """The script for one host.  *sent*: the SHA-256 of a wheel that was sent
+    there (see _send_wheel), installed instead of downloading *wheel*."""
+    script = _DEPLOY_PS.replace("@FIND@", _find_python_ps())
+    for mark, value in (("@UPD@", "1" if update else "0"), ("@PORT@", str(port)),
+                        ("@WHEEL@", wheel.replace("'", "''")), ("@SENT@", sent),
+                        ("@DIR@", _WHEEL_DIR)):
+        script = script.replace(mark, value)
+    return script
+
+
+_wheel_lock = threading.Lock()
+_wheel_made = {}
+
+
+def _own_wheel(version: str) -> bytes:
+    """The wheel of *version*, for a host that cannot download it: packed from
+    the copy installed here, or downloaded here when this is none (the Windows
+    app, a source checkout)."""
+    with _wheel_lock:  # (several hosts ask at once)
+        if version not in _wheel_made:
+            _wheel_made[version] = _packed_wheel(version) or _download_wheel(version)
+        return _wheel_made[version]
+
+
+def _download_wheel(version: str) -> bytes:
+    import urllib.request
+
+    request = urllib.request.Request(wheel_url(version), headers={"User-Agent": "adbcentral"})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return answer.read()
+
+
+def _packed_wheel(version: str) -> bytes | None:
+    """The installed package of *version* as the wheel it came from, or None
+    when this is not one (or not whole)."""
+    import zipfile
+    from importlib import metadata
+
+    try:
+        dist = metadata.distribution("adbcentral")
+        if dist.version != version or not dist.files:
+            return None
+        rows, packed = [], io.BytesIO()
+        info = None
+        with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as wheel:
+            for path in dist.files:
+                name = path.as_posix()
+                top = path.parts[0]
+                if top.endswith(".dist-info"):
+                    info = top
+                    if path.name in ("RECORD", "INSTALLER", "REQUESTED", "direct_url.json"):
+                        continue  # (pip's own notes about this copy)
+                elif top != "adbcentral" or "__pycache__" in path.parts:
+                    continue
+                data = dist.locate_file(path).read_bytes()
+                wheel.writestr(name, data)
+                digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+                rows.append(f"{name},sha256={digest.decode('ascii')},{len(data)}\n")
+            if info is None or not any(row.startswith("adbcentral/") for row in rows):
+                return None
+            rows.append(f"{info}/RECORD,,\n")
+            wheel.writestr(f"{info}/RECORD", "".join(rows))
+        return packed.getvalue()
+    except (OSError, metadata.PackageNotFoundError):
+        return None
 
 
 def _session(
@@ -231,6 +392,57 @@ def _session(
     )
 
 
+def _run_on(session, command, pieces) -> tuple:
+    """Run *command* on the host with the byte strings *pieces* as its standard
+    input: ``(stdout, stderr, exit code)``."""
+    protocol = session.protocol
+    shell = protocol.open_shell()
+    try:
+        running = protocol.run_command(shell, command, console_mode_stdin=False)
+        try:
+            pieces = list(pieces) or [b""]
+            for n, piece in enumerate(pieces, 1):  # the last one closes the input
+                protocol.send_command_input(shell, running, piece, end=n == len(pieces))
+            return protocol.get_command_output(shell, running)
+        finally:
+            try:
+                protocol.cleanup_command(shell, running)
+            except Exception:
+                pass
+    finally:
+        try:
+            protocol.close_shell(shell)
+        except Exception:
+            pass
+
+
+def _send_wheel(session, data: bytes) -> None:
+    """Put *data* in the wheel folder on the host; OSError when it did not
+    arrive whole."""
+    pieces = [data[n:n + _SEND_SIZE] for n in range(0, len(data), _SEND_SIZE)]
+    out, err, _code = _run_on(session, _RECEIVE_WHEEL, pieces)
+    if f"RECEIVED:{len(data)}".encode("ascii") not in (out or b"").split():
+        said = " ".join((err or out or b"").decode("utf-8", "replace").split())
+        raise OSError(said[:_NOTE_MAX] or "that PC gave no answer")
+
+
+def _no_answer(host, port) -> str:
+    """Why nothing answers on the WinRM port of *host*, said within
+    :data:`PORT_TIMEOUT`; "" when something does."""
+    try:
+        socket.create_connection((host.strip("[]"), int(port)), timeout=PORT_TIMEOUT).close()
+        return ""
+    except socket.gaierror:
+        return "there is no PC with that name on this network (check the spelling, or use its IP address)"
+    except OSError:
+        return (
+            f"WinRM does not answer there (port {port}): the PC is off or not reachable, or WinRM "
+            "is not turned on. Connect to it once with Remote Desktop and run in PowerShell as "
+            "administrator: Enable-PSRemoting -Force. Or share its devices from there without "
+            "WinRM: pip install adbcentral, then adbcentral serve --startup-task"
+        )
+
+
 def _run_ps(host, login, password, script, *, winrm_port, use_ssl=False, host_timeout=None,
             strip=True):
     """Run PowerShell *script* on *host* over WinRM: ``(status, stdout,
@@ -244,12 +456,18 @@ def _run_ps(host, login, password, script, *, winrm_port, use_ssl=False, host_ti
         use_ssl=use_ssl,
         host_timeout=host_timeout,
     )
-    r = session.run_ps(script)
-    out = (r.std_out or b"").decode("utf-8", "replace")
-    err = (r.std_err or b"").decode("utf-8", "replace")
+    # The blank line ends the last block: without it PowerShell runs nothing,
+    # and says nothing.
+    out, err, code = _run_on(session, _READ_SCRIPT, [(script.strip() + "\n\n").encode("ascii")])
+    out = (out or b"").decode("utf-8", "replace")
+    err = (err or b"").decode("utf-8", "replace")
     if strip:
         out, err = out.strip(), err.strip()
-    return r.status_code, out, err
+    return code, out, err
+
+
+# What serve's status says of a network its firewall rules leave out
+_PUBLIC_RE = re.compile(r"this PC (is on .+?, a Public network: .+? to connect)")
 
 
 def _deploy_one(
@@ -262,6 +480,10 @@ def _deploy_one(
     the caller's *on_status* callback."""
     lines = [f"[INFO] {host}: connecting over WinRM (NTLM) as {username}…"]
     try:
+        off = _no_answer(host, winrm_port)
+        if off:
+            lines.append(f"[ERROR] {host}: {off}")
+            return False, lines
         if test_only:
             code, out, err = _run_ps(
                 host,
@@ -279,18 +501,36 @@ def _deploy_one(
             lines.append(f"[ERROR] {host}: connected but check failed: {(err or out)[:200]}")
             return False, lines
 
-        script = _DEPLOY_PS.format(
-            upd="1" if update else "0", port=port, wheel=wheel_url(current_version())
-        )
-        code, out, err = _run_ps(
-            host,
-            username,
-            password,
-            script,
-            winrm_port=winrm_port,
-            use_ssl=use_ssl,
-            host_timeout=host_timeout,
-        )
+        version = current_version()
+        target = dict(winrm_port=winrm_port, use_ssl=use_ssl, host_timeout=host_timeout)
+
+        def run(**how):
+            script = _deploy_script(port=port, wheel=wheel_url(version), **how)
+            return _run_ps(host, username, password, script, **target)
+
+        code, out, err = run(update=update)
+        need = next((line for line in out.splitlines() if line.startswith("NEED:")), None)
+        if need is not None:
+            # The host cannot download ADB Central: it gets this PC's copy.
+            there, _, why = need[len("NEED:"):].partition("|")
+            try:
+                data = _own_wheel(version)
+                _send_wheel(_session(host, username, password, **target), data)
+            except Exception as exc:
+                if not there:
+                    lines.append(
+                        f"[ERROR] {host}: ADB Central is not on that PC and could not be "
+                        f"downloaded there ({why.strip()[:300]}) or sent from here ({exc}). "
+                        "Install it there once: pip install adbcentral. Then deploy again.")
+                    return False, lines
+                lines.append(
+                    f"[WARNING] {host}: ADB Central {there} there could not be updated "
+                    f"({why.strip()[:300]}; sending it from here: {exc}). It goes on with {there}.")
+                code, out, err = run(update=False)
+            else:
+                lines.append(f"[INFO] {host}: that PC could not download ADB Central {version}: "
+                             f"sent from this PC ({len(data) / 1e6:.0f} MB)")
+                code, out, err = run(update=True, sent=hashlib.sha256(data).hexdigest().upper())
         said = out.splitlines()
         for line in said:
             for level in ("WARNING", "INFO"):
@@ -310,6 +550,9 @@ def _deploy_one(
                 ),
                 "ok",
             )
+            public = _PUBLIC_RE.search(detail)
+            if public:  # (the status line has no room for it)
+                lines.append(f"[WARNING] {host}: that PC {public.group(1)}")
             lines.append(f"[OK] {host}: serve started — {detail[:220]}")
             return True, lines
         emsg = next(
@@ -469,4 +712,5 @@ def deploy_serve(
                     "unknown (serve may still be set up there)")
         if skipped:
             say(f"[WARNING] Skipped {len(skipped)} host(s) — {budget}: {', '.join(skipped)}")
+    _wheel_made.clear()  # (some 40 MB)
     return rc

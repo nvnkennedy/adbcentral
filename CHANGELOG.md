@@ -70,6 +70,13 @@ All notable changes are recorded here. Versions follow
   ADB Central waited for a hung ADB Central or scrcpy, and ADB Central's own window waited for a
   hung scrcpy. With a 4 s hang it was 3 s and is 0.03 s. EMBEDDING.md names the cases
   that still wait and the switches.
+- **Deploy serve to remote machines works on more PCs**: it takes the first Python that
+  answers, where the Microsoft Store's stand-in for `python` was taken for one. A PC
+  without internet access gets ADB Central from yours, over the same WinRM connection. The
+  script no longer travels on a command line, which has a length limit and which virus
+  scanners stop when it is long and encoded. WinRM that is off is reported within five
+  seconds, with what to do, and a target on a network Windows calls Public gets a warning of
+  its own in the log.
 - **Stop in the PC terminal could run the rest of a PowerShell line**: on a busy PC the Ctrl+C
   took longer than the 1.5 seconds Stop waited, so Stop ended only the running program and
   `ping x; del y` went on to `del y`. Nothing is ended before the Ctrl+C has been sent. If it

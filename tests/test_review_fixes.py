@@ -6,7 +6,6 @@ refresh did not report; the zoom bars settle; the screen follows a turned
 device; Try again follows the Options; wireless discovery survives any name.
 No device, adb, winget or network is used.
 """
-import base64
 import os
 import shutil
 import subprocess
@@ -81,6 +80,7 @@ def test_a_helper_holding_winget_s_output_does_not_hold_the_call():
 
 # ---- a remote deploy ------------------------------------------------------------
 def _deployed(monkeypatch, out):
+    monkeypatch.setattr(rd, "_no_answer", lambda *a, **k: "")
     monkeypatch.setattr(rd, "_run_ps", lambda *a, **k: (0, out, ""))
     return rd._deploy_one("lab-pc", "LAB\\admin", "pw", update=True, port=5037,
                           test_only=False, winrm_port=5985, use_ssl=False, host_timeout=60)
@@ -99,20 +99,14 @@ def test_the_script_s_own_error_still_fails(monkeypatch):
     assert not ok and lines[-1] == "[ERROR] lab-pc: adbcentral serve exited with code 1: no adb"
 
 
-def _script(update_flag="1"):
-    return rd._DEPLOY_PS.format(upd=update_flag, port=5037, wheel=update.wheel_url("6.1.0"))
+def _script():
+    return rd._deploy_script(update=True, port=5037, wheel=update.wheel_url("6.1.0"))
 
 
 def test_a_host_with_this_version_or_newer_is_left_alone():
     script = _script()
-    assert "[version]\"$have\".Trim() -ge [version]$want" in script
-    assert script.index("-ge [version]$want") < script.index("pip install -U")
-
-
-def test_the_deploy_script_fits_a_windows_command_line():
-    """pywinrm runs it as ``powershell -encodedcommand <base64 of UTF-16>``."""
-    encoded = base64.b64encode(_script().encode("utf-16-le"))
-    assert len(encoded) + len("powershell -encodedcommand ") < 8000
+    assert "[version]$have -ge [version]$want" in script
+    assert script.index("-ge [version]$want") < script.index("-m pip install")
 
 
 @pytest.mark.skipif(not shutil.which("powershell"), reason="needs Windows PowerShell")

@@ -884,8 +884,11 @@ deploy_serve(["lab-pc-01", "lab-pc-02"], "DOMAIN\\user", "password",
 ```
 
 > Each target needs WinRM enabled (`Enable-PSRemoting -Force` once), your account a
-> local admin, and Python installed there; the deploy installs or updates ADB Central
-> there with pip (unless `--no-update`). adb is downloaded there when the host has none.
+> local admin, and Python installed there for all users; the deploy installs or updates
+> ADB Central there with pip (unless `--no-update`). A target without internet access gets
+> the copy of your PC, sent over the same WinRM connection (about 40 MB). adb is downloaded
+> there when the host has none; where it cannot be, install platform-tools there. The log
+> says so when the target is on a network Windows calls Public, where nobody can connect.
 
 ## Keep things up to date
 

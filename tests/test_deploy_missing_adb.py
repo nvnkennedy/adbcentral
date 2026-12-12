@@ -8,7 +8,6 @@ not find 'adb'" and the deploy failed until someone logged in there and ran
 The script runs here in a local PowerShell against a stand-in for the host's
 ``python``: no WinRM, no adbcentral on the "host", no download.
 """
-import base64
 import logging
 import os
 import re
@@ -29,18 +28,30 @@ _PYTHON = textwrap.dedent(r'''
 
     here = os.path.dirname(os.path.abspath(__file__))
     args = sys.argv[1:]
+    if args[:1] == ["-c"] and "version_info" in args[1]:  # a Python that answers
+        print("PY True")
+        sys.exit(0)
     has_adb = os.path.exists(os.path.join(here, "adb"))
     with open(os.path.join(here, "calls.log"), "a") as log:
         log.write(" ".join(a if len(a) < 40 else "<code>" for a in args) + "\n")
     if args[:1] == ["-c"] and "importlib.metadata" in args[1]:  # which adbcentral is here?
         version = os.path.join(here, "version")
-        if os.path.exists(version):
-            print(open(version).read().strip())
+        if os.path.exists(os.path.join(here, "no-adbcentral")):
+            sys.exit(1)
+        print(open(version).read().strip() if os.path.exists(version) else "0.9")
         sys.exit(0)
     if args[:1] == ["-c"]:  # "does this host lack adb?" is exit code 3
         no_fetch = os.path.exists(os.path.join(here, "no-auto-fetch"))
         sys.exit(0 if has_adb or no_fetch else 3)
     if args[:3] == ["-m", "pip", "install"]:
+        if "://" in args[-1] and os.path.exists(os.path.join(here, "offline")):
+            sys.stderr.write("ERROR: Could not install packages due to an OSError: getaddrinfo failed\n")
+            sys.exit(1)
+        if os.path.exists(os.path.join(here, "no-adbcentral")):
+            os.remove(os.path.join(here, "no-adbcentral"))
+        if "://" not in args[-1]:
+            with open(args[-1], "rb") as given, open(os.path.join(here, "installed"), "wb") as fh:
+                fh.write(given.read())
         sys.exit(0)
     if args[:3] == ["-m", "adbcentral", "fetch-tools"]:
         if os.path.exists(os.path.join(here, "offline")):
@@ -54,6 +65,12 @@ _PYTHON = textwrap.dedent(r'''
             sys.stderr.write("ERROR: Could not find 'adb' (Android Platform-Tools).\n")
             sys.exit(3)
         print("shared adb server is listening on 0.0.0.0:5037 (0 device(s) attached here)")
+        if os.path.exists(os.path.join(here, "public")):
+            sys.stdout.buffer.write("firewall: opened TCP 5037, 27183-27283 on Domain and Private "
+                  "networks; this PC is on 'Labor M\u00fcnchen', a Public network: make it Private in "
+                  "Windows Settings \u2192 Network & internet for other PCs there to connect. The adb "
+                  "server has no password: share it on trusted networks only.\r\n".encode("utf-8"))
+            sys.stdout.flush()
         if os.path.exists(os.path.join(here, "user-python")):
             sys.stderr.write("2026-10-03 22:10:05,123 [WARNING] adbcentral.devices: the startup "
                              "task runs as SYSTEM what accounts without administrator rights "
@@ -81,16 +98,20 @@ def host(tmp_path, monkeypatch):
     powershell = os.path.join(system, "WindowsPowerShell", "v1.0")
     monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path), system, powershell]))
 
-    def run_ps(host, login, password, script, **kw):
-        # as pywinrm's run_ps starts it on the host
-        encoded = base64.b64encode(script.encode("utf_16_le")).decode("ascii")
-        done = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-            capture_output=True, timeout=120, cwd=str(tmp_path))
-        return (done.returncode, done.stdout.decode("utf-8", "replace").strip(),
-                done.stderr.decode("utf-8", "replace").strip())
+    monkeypatch.setenv("TEMP", str(tmp_path))
 
-    monkeypatch.setattr(rd, "_run_ps", run_ps)
+    def run(session, command, pieces):  # as WinRM starts it on the host
+        assert len(command) < 1000
+        done = subprocess.run(command, shell=True, input=b"".join(pieces), capture_output=True,
+                              timeout=120, cwd=str(tmp_path))
+        return done.stdout, done.stderr, done.returncode
+
+    monkeypatch.setattr(rd, "_session", lambda *a, **k: None)
+    monkeypatch.setattr(rd, "_run_on", run)
+    monkeypatch.setattr(rd, "_no_answer", lambda *a, **k: "")
+    # never this PC's own Python: the script would set this PC up for real
+    monkeypatch.setattr(rd, "_PYTHON_KEYS", ())
+    monkeypatch.setattr(rd, "_own_wheel", lambda version: b"the wheel \x00\x1a\r\n" * 9000)
 
     def deploy(update=False):
         return rd._deploy_one("lab-pc", "LAB\\admin", "pw", update=update, port=5037,
@@ -111,7 +132,7 @@ def test_a_host_without_adb_gets_one_before_serve(host):
     folder, deploy = host
     ok, lines = deploy()
     assert ok, lines
-    assert _calls(folder) == ["-c <code>", "-m adbcentral fetch-tools --adb-only",
+    assert _calls(folder) == ["-c <code>", "-c <code>", "-m adbcentral fetch-tools --adb-only",
                               "-m adbcentral serve --port 5037 --startup-task"]
     assert any(line.startswith("[INFO] lab-pc: ") and "downloaded" in line for line in lines)
     assert lines[-1].startswith("[OK] lab-pc: serve started")
@@ -123,8 +144,9 @@ def test_a_host_with_adb_downloads_nothing(host):
     (folder / "adb").write_text("")
     ok, lines = deploy(update=True)
     assert ok, lines
-    assert _calls(folder) == ["-c <code>",  # which adbcentral the host has: none it can say
-                              "-m pip install -U --quiet --disable-pip-version-check <code>",
+    assert _calls(folder) == ["-c <code>",  # which adbcentral the host has
+                              "-m pip install -U --quiet --disable-pip-version-check "
+                              "--retries 1 --timeout 15 <code>",
                               "-c <code>", "-m adbcentral serve --port 5037 --startup-task"]
     assert not any("downloaded" in line for line in lines)
 
@@ -180,7 +202,7 @@ def test_what_serve_warns_about_reaches_the_deploy_log(host):
 
 
 def test_the_script_asks_before_it_downloads_and_only_for_adb():
-    script = rd._DEPLOY_PS.format(upd="0", port=5037, wheel="x")
+    script = rd._deploy_script(update=False, port=5037, wheel="x")
     check, fetch, serve = (script.index(text) for text in (
         "tools.diagnose()", "fetch-tools --adb-only", "serve --port 5037 --startup-task"))
     assert check < fetch < serve
@@ -207,6 +229,7 @@ def test_what_the_script_did_about_adb_is_passed_on(monkeypatch):
     out = ("INFO:the host had no adb: downloaded platform-tools\r\n"
            "STATUS:shared adb server is listening on 0.0.0.0:5037")
     monkeypatch.setattr(rd, "_run_ps", lambda *a, **k: (0, out, ""))
+    monkeypatch.setattr(rd, "_no_answer", lambda *a, **k: "")
     ok, lines = rd._deploy_one("lab-pc", "LAB\\admin", "pw", update=False, port=5037,
                                test_only=False, winrm_port=5985, use_ssl=False, host_timeout=60)
     assert ok
@@ -242,6 +265,7 @@ def test_a_long_warning_of_serve_reaches_the_deploy_log_whole(monkeypatch, warni
     out = (f"WARNING:{warning_about_python}\r\n"
            "STATUS:shared adb server is listening on 0.0.0.0:5037")
     monkeypatch.setattr(rd, "_run_ps", lambda *a, **k: (0, out, ""))
+    monkeypatch.setattr(rd, "_no_answer", lambda *a, **k: "")
     ok, lines = rd._deploy_one("lab-pc", "LAB\\admin", "pw", update=False, port=5037,
                                test_only=False, winrm_port=5985, use_ssl=False, host_timeout=60)
     assert ok and f"[WARNING] lab-pc: {warning_about_python}" in lines

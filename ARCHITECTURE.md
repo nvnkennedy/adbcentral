@@ -282,7 +282,12 @@ long past its timeout. At the timeout scrcpy's whole process tree is ended
 - **`remote_deploy.deploy_serve()`** does the above on *remote* Windows hosts
   **from your machine**, over WinRM. It uses **pywinrm with NTLM transport** —
   explicit `DOMAIN\user` credentials over plain WinRM, no Kerberos/TrustedHosts
-  setup needed — then runs `adbcentral serve --startup-task` on each host. `serve`
+  setup needed — then runs `adbcentral serve --startup-task` on each host. The script
+  goes to PowerShell's standard input (`_run_on`): a command line takes 8191 characters,
+  and virus scanners stop long encoded ones. It takes the first Python that answers (not
+  the Microsoft Store's stand-in), and when pip cannot download the wheel there it says
+  `NEED:`; the wheel is then packed from the copy installed here (`_own_wheel`), sent over
+  the same connection, checked by its SHA-256 and installed. `serve`
   itself never downloads adb (its startup task runs as SYSTEM, where a download
   would be a second adb), so the script first asks the host's ADB Central whether
   it finds one and runs `adbcentral fetch-tools --adb-only` when it finds none,

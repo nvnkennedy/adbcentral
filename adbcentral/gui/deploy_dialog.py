@@ -104,7 +104,7 @@ class DeployDialog(QDialog):
         hosts_row.setContentsMargins(0, 0, 0, 0)
         hosts_row.setSpacing(8)
         self.hosts = QPlainTextEdit()
-        self.hosts.setPlaceholderText("one per line  ·  e.g.  in-daimlerlab19")
+        self.hosts.setPlaceholderText("one per line  ·  e.g.  lab-pc-01")
         self.hosts.setFixedHeight(64)
         # Only the hosts of the last deploy.  The box used to start with every
         # remote adb server ever opened from Connect, so one click on Deploy
@@ -127,7 +127,7 @@ class DeployDialog(QDialog):
 
         grid.addWidget(self._lbl("Admin user"), 1, 0, Qt.AlignRight | Qt.AlignVCenter)
         self.user = QLineEdit(settings_mod.get("deploy_user") or "")
-        self.user.setPlaceholderText(r"DOMAIN\user   (e.g.  EU\nkennedy)")
+        self.user.setPlaceholderText(r"DOMAIN\user")
         grid.addWidget(self.user, 1, 1)
 
         grid.addWidget(self._lbl("Password"), 2, 0, Qt.AlignRight | Qt.AlignVCenter)
@@ -191,7 +191,7 @@ class DeployDialog(QDialog):
         need = QLabel(
             "ⓘ Each host needs <b>WinRM</b> on (run "
             "<code>Enable-PSRemoting -Force</code> there once) and "
-            "Python + adbcentral installed."
+            "Python installed for all users."
         )
         need.setWordWrap(True)
         need.setObjectName("mutedHint")

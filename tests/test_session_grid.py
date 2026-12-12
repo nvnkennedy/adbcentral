@@ -181,7 +181,11 @@ def test_nothing_in_a_session_starts_again_or_is_lost(window, monkeypatch):
         tab.show_subtab("logcat")
         tab.show_subtab("files")
         tab.show_subtab("shell")
-    _wait(80)
+    for _ in range(100):  # (what each terminal says by itself is there)
+        _wait(50)
+        if all("could not open" in tab.shell.android_widget.term.toPlainText()
+               for tab in (a, b, c)):
+            break
     b.open_files_tab("/data")
     for tab in (a, b, c):
         tab.shell.android_widget._started = True  # (its shell is open)

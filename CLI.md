@@ -1602,9 +1602,10 @@ adbcentral serve --stop
 ### `adbcentral deploy-serve`
 Set up `adbcentral serve` on remote Windows PCs from your machine, over WinRM
 (NTLM). Needs `pip install "adbcentral[winrm]"`; each target needs WinRM enabled
-(`Enable-PSRemoting -Force`) and an admin account. A target that has Python
-and ADB Central but no adb gets adb downloaded first, and what `serve` warns about
-there is passed on.
+(`Enable-PSRemoting -Force`), Python installed for all users and an admin account. A
+target that cannot download ADB Central gets the copy of your PC over the same connection.
+A target without adb gets it downloaded first, and what `serve` warns about there is
+passed on. A target whose WinRM port does not answer is reported after five seconds.
 
 | Option | Meaning |
 |---|---|

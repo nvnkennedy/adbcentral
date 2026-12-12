@@ -499,9 +499,9 @@ def test_no_control_skips_control_only_flags():
 # remote deploy script judges native commands by exit code
 # --------------------------------------------------------------------------- #
 def test_deploy_script_checks_native_exit_codes():
-    from adbcentral.remote_deploy import _DEPLOY_PS
+    from adbcentral.remote_deploy import _deploy_script
 
-    script = _DEPLOY_PS.format(upd="1", port=5037, wheel="x")
+    script = _deploy_script(update=True, port=5037, wheel="x")
     assert "$ErrorActionPreference='Continue'" in script
     assert "$LASTEXITCODE" in script and "--port 5037" in script
 

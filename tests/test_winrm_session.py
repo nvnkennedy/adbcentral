@@ -42,13 +42,28 @@ def replies(monkeypatch):
     """Every WinRM session answers with padded output."""
     ran = []
 
-    class Session:
-        def run_ps(self, script):
-            ran.append(script)
-            return types.SimpleNamespace(status_code=0, std_out=b"  FFMPEG:C:\\ff.exe\r\n\r\n",
-                                         std_err=b" warning \n")
+    class Protocol:
+        def open_shell(self):
+            return "shell"
 
-    monkeypatch.setattr(remote_deploy, "_session", lambda *a, **k: Session())
+        def run_command(self, shell, command, *, console_mode_stdin=True):
+            ran.append((command, console_mode_stdin))
+            return "command"
+
+        def send_command_input(self, shell, command, data, end=False):
+            ran.append((data, end))
+
+        def get_command_output(self, shell, command):
+            return b"  FFMPEG:C:\\ff.exe\r\n\r\n", b" warning \n", 0
+
+        def cleanup_command(self, shell, command):
+            ran.append("cleaned up")
+
+        def close_shell(self, shell):
+            ran.append("closed")
+
+    session = types.SimpleNamespace(protocol=Protocol())
+    monkeypatch.setattr(remote_deploy, "_session", lambda *a, **k: session)
     return ran
 
 
@@ -60,5 +75,10 @@ def test_the_deploy_strips_what_the_remote_printed(replies):
 def test_output_read_line_by_line_is_kept_as_printed(replies):
     code, out, err = remote_deploy._run_ps("pc", "u", "p", "Get-Command ffmpeg",
                                            winrm_port=5985, strip=False)
-    assert replies == ["Get-Command ffmpeg"]
+    # the script goes to standard input: a command line has room for 8191
+    # characters, and encoded ones are stopped by virus scanners
+    command, sent = replies[0], replies[1]
+    assert command == ("powershell -NoProfile -NonInteractive -Command -", False)
+    assert sent == (b"Get-Command ffmpeg\n\n", True)
+    assert replies[2:] == ["cleaned up", "closed"]
     assert (code, out, err) == (0, "  FFMPEG:C:\\ff.exe\r\n\r\n", " warning \n")
