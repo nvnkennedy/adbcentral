@@ -17,11 +17,11 @@
 
 ---
 
-> **New in 1.3.0:** a hung scrcpy is closed after a few seconds, a dead adb server is started
-> again, and a cause of sudden exits is gone; File Transfer comes back by itself after
-> `adb root` or a reboot; the Android terminal starts without stray lines; a limit for screens
-> running at once; terminals at 11 pt; and a program that holds ADB Central can pause it while
-> it updates adb or scrcpy.
+> **New in 1.3.0:** up to four **sessions side by side** on a big screen, **pinned sessions**
+> beside the start page, pages and actions apart in every device tab, and quick commands above
+> the terminal. A hung scrcpy is closed after a few seconds, a dead adb server is started again,
+> several causes of sudden exits are gone, and File Transfer comes back by itself after
+> `adb root` or a reboot.
 
 > **ADB Central is the successor of TurboADB.** Version 1.1.0 brings **Screens** (every
 > connected device's screen side by side), **split view across devices**, **another

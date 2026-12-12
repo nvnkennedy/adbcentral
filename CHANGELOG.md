@@ -7,6 +7,17 @@ All notable changes are recorded here. Versions follow
 
 ### Added
 
+- **Sessions side by side on a big screen**: right-click a device tab, Show side by side. Up to
+  four sessions share the Pinned tab, each with its own pages; one can fill the tab, and Ctrl+1
+  to Ctrl+4 go from one to the next. Below 1500 x 820 the same sessions are tabs and go back
+  when there is room. Nothing in them starts again. View › Layout or Settings › Appearance:
+  Automatic, Never or Always. The split of one device's pages is called Split pages.
+- **Pinned sessions beside the start page**: a click opens one, or goes to it when it is open.
+  Every row says where the device is and whether it is connected. With nothing saved, the panel
+  asks for the first session. The start page shows the shortcuts as keys, and it sits in the
+  middle at every window size.
+- **Quick commands above the Android terminal**: one click runs getprop, df -h, ps -A and others
+  when the shell waits for a command. Edit the list or hide the row.
 - **A limit for screens running at once**: Settings › Screen › Screens at once (4; 1 to 12),
   counted over all tabs. One more start pauses a screen that is out of sight, and that one
   starts again when its page shows. When every running screen is in sight, the start says so
@@ -34,6 +45,13 @@ All notable changes are recorded here. Versions follow
 
 ### Changed
 
+- **A device tab has its Pages and, apart from them, its Actions**: Screen, Split, Reboot and
+  More are round buttons below the pages. Screenshot, Record and Maximize are above the screen
+  on Remote Control, and Screenshot is in More too, so the other pages have their whole top row.
+- **Ctrl+T connects a device and Ctrl+N saves a target** (both opened Save a target). Ctrl+N,
+  Ctrl+S, Ctrl+Q and F1 work with the menu bar hidden as well, except that Ctrl+Q does nothing in
+  a program that holds ADB Central and hides the menu bar.
+- Settings has Appearance, Terminal, Screen, Tools, Logs and saving, and Startup.
 - **Terminals and Logcat open at 11 pt** (12 pt before). A size you chose stays. Every open
   terminal and Logcat page has the same size, however it is changed: the Settings dialog
   reached only terminals opened afterwards, and a zoom in a terminal left Logcat as it was.
@@ -45,6 +63,7 @@ All notable changes are recorded here. Versions follow
 
 ### Fixed
 
+- Ctrl+N did nothing: two menus had the key.
 - **ADB Central's window could vanish without a message**: Python's garbage collector ran on
   worker threads and destroyed Qt timers there, which Windows ends as an access violation. It
   runs on the window's thread only.
