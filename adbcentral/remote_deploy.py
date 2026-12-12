@@ -235,7 +235,9 @@ try {
                 $folder = Join-Path $env:TEMP '@DIR@'
                 $file = Join-Path $folder ('adbcentral-' + $want + '-py3-none-any.whl')
                 Move-Item -LiteralPath (Join-Path $folder 'wheel') -Destination $file -Force
-                if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '@SENT@') {
+                # (not Get-FileHash: missing where PowerShell 7's module path is set)
+                $sum = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($file))) -replace '-',''
+                if ($sum -ne '@SENT@') {
                     $why = 'it arrived damaged'
                 } else {
                     $pipOut = & $py -m pip install -U --no-index --no-deps --quiet --disable-pip-version-check $file 2>&1

@@ -43,7 +43,9 @@ class DeviceRecovery(QObject):
         self.state = ""
         self.info = {}  # the last session_state read (empty: never read)
         self._text = ""  # what the pages show while state is "away" or "boot"
-        self._since = 0.0  # streams opened before this moment are dead
+        # Streams opened before this moment are dead.  (perf_counter: the
+        # monotonic clock moves in steps of 16 ms on Windows)
+        self._since = 0.0
         self._gen = 0
         self._cancel = None  # the running worker's
         self._reading = False  # a read (_read) is under way
@@ -71,7 +73,7 @@ class DeviceRecovery(QObject):
             return
         self._stop_worker()
         self.state, self._text, self._firm = "away", text, not limited
-        self._since = time.monotonic()
+        self._since = time.perf_counter()
         for page in self._pages():
             page.device_lost(text)
         if limited:
@@ -87,11 +89,11 @@ class DeviceRecovery(QObject):
         if self._closed or self.state == "boot":
             return
         if not self.state and was_away:
-            self._since = time.monotonic()
+            self._since = time.perf_counter()
         if self.state or was_away:
             self._wait_for_boot()
         else:
-            self._since = time.monotonic()
+            self._since = time.perf_counter()
             self._claimed, self._reload = True, self._reload or reload
             self._read()
 
@@ -242,7 +244,7 @@ class DeviceRecovery(QObject):
     def _read_flag_again(self) -> None:
         if not self._closed and not self.state:
             self._flag_read_again = True
-            self._since = time.monotonic()
+            self._since = time.perf_counter()
             self._read()
 
     def _on_listed(self) -> None:
@@ -252,7 +254,7 @@ class DeviceRecovery(QObject):
             return
         self.state = ""  # (a Retry after a wait that ran out worked)
         if not self.info:
-            self._since = time.monotonic()
+            self._since = time.perf_counter()
             self._read()
 
     def _back(self, info: dict, *, relist: bool = True) -> None:

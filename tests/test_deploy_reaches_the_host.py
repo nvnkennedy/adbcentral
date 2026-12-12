@@ -35,7 +35,7 @@ def test_the_store_stub_is_passed_over(host, monkeypatch):  # noqa: F811
         "@exit /b 9009\r\n", encoding="ascii")
     monkeypatch.setenv("PATH", str(stub) + os.pathsep + os.environ["PATH"])
     ok, lines = deploy()
-    assert ok, lines
+    assert ok, "\n".join(lines)
 
 
 @windows_only
@@ -45,7 +45,7 @@ def test_py_is_tried_when_python_is_only_the_stub(host):  # noqa: F811
     (folder / "python.cmd").rename(folder / "py.cmd")
     (folder / "python.cmd").write_text("@exit /b 9009\r\n", encoding="ascii")
     ok, lines = deploy()
-    assert ok, lines
+    assert ok, "\n".join(lines)
 
 
 @windows_only
@@ -84,7 +84,7 @@ def test_a_host_that_cannot_download_gets_the_wheel_from_here(host, monkeypatch,
     if not had_one:
         (folder / "no-adbcentral").write_text("")
     ok, lines = deploy(update=True)
-    assert ok, lines
+    assert ok, "\n".join(lines)
     assert (folder / "installed").read_bytes() == rd._own_wheel("6.1.0")
     assert any(line.startswith("[INFO] lab-pc: ") and "sent from this PC" in line for line in lines)
     installs = [call for call in _calls(folder) if call.startswith("-m pip install")]
@@ -115,7 +115,7 @@ def test_without_a_wheel_to_send_an_older_one_there_still_serves(host, monkeypat
     for name in ("adb", "offline"):
         (folder / name).write_text("")
     ok, lines = deploy(update=True)
-    assert ok, lines
+    assert ok, "\n".join(lines)
     assert any(line.startswith("[WARNING] lab-pc: ") and "0.9" in line for line in lines)
 
 
@@ -181,7 +181,7 @@ def test_a_public_network_is_a_warning_of_its_own(host):  # noqa: F811
     for name in ("adb", "public"):
         (folder / name).write_text("")
     ok, lines = deploy()
-    assert ok, lines
+    assert ok, "\n".join(lines)
     warning = next(line for line in lines if line.startswith("[WARNING]"))
     assert "that PC is on 'Labor M\u00fcnchen', a Public network" in warning
     assert warning.endswith("for other PCs there to connect")

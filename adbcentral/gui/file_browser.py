@@ -3264,7 +3264,7 @@ class FileBrowser(QWidget):
 
     def device_ready(self, since: float = 0.0, *, relist: bool = True) -> None:
         """The device answers: list the same folder again and go on with the
-        queue.  *since* (``time.monotonic()``): it restarted, so a transfer
+        queue.  *since* (``time.perf_counter()``): it restarted, so a transfer
         started before that moment hangs on a dead stream and is ended, and
         (*relist*) a folder that does not list yet is asked for again."""
         if self._closing:
@@ -3845,7 +3845,7 @@ class FileBrowser(QWidget):
         self._transfer = t
         t._transfer_id = self._take_transfer_id((src, dst, direction))
         t._job = (src, dst, direction)  # as queued (the thread may rewrite its source)
-        t._started = time.monotonic()  # (see device_ready)
+        t._started = time.perf_counter()  # (see device_ready)
         self.transfers.start(t._transfer_id)
         t.progress.connect(self.bar.setValue)
         t.progress.connect(lambda pct, t=t: self._on_transfer_progress(t, pct))

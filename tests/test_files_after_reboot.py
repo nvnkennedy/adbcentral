@@ -394,6 +394,31 @@ def test_a_reboot_during_a_transfer_fails_it_and_the_queue_goes_on(qapp, bench, 
     assert _pump(qapp, lambda: [item.status for item in page.transfers] == [DONE, DONE])
 
 
+def test_a_transfer_and_a_restart_in_the_same_moment_are_told_apart(qapp, bench, tmp_path):
+    """Windows' monotonic clock moves in steps of 16 ms: a transfer that began
+    in the same step was taken for one begun after the restart, nobody ended
+    it, and the queue stood still."""
+    device, tab, page = bench
+    from adbcentral.gui import file_browser, files_recovery
+
+    frozen = types.SimpleNamespace(**{n: getattr(time, n) for n in dir(time) if n[0] != "_"})
+    frozen.monotonic = lambda now=time.monotonic(): now
+    for module in (file_browser, files_recovery):
+        assert module.time is time
+    page._enqueue_transfers([("/sdcard/a.bin", str(tmp_path / "a.bin"), "pull")], "Pulling")
+    started = page._transfer
+    real = file_browser.time, files_recovery.time
+    file_browser.time = files_recovery.time = frozen
+    try:
+        started_again = frozen.perf_counter()
+        _reboot(tab, device, booted=False)
+        assert started._started < started_again < tab._recovery._since
+    finally:
+        file_browser.time, files_recovery.time = real
+    device.booted = True
+    assert _pump(qapp, lambda: page._transfer is None)  # it was ended
+
+
 def test_queued_transfers_end_when_the_device_does_not_come_back(qapp, bench, tmp_path):
     from adbcentral.gui.transfer_log import FAILED
 
