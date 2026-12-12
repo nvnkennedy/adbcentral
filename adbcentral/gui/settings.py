@@ -12,7 +12,7 @@ import threading
 import time
 import warnings
 
-from ..config import user_dir, user_path
+from ..config import replace_file, user_dir, user_path
 
 _DIR = user_dir()
 _FILE = user_path("settings.json")
@@ -497,7 +497,7 @@ def _file_lock(path: str, timeout: float = 5.0):
     """Hold ``<path>.lock`` for a whole load-modify-replace, across processes.
 
     ``_LOCK`` only serialises threads inside ONE process, yet
-    :func:`_replace_with_retry` already anticipates a second ADB Central (a CLI
+    :func:`~adbcentral.config.replace_file` already anticipates a second ADB Central (a CLI
     run, another window) touching the same file: both could read, modify and
     atomically replace, and one set of changes would vanish. Re-entrant per
     path, since :func:`update` holds it while :func:`save` takes it again."""
@@ -521,22 +521,6 @@ def _file_lock(path: str, timeout: float = 5.0):
                 _lock_release(handle)
 
 
-def _replace_with_retry(src: str, dst: str, attempts: int = 6) -> None:
-    """``os.replace`` that rides out Windows sharing violations.
-
-    Antivirus scanners, indexers and a second ADB Central process briefly open
-    settings.json; on Windows that makes the rename fail with PermissionError
-    even though a moment later it succeeds."""
-    for attempt in range(attempts):
-        try:
-            os.replace(src, dst)
-            return
-        except PermissionError:
-            if attempt == attempts - 1:
-                raise
-            time.sleep(0.05 * (attempt + 1))
-
-
 def _atomic_write_json(path: str, value) -> None:
     """Durably replace *path* without leaving a half-written JSON file behind."""
     directory = os.path.dirname(os.path.abspath(path))
@@ -547,7 +531,7 @@ def _atomic_write_json(path: str, value) -> None:
             json.dump(value, fh, indent=2)
             fh.flush()
             os.fsync(fh.fileno())
-        _replace_with_retry(temporary, path)
+        replace_file(temporary, path)
     except Exception:
         try:
             os.unlink(temporary)

@@ -32,6 +32,8 @@ import tempfile
 import time
 import zipfile
 
+from ..config import replace_file
+
 FORMATS = ("txt", "log", "html", "ansi", "rtf", "zip")
 DEFAULT_FORMAT = "html"
 EXTENSIONS = {"txt": ".txt", "log": ".log", "html": ".html", "ansi": ".ansi", "rtf": ".rtf",
@@ -401,7 +403,7 @@ def export(path: str, fmt: str, items, page: Page, *, newline: str = "") -> None
                 shutil.copymode(path, part)
             else:
                 os.chmod(part, 0o644)
-        os.replace(part, path)
+        replace_file(part, path)
     except BaseException:
         try:
             os.remove(part)

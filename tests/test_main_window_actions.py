@@ -446,7 +446,7 @@ def test_a_scan_that_ends_after_a_newer_tracker_report_is_dropped(window):
 
 def _dots(win):
     """The colour of each sidebar device row's status dot, as it is painted now
-    (1.4.0: at the left of the device's card)."""
+    (1.3.0: at the left of the device's card)."""
     from PySide6.QtCore import QPoint
 
     rows = win.live_list

@@ -529,7 +529,10 @@ def test_the_start_page_fits_a_hosts_area_without_scrolling(qapp, start_window, 
             assert not _cut(win), f"start page at {slot}:\n{_cut(win)}"
             seen.append(welcome.MODES.index(welcome.mode))
         assert seen[0] == 0  # the whole page where there is room
-        assert seen == sorted(seen) and seen[-1] > seen[0]  # less as the room shrinks
+        # less as the room gets lower (the card is narrower than all of them)
+        lower = [mode for _height, mode in sorted(
+            zip((900,) + tuple(slot[1] for slot in HOST_SLOTS), seen), key=lambda x: -x[0])]
+        assert lower == sorted(lower) and lower[-1] > lower[0]
         assert all(tile.isVisible() for tile in welcome.tiles)  # the tiles always stay
         report = embedding.minimum_report(win)
         least = QSize(report["min_width"], report["min_height"])

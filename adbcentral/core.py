@@ -31,7 +31,7 @@ import subprocess
 from typing import Callable, NamedTuple, Optional, Sequence, Union
 
 from . import adbproc
-from .config import ADBConfig, ScrcpyOptions, adb_server_args, format_host_port, validate_port
+from .config import ADBConfig, ScrcpyOptions, adb_server_args, format_host_port, validate_port, replace_file
 from .devices import _parse_line, is_mdns_serial, is_network_serial, list_devices
 from . import touch
 from .proctree import stop_process
@@ -219,7 +219,7 @@ def _move_into_place(src: str, dst: str) -> None:
         for name in os.listdir(src):
             _move_into_place(os.path.join(src, name), os.path.join(dst, name))
         return
-    os.replace(src, dst)
+    replace_file(src, dst)
 
 
 _WINDOWS_FORBIDDEN_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')

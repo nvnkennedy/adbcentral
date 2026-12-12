@@ -224,14 +224,20 @@ def test_the_screen_buttons_are_on_remote_control_with_their_names(tab, qapp):
     named = (mirror.btn_shot, mirror.btn_record, mirror.btn_max)
     assert [b.text() for b in named] == ["Screenshot", "Record", "Maximize"]
     tab.show_subtab("controls")
-    tab.resize(mirror.toolbar_width(names=True) + 1300, 800)
-    _pump(qapp, lambda: False, 0.3)
-    assert all(b.toolButtonStyle() == Qt.ToolButtonTextBesideIcon for b in named)
-    tab.resize(mirror.toolbar_width() + 460, 800)
-    _pump(qapp, lambda: False, 0.3)
-    # their names go before Start's does, and cost the toolbar no row
-    assert all(b.toolButtonStyle() == Qt.ToolButtonIconOnly for b in named)
-    assert mirror.btn_mirror.text()
+    wide = mirror.toolbar_width(names=True) + 1300
+    if qapp.platformName() == "windows":  # (no window is wider than the screen)
+        wide = min(wide, qapp.primaryScreen().availableGeometry().width() - 20)
+    seen = []
+    for width in range(wide, 700, -60):
+        tab.resize(width, 800)
+        _pump(qapp, lambda: False, 0.1)
+        styles = {b.toolButtonStyle() for b in named}
+        assert len(styles) == 1  # all three or none
+        seen.append((styles == {Qt.ToolButtonTextBesideIcon}, bool(mirror.btn_mirror.text())))
+    # their names go before Start's does
+    assert (True, False) not in seen and (False, True) in seen
+    if qapp.platformName() != "windows" or wide > 1700:
+        assert seen[0] == (True, True)
 
 
 def test_the_names_never_fold_remote_controls_controls(tab, qapp, names_fit):

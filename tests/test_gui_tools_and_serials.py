@@ -80,7 +80,7 @@ def test_a_connected_device_shows_its_serial_under_its_name(window):
 
 
 def test_a_row_has_its_second_text_on_a_line_of_its_own(window):
-    """1.4.0: a card per device or target, the serial and state under its name."""
+    """1.3.0: a card per device or target, the serial and state under its name."""
     window._on_devices([Device(serial="R58M12345", state="device", model="Pixel_7")])
     with_serial = window.live_list.sizeHintForRow(0)
     window.live_list.item(0).setData(SECOND_LINE, None)  # as "No devices connected" is

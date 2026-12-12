@@ -70,7 +70,7 @@ def release_notes(version: str, text: str | None = None) -> str:
         "",
         # PyPI one click away (1.1.2): the page, and what to type
         f"- **PyPI:** {PYPI}/{version}/ : `pip install \"adbcentral[gui]=={version}\"`",
-        f"- **Windows app:** download `ADBCentral-{version}-win64.exe` below and run it.",
+        f"- **Windows app:** download `ADBCentral-{version}-win64.zip` below, unzip it and run `ADBCentral.exe`.",
         f"- **The wheel from here:** `pip install {REPO}/releases/download/v{version}/adbcentral-{version}-py3-none-any.whl`",
     ]
     if previous:

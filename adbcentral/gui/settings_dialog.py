@@ -269,7 +269,7 @@ class SettingsDialog(QDialog):
         f.addRow("Sessions side by side", self.sessions_layout)
         f.addRow("", _hint(
             "Right-click a device tab, Show side by side: up to four sessions share the Pinned "
-            "tab. Automatic shows it from 1500 x 820 on; in less room the same sessions are "
+            "tab. Automatic shows it from about 1500 x 820 on; in less room the same sessions are "
             "tabs. Always: at any size that shows every session's page whole."))
         v.addWidget(window)
         v.addStretch(1)

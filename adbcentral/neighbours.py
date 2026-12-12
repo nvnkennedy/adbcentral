@@ -24,7 +24,7 @@ import os
 import time
 from typing import List, NamedTuple
 
-from .config import user_path
+from .config import replace_file, user_path
 
 _BORN = []
 
@@ -72,7 +72,7 @@ def say(kind: str, state: str, reason: str = "", seconds: float = 60.0) -> None:
         with open(temp, "w", encoding="utf-8") as fh:
             json.dump({"born": _BORN[0], "state": state, "reason": reason,
                        "until": time.time() + float(seconds)}, fh)
-        os.replace(temp, path)
+        replace_file(temp, path, attempts=3)
     except OSError:
         pass
 
