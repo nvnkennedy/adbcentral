@@ -7,11 +7,11 @@ All notable changes are recorded here. Versions follow
 
 ### Added
 
-- **A limit for screens running at once**: Settings › scrcpy › Screens at once (4; 1 to 12),
+- **A limit for screens running at once**: Settings › Screen › Screens at once (4; 1 to 12),
   counted over all tabs. One more start pauses a screen that is out of sight, and that one
   starts again when its page shows. When every running screen is in sight, the start says so
   and changes nothing. Start all starts as many as fit and the rest as places become free.
-- **Lighter video from the third screen on** (Settings › scrcpy, on by default): 30 frames a
+- **Lighter video from the third screen on** (Settings › Screen, on by default): 30 frames a
   second and less resolution, never below 720 lines. The first two screens run as scrcpy
   starts them.
 - **File Transfer says what the device pane is waiting for**, at the foot of its list: a slow

@@ -115,7 +115,7 @@ def _sections() -> list:
     and what the host itself sets (scope "host")."""
     font_size = (settings_mod.FONT_SIZE_MIN, settings_mod.FONT_SIZE_MAX)
     return [
-        {"key": "appearance", "title": "Appearance", "help": "Terminals and the Android shell.",
+        {"key": "appearance", "title": "Terminal", "help": "Terminals and the Android shell.",
          "fields": [
              _field("term_font", "Terminal font", "font",
                     "The font of terminal tabs opened afterwards (a fixed-width font reads best)."),
@@ -240,7 +240,7 @@ def _sections() -> list:
                     "Phone page shows it for one tab). Device tabs opened afterwards.",
                     default=False),
          ]},
-        {"key": "logs", "title": "Log and saving",
+        {"key": "logs", "title": "Logs and saving",
          "help": "ADB Central's log, and saving what a terminal or a log shows.",
          "fields": [
              _field("save_format", "Save as", "choice",
@@ -270,7 +270,7 @@ def _sections() -> list:
                     "scan). Left running, the next start shows the devices with the window. "
                     "Untick to stop the server ADB Central started when it closes. Only while "
                     "stop_adb_on_exit is on (off, nothing is stopped)."),
-             _field("duplicate_device_action", "When the same device is opened again", "choice",
+             _field("duplicate_device_action", "A saved target that is open", "choice",
                     "Another session without the screen: every page except Remote Control, "
                     "opened without asking. Terminal only: Android Shell, PowerShell and Command "
                     "Prompt. Go to the open tab: no second session.",

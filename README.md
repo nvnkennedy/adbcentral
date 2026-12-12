@@ -215,7 +215,7 @@ abort a run.
   the **IVI Displays** page.
 - **Themes** — **Black** (the default) and **White**: white text and vivid colours
   on a black page, or near-black text on a white one. **View → Toggle dark / light theme** (or the theme button) switches
-  between them; the **Themes** menu and **Settings → Themes** pick one directly.
+  between them; the **Themes** menu and **Settings → Appearance** pick one directly.
 - **Notifications** — every action shows in the status bar and a small toast;
   errors show a red popup with a sound and a **Copy** button. The status bar
   is coloured by state: a green **Connected**, a red **Error** or amber
@@ -251,7 +251,7 @@ shell in the same folder after 3 s, or at once when you press Stop again;
 
 If the device or adb gives no terminal (an old adb, a locked-down build),
 ADB Central falls back to plain pipes and draws the prompt itself; there Stop always
-reopens the shell, keeping your folder. **Settings → Appearance → Android shell**
+reopens the shell, keeping your folder. **Settings → Terminal → Android shell**
 turns the device terminal off.
 
 **In the GUI** — open a device → **Terminal** → start typing. A framed intro at

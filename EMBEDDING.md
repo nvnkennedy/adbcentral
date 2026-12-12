@@ -554,7 +554,7 @@ result = central.apply_settings({"term_font_size": 14, "theme": "light"})
 ```json
 {"schema_version": 1, "tool": "ADB Central", "tool_version": "1.3.0",
  "sections": [
-  {"key": "appearance", "title": "Appearance", "help": "Terminals and the Android shell.",
+  {"key": "appearance", "title": "Terminal", "help": "Terminals and the Android shell.",
    "fields": [
     {"key": "term_font", "label": "Terminal font", "type": "font", "default": "Consolas",
      "help": "The font of terminal tabs opened afterwards (a fixed-width font reads best).",

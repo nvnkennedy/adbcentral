@@ -13,8 +13,10 @@ TEXT_SIZE_PT = 11  # (Ctrl+0 goes back to it)
 THEMES = {"dark": ("Black", "#000000"), "light": ("White", "#ffffff")}
 # key -> what it does in both tools
 WINDOW_KEYS = ("Ctrl+N", "Ctrl+T", "Ctrl+W", "Ctrl+Return", "Ctrl+B", "F11", "F1")
+CATEGORIES = ["Appearance", "Terminal", "Logs and saving", "Startup"]
 LABELS = {"theme": "Theme", "layout": "Layout", "term_font": "Terminal font",
-          "term_font_size": "Terminal font size"}
+          "term_font_size": "Terminal font size",
+          "duplicate_device_action": "A saved target that is open"}
 
 
 def test_the_text_size_of_terminals_and_logs():
@@ -31,6 +33,21 @@ def test_shared_settings_have_the_same_names():
               for section in settings_api.settings_schema()["sections"]
               for field in section["fields"]}
     assert {key: fields[key] for key in LABELS} == LABELS
+
+
+def test_the_settings_categories_in_their_order(qapp, tmp_path, monkeypatch):
+    """(Screen and Tools are ADB Central's own.)"""
+    from adbcentral.gui.settings_dialog import SettingsDialog
+
+    monkeypatch.setattr(settings_mod, "_FILE", str(tmp_path / "settings.json"))
+    monkeypatch.setattr(settings_mod, "_cache", None)
+    dialog = SettingsDialog()
+    try:
+        shown = [dialog.nav.item(row).text() for row in range(dialog.nav.count())]
+        assert [name for name in shown if name not in ("Screen", "Tools")] == CATEGORIES
+    finally:
+        dialog.reject()
+        dialog.deleteLater()
 
 
 def test_the_windows_keys(qapp, tmp_path, monkeypatch):

@@ -275,7 +275,7 @@ def test_settings_dialog(qapp):
     assert set(dlg._theme_buttons) == set(theme.theme_names())
     assert dlg.duplicate_device_action.currentData() in {"full", "terminal", "focus"}
     pages = [dlg.nav.item(index).text() for index in range(dlg.nav.count())]
-    assert pages[pages.index("Themes") + 1] == "Startup"
+    assert pages == ["Appearance", "Terminal", "Screen", "Tools", "Logs and saving", "Startup"]
     dlg.reject()  # restores the live preview instead of leaking it into later tests
 
 
