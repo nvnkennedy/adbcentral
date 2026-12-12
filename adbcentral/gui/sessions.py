@@ -82,7 +82,17 @@ def normalize_session(session: dict) -> dict:
     folder = _text(session.get("folder"), "folder")
     if folder:
         normalized["folder"] = folder
+    # Pinned: first in the session panel (1.4.0).  Only a plain true counts; an
+    # odd value is no reason to refuse the target.
+    if session.get("pinned") is True:
+        normalized["pinned"] = True
     return normalized
+
+
+def _keep_pin(session: dict, replaced: dict) -> dict:
+    """*session* pinned when the target it replaces was: the Edit dialog, the
+    CLI and an imported file know nothing of pins (set_pinned takes one off)."""
+    return dict(session, pinned=True) if replaced.get("pinned") else session
 
 
 def session_identity(session) -> Optional[tuple]:
@@ -248,8 +258,8 @@ class SessionStore:
         """
         if previous_name is None and isinstance(session, dict):
             previous_name = session.get("previous_name")
-        session = normalize_session(session)
-        name = session["name"]
+        normalized = normalize_session(session)
+        name = normalized["name"]
         old = previous_name if previous_name and previous_name != name else None
 
         def change(targets):
@@ -258,10 +268,11 @@ class SessionStore:
             index = next((i for i, s in enumerate(targets) if s["name"] == (old or name)), None)
             if index is None and old:
                 index = next((i for i, s in enumerate(targets) if s["name"] == name), None)
+            session = normalized
             if index is None:
                 targets.append(session)
             else:
-                targets[index] = session
+                session = targets[index] = _keep_pin(session, targets[index])
             # A rename onto another existing name replaces that target.
             targets[:] = [s for s in targets if s is session or s["name"] != name]
 
@@ -270,6 +281,19 @@ class SessionStore:
     def delete(self, name: str):
         def change(targets):
             targets[:] = [s for s in targets if s["name"] != name]
+
+        self._update(change)
+
+    def set_pinned(self, name: str, pinned: bool) -> None:
+        """Pin the target *name*, or take its pin off."""
+
+        def change(targets):
+            for target in targets:
+                if target["name"] == name:
+                    if pinned:
+                        target["pinned"] = True
+                    else:
+                        target.pop("pinned", None)
 
         self._update(change)
 
@@ -422,7 +446,7 @@ class SessionStore:
             for session in validated:
                 for index, existing in enumerate(targets):
                     if existing["name"] == session["name"]:
-                        targets[index] = session
+                        targets[index] = _keep_pin(session, existing)
                         break
                 else:
                     targets.append(session)

@@ -788,8 +788,8 @@ PySide6 the executable of the Windows wheel is started (see
   screen at 125 %, an area of 718 × 386 holds every page with the menu bar hidden; with
   it, Remote Control needs 397 px of height. Areas of 1049 × 562, 930 × 522 and
   704 × 379 (1920 × 1080 at 125 %, 1366 × 768 at 100 % and 125 %) show every page whole.
-  The start page (no device open) shows less as the room shrinks: Getting started
-  goes first, then the tagline, then the tiles' second lines, with no scroll bar; its
+  The start page (no device open) shows less as the room shrinks: the
+  shortcuts go first, then the tiles' second lines, with no scroll bar; its
   most compact form is part of the minimum.
 - **Several at once.** Each area can hold its own ADB Central, and the normal ADB Central
   window can run beside them. They share the adb server and `~/.adbcentral`.

@@ -446,9 +446,17 @@ def test_a_scan_that_ends_after_a_newer_tracker_report_is_dropped(window):
 
 def _dots(win):
     """The colour of each sidebar device row's status dot, as it is painted now
-    (7.0.0: the dot in the lower right corner of the device's icon)."""
-    return [win.live_list.item(row).icon().pixmap(16, 16).toImage().pixelColor(13, 13).name()
-            for row in range(win.live_list.count())]
+    (1.4.0: at the left of the device's card)."""
+    from PySide6.QtCore import QPoint
+
+    rows = win.live_list
+    rows.resize(220, rows.height())
+    rows.fit()
+    picture = rows.viewport().grab().toImage()
+    places = [rows.visualItemRect(rows.item(row)) for row in range(rows.count())]
+    ratio = picture.devicePixelRatio()
+    spots = [QPoint(place.left() + 14, place.center().y()) * ratio for place in places]
+    return [picture.pixelColor(spot).name() for spot in spots]
 
 
 def test_the_sidebars_status_dots_follow_a_theme_switch(qapp, window):
@@ -462,11 +470,9 @@ def test_the_sidebars_status_dots_follow_a_theme_switch(qapp, window):
         theme.apply_to_app(qapp, "dark")
         window._on_devices([Device(serial="R58M123", state="device", model="Pixel"),
                             Device(serial="HU77", state="unauthorized")])
-        dark = theme.palette("dark")
-        assert _dots(window) == [dark["ok_text"], dark["warn_text"]]
+        assert _dots(window) == [theme.hue("green", "dark"), theme.hue("amber", "dark")]
         window._apply_theme("light", persist=False, announce=False)
-        light = theme.palette("light")
-        assert _dots(window) == [light["ok_text"], light["warn_text"]]
+        assert _dots(window) == [theme.hue("green", "light"), theme.hue("amber", "light")]
         assert _rows(window) == ["R58M123", "HU77"]
     finally:
         theme.apply_to_app(qapp, "dark")

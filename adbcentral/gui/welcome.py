@@ -1,6 +1,6 @@
-"""The start screen shown in the central area when no device tab is open — a
-landing page with the branding, quick actions and a couple of getting-started
-hints, so the app never opens to a blank rectangle."""
+"""The start page, shown in the central area while no device tab is open: a card
+with the four ways to a device and the keyboard shortcuts.  The saved sessions
+are beside it, in the session panel."""
 
 from __future__ import annotations
 
@@ -32,23 +32,6 @@ def _glyph(name: str, tone: str, icon_size: int, box: int, badge: bool = False) 
         b.setObjectName("iconButton")
         b.setProperty("flush", "true")
     return b
-
-
-class _Spacing:
-    """A gap in a box layout that can be taken away (a QSpacerItem has no
-    hide): its height while shown, nothing while not."""
-
-    def __init__(self, item, height: int):
-        self.item, self.height = item, height
-
-    def show(self, shown: bool) -> None:
-        self.item.changeSize(0, self.height if shown else 0,
-                             QSizePolicy.Minimum, QSizePolicy.Fixed)
-
-
-def _spacing(layout, height: int) -> _Spacing:
-    layout.addSpacing(height)
-    return _Spacing(layout.itemAt(layout.count() - 1).spacerItem(), height)
 
 
 class _WelcomeTile(QPushButton):
@@ -85,8 +68,10 @@ class _WelcomeTile(QPushButton):
         sub_lbl.setObjectName("welcomeTileSub")
         sub_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         sub_lbl.setWordWrap(True)
+        vl.addStretch(1)  # (the two lines stay together in a taller tile)
         vl.addWidget(t_lbl)
         vl.addWidget(sub_lbl)
+        vl.addStretch(1)
         hl.addLayout(vl, 1)
         self.title_label, self.sub_label = t_lbl, sub_lbl
         self.compact = False
@@ -127,6 +112,17 @@ class _WelcomeTile(QPushButton):
         return QSize(least.width(), max(least.height(), self._least_height()))
 
 
+class _Card(QWidget):
+    """The start page's card: at least *wide* where there is room, so its two
+    columns are equal and the tiles' second lines stay on one line."""
+
+    wide = 0
+
+    def sizeHint(self):  # noqa: N802 (Qt's name)
+        hint = super().sizeHint()
+        return QSize(max(hint.width(), self.wide), hint.height())
+
+
 class WelcomeScreen(QScrollArea):
     """A themed welcome card in a centred column near the top third. Wired to
     the main window's own actions so the tiles do exactly what the menus and
@@ -134,14 +130,16 @@ class WelcomeScreen(QScrollArea):
 
     # (icon, tone, title, subtitle, the window's action) - the New menu's own
     TILES = (
-        ("plug", "green", "Connect a device", "USB, Wi-Fi / IP or a remote PC", "open_connect"),
-        ("plus-circle", "blue", "Save a target", "Without connecting (Ctrl+N)", "new_session"),
+        ("plug", "green", "Connect a device", "USB, Wi-Fi or a remote PC", "open_connect"),
+        ("plus-circle", "blue", "Save a target", "Without connecting", "new_session"),
         ("wifi", "teal", "Discover Wi-Fi devices", "Android 11 and later", "discover_wireless"),
-        ("link", "purple", "Pair a device", "Wireless debugging, Android 11+", "pair_device"),
+        ("link", "purple", "Pair a device", "Wireless debugging", "pair_device"),
     )
-    # small links under the tiles: (icon, tone, text, the window's action)
-    LINKS = (
-        ("download", "amber", "Get or update adb && scrcpy", "upgrade_tools_gui"),
+    # (key, what it does): drawn as keys under the tiles
+    KEYS = (
+        ("Ctrl+N", "Save a target"), ("Ctrl+T", "New session"),
+        ("Ctrl+B", "Sessions"), ("F11", "Work area"),
+        ("Shift+R", "Reconnect a closed shell"), ("Ctrl+Wheel", "Text size"),
     )
 
     def __init__(self, win):
@@ -160,14 +158,14 @@ class WelcomeScreen(QScrollArea):
         outer.addStretch(1)
         self._outer = outer
 
-        card = QWidget()
+        card = _Card()
         card.setObjectName("welcomeCard")
         # a plain QWidget only paints its #welcomeCard fill/border with this
         card.setAttribute(Qt.WA_StyledBackground, True)
         card.setMaximumWidth(720)
         cl = QVBoxLayout(card)
         cl.setContentsMargins(32, 28, 32, 24)
-        cl.setSpacing(8)
+        cl.setSpacing(12)
         self.card, self._card_layout = card, cl
 
         brand = QHBoxLayout()
@@ -181,19 +179,6 @@ class WelcomeScreen(QScrollArea):
         brand.addWidget(logo, 0, Qt.AlignVCenter)
         brand.addStretch(1)
         cl.addLayout(brand)
-        tag = QLabel("Android ADB + scrcpy toolkit — automotive / IVI head units and phones")
-        tag.setObjectName("welcomeTag")
-        tag.setWordWrap(True)
-        cl.addWidget(tag)
-        self._tag = tag
-        self._tag_gap = _spacing(cl, 16)
-
-        sec = QLabel("QUICK START")
-        sec.setObjectName("welcomeSection")
-        cl.addWidget(sec)
-        self._quick_label = sec
-        self._quick_gap = _spacing(cl, 4)
-
         grid = QGridLayout()
         grid.setSpacing(12)
         self._grid = grid
@@ -204,63 +189,33 @@ class WelcomeScreen(QScrollArea):
         self._columns = 0
         self._arrange(2)
         cl.addLayout(grid)
-        links = QHBoxLayout()
-        links.setSpacing(6)
-        self.links = []
-        for icon_name, tone, text, action in self.LINKS:
-            link = QPushButton(text)
-            link.setObjectName("welcomeLink")
-            link.setProperty("role", "ghost")
-            link.setIcon(icon(icon_name, tone))
-            link.setCursor(Qt.PointingHandCursor)
-            link.clicked.connect(self._action(action))
-            links.addWidget(link)
-            self.links.append(link)
-        links.addStretch(1)
-        self._links_gap = _spacing(cl, 2)
-        cl.addLayout(links)
 
-        # GETTING STARTED: its heading, gaps and lines, the first to go when
-        # the page has too little room (the tiles stay)
-        hints = QWidget()
-        hints.setObjectName("welcomeHints")
-        hl = QVBoxLayout(hints)
-        hl.setContentsMargins(0, 16, 0, 0)
-        hl.setSpacing(8)
-        sec2 = QLabel("GETTING STARTED")
-        sec2.setObjectName("welcomeSection")
-        hl.addWidget(sec2)
-        hl.addSpacing(2)
-        self._hints = hints
-        cl.addWidget(hints)
-        for icon_name, tone, line in (
-            ("usb", "green",
-             "Plug in a device (or turn on wireless debugging): it appears under "
-             "Connected in Sessions; double-click it to open it."),
-            ("plus", "blue",
-             "Saved targets keep phones and head units one click away: "
-             "New › Save a target (Ctrl+N)."),
-            ("displays", "purple",
-             "Each device opens as a tab, its pages (Terminal, Logcat, Files, Control, "
-             "Apps, Phone) down the tab's left edge. View › Layout › Compact gives the "
-             "pages more room."),
-        ):
+        # the shortcuts: the first to go when the page has too little room
+        # (the tiles stay)
+        keys = QWidget()
+        keys.setObjectName("welcomeKeys")
+        kl = QGridLayout(keys)
+        kl.setContentsMargins(0, 8, 0, 0)
+        kl.setHorizontalSpacing(24)
+        kl.setVerticalSpacing(8)
+        sec = QLabel("Shortcuts")
+        sec.setObjectName("welcomeSection")
+        kl.addWidget(sec, 0, 0, 1, 2)
+        for i, (key, what) in enumerate(self.KEYS):
             row = QHBoxLayout()
-            row.setSpacing(10)
-            txt = QLabel(line)
-            txt.setObjectName("welcomeHint")
-            txt.setWordWrap(True)
-            row.addWidget(_glyph(icon_name, tone, 16, 20), 0, Qt.AlignTop)
-            row.addWidget(txt, 1)
-            hl.addLayout(row)
-
-        self._foot_gap = _spacing(cl, 16)
-        self._foot = QLabel()
-        self._foot.setObjectName("welcomeFoot")
-        self._foot.setWordWrap(True)
-        cl.addWidget(self._foot)
-        self.refresh_status([])
-        self.set_scanning_status()
+            row.setSpacing(9)
+            cap = QLabel(key)
+            cap.setObjectName("keyCap")
+            name = QLabel(what)
+            name.setObjectName("keyName")
+            name.setWordWrap(True)
+            row.addWidget(cap, 0, Qt.AlignVCenter)
+            row.addWidget(name, 1, Qt.AlignVCenter)
+            kl.addLayout(row, 1 + i // 2, i % 2)
+        kl.setColumnStretch(0, 1)
+        kl.setColumnStretch(1, 1)
+        self._keys = keys
+        cl.addWidget(keys)
 
         centre = QHBoxLayout()
         centre.addStretch(1)
@@ -274,22 +229,18 @@ class WelcomeScreen(QScrollArea):
 
     # ---- the page in the room it has -------------------------------------
     # From the full page to the most compact, the first that fits is shown:
-    # (tiles' columns, icon and name only, GETTING STARTED, tagline and
-    # footer, the adb && scrcpy link and the QUICK START heading).  Below
-    # the last one the page scrolls, and the window's minimum is that one's.
+    # the shortcuts go first, then the tiles' second lines.  Below the last
+    # one the page scrolls, and the window's minimum is that of LEAST.
     MODES = (
-        dict(columns=2, compact=False, hints=True, extras=True, links=True),
-        dict(columns=2, compact=False, hints=False, extras=True, links=True),
-        dict(columns=2, compact=False, hints=False, extras=False, links=True),
-        dict(columns=4, compact=False, hints=False, extras=False, links=True),
-        dict(columns=2, compact=True, hints=False, extras=False, links=True),
-        dict(columns=4, compact=True, hints=False, extras=False, links=True),
-        dict(columns=2, compact=True, hints=False, extras=False, links=False),
-        dict(columns=4, compact=True, hints=False, extras=False, links=False),
-        dict(columns=1, compact=True, hints=False, extras=False, links=False),
+        dict(columns=2, compact=False, keys=True),
+        dict(columns=2, compact=False, keys=False),
+        dict(columns=4, compact=False, keys=False),
+        dict(columns=2, compact=True, keys=False),
+        dict(columns=4, compact=True, keys=False),
+        dict(columns=1, compact=True, keys=False),
     )
     #: the one whose size is the window's minimum: the most compact 2 x 2
-    LEAST = 6
+    LEAST = 3
 
     def _arrange(self, columns: int) -> None:
         """The tiles in *columns* columns (2: 2 x 2, 4: one row, 1: one column)."""
@@ -308,15 +259,9 @@ class WelcomeScreen(QScrollArea):
         self._arrange(mode["columns"])
         for tile in self.tiles:
             tile.set_compact(mode["compact"])
-        self._hints.setHidden(not mode["hints"])
-        for part in (self._tag, self._foot):
-            part.setHidden(not mode["extras"])
-        for part in [self._quick_label] + self.links:
-            part.setHidden(not mode["links"])
-        for gap, shown in ((self._tag_gap, mode["extras"]), (self._foot_gap, mode["extras"]),
-                           (self._quick_gap, mode["links"]), (self._links_gap, mode["links"])):
-            gap.show(shown)
+        self._keys.setHidden(not mode["keys"])
         roomy = not mode["compact"]
+        self.card.wide = 640 if roomy else 0
         self._card_layout.setContentsMargins(*((32, 28, 32, 24) if roomy else (16, 12, 16, 12)))
         self._outer.setContentsMargins(*((24, 24, 24, 24) if roomy else (8, 8, 8, 8)))
         for layout in [self._card_layout] + self.card.findChildren(QLayout):
@@ -337,7 +282,7 @@ class WelcomeScreen(QScrollArea):
         least = card.totalMinimumSize().width()
         # the width the card gets: the stretches either side of it leave it
         # its preferred width (not the room's), less where the room is less
-        preferred = card.totalSizeHint().width()
+        preferred = max(card.totalSizeHint().width(), self.card.wide)
         inner = max(least, min(preferred, width - across, self.card.maximumWidth()))
         if card.hasHeightForWidth():
             tall = card.totalHeightForWidth(inner)
@@ -456,21 +401,3 @@ class WelcomeScreen(QScrollArea):
             self._win._open_session(first, first.get("name", "Device"))
             return
         self._win.new_session()
-
-    def set_scanning_status(self):
-        """Show initial scanning status while ADB initializes."""
-        ver = getattr(self._win, "_version", "")
-        self._foot.setText(f"Detecting connected devices…    ·    ADB Central {ver}")
-
-    def refresh_status(self, devices):
-        """Called when the live-device list changes, so the footer reflects what's
-        actually plugged in."""
-        ver = getattr(self._win, "_version", "")
-        n = len(devices or [])
-        if n == 0:
-            state = "No device connected yet — plug one in or add a target to begin."
-        elif n == 1:
-            state = "1 device connected — double-click it in Sessions to open it."
-        else:
-            state = f"{n} devices connected — double-click one in Sessions to open it."
-        self._foot.setText(f"{state}    ·    ADB Central {ver}")

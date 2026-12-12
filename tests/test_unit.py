@@ -841,12 +841,13 @@ def test_main_window_sidebar_order_and_log_dock():
 
     mw = MainWindow()
     try:
-        # Check active targets (live_list) is positioned before saved targets (session_list) in layout
-        # Each list sits in its own boxed card, Connected above Saved targets.
+        # Each list sits in its own card: Pinned, the other saved ones, Connected.
+        assert mw.pinned_list.parentWidget() is mw._pinned_card
         assert mw.live_list.parentWidget() is mw._live_card
         assert mw.session_list.parentWidget() is mw._saved_card
         panel_layout = mw._live_card.parentWidget().layout()
-        assert panel_layout.indexOf(mw._live_card) < panel_layout.indexOf(mw._saved_card)
+        assert (panel_layout.indexOf(mw._pinned_card) < panel_layout.indexOf(mw._saved_card)
+                < panel_layout.indexOf(mw._live_card))
         # Hidden, the tree comes back from Sessions (1.0.0: the button stays
         # at the start of the tab row either way).
         mw._toggle_devices(False)

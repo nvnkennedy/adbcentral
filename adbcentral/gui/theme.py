@@ -1032,14 +1032,15 @@ def stylesheet(name: str = "dark") -> str:
     QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
     #welcomeCard {{ background: {c["panel"]}; border: 1px solid {c["border"]}; border-radius: 12px; }}
-    #welcomeHints {{ background: transparent; }}
+    #welcomeKeys {{ background: transparent; }}
     #welcomeLogo {{ color: {c["accent_text"]}; font-size: 20pt; font-weight: 800;
         letter-spacing: 0.5px; }}
-    #welcomeTag {{ color: {c["dim"]}; font-size: 10.5pt; }}
-    #welcomeSection {{ color: {c["section_text"]}; font-size: 10pt; font-weight: 600;
-        letter-spacing: 1px; padding-top: 4px; }}
-    #welcomeHint {{ color: {c["text"]}; font-size: 10.5pt; }}
-    #welcomeFoot {{ color: {c["dim"]}; font-size: 9.5pt; }}
+    #welcomeSection {{ color: {c["section_text"]}; font-size: 10pt; font-weight: 600; }}
+    QLabel#keyName {{ color: {c["text"]}; font-size: 10.5pt; }}
+    /* a key of the keyboard: a thicker edge below, as a real one has */
+    QLabel#keyCap {{ color: {c["text"]}; background: {tint("blue", name)};
+        border: 1px solid {c["accent_text"]}; border-bottom: 2px solid {c["accent_text"]};
+        border-radius: 5px; padding: 1px 7px; font-size: 9.5pt; font-weight: 600; }}
     #welcomeTileSub {{ color: {c["dim"]}; font-size: 9.5pt; background: transparent; padding: 0px; }}
     QLabel#welcomeTileTitle {{ color: {c["text"]}; font-weight: 700; font-size: 10.5pt;
         background: transparent; padding: 0px; }}
@@ -1124,7 +1125,7 @@ def stylesheet(name: str = "dark") -> str:
     QLabel#dialogError {{ color: {c["danger_text"]}; font-size: 10.5pt; }}
     QToolBar#ribbon {{ padding: 0 2px; spacing: 2px; border: none;
         border-bottom: 1px solid {c["border"]}; background: {c["ribbon"]}; }}
-    QLabel#treeBranchTitle {{ color: {c["text"]}; font-size: 10pt; font-weight: 600;
+    QLabel#treeBranchTitle {{ color: {c["section_text"]}; font-size: 10pt; font-weight: 600;
         padding: 0; }}
     QWidget#treeBranchHeader {{ background: transparent; }}
     QWidget#tabCorner {{ background: transparent; }}
@@ -1223,7 +1224,15 @@ def stylesheet(name: str = "dark") -> str:
     QFrame#sessionPopup QListWidget::item:selected {{ background: {c["sel"]};
         color: {c["sel_text"]}; border-left: 3px solid {c["accent_text"]}; }}
     QWidget#sessionHeader {{ background: {c["chrome"]}; border-bottom: 1px solid {c["border"]}; }}
-    QLabel#sessionTitle {{ color: {c["text"]}; font-weight: 700; font-size: 10.5pt; }}
+    QLabel#sessionTitle {{ color: {c["text"]}; font-weight: 700; font-size: 12pt; }}
+    /* nothing saved yet: the framed prompt for the first session */
+    QFrame#firstSession {{ background: {tint("blue", name)}; border: 2px dashed {c["accent_text"]};
+        border-radius: 10px; }}
+    QLabel#firstSessionTitle {{ color: {c["text"]}; font-size: 10.5pt; font-weight: 700; }}
+    QLabel#firstSessionText {{ color: {c["text"]}; font-size: 9.5pt; }}
+    QPushButton#firstSessionButton {{ background: {c["accent"]}; color: {c["on_accent"]};
+        border: none; border-radius: 6px; padding: 7px 6px; font-size: 10pt; font-weight: 600; }}
+    QPushButton#firstSessionButton:hover {{ background: {c["accent_hover"]}; }}
     QFrame#pageBar {{ background: {c["win"]}; border: none; border-right: 1px solid {c["border"]}; }}
     QLabel#pageBarHead {{ color: {c["text"]}; font-size: 9pt; padding: 0 2px; }}
     QFrame#pageBarRule {{ background: {c["border"]}; border: none; margin: 0 8px; }}

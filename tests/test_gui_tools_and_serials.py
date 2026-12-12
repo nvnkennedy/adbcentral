@@ -74,18 +74,18 @@ def window(qapp, tmp_path, monkeypatch):
 def test_a_connected_device_shows_its_serial_under_its_name(window):
     window._on_devices([Device(serial="R58M12345", state="device", model="i4_Head_Unit")])
     item = window.live_list.item(0)
-    assert item.data(SECOND_LINE) == "R58M12345  ·  device"
+    assert item.data(SECOND_LINE) == "R58M12345 · connected"
     assert "R58M12345" not in item.text()  # the name alone on the first line
     assert item.data(Qt.UserRole) == "R58M12345"
 
 
-def test_a_row_is_one_line_with_or_without_its_second_text(window):
-    """1.0.0: one line per device or target, the serial at the right of it."""
+def test_a_row_has_its_second_text_on_a_line_of_its_own(window):
+    """1.4.0: a card per device or target, the serial and state under its name."""
     window._on_devices([Device(serial="R58M12345", state="device", model="Pixel_7")])
     with_serial = window.live_list.sizeHintForRow(0)
     window.live_list.item(0).setData(SECOND_LINE, None)  # as "No devices connected" is
     alone = window.live_list.sizeHintForRow(0)
-    assert with_serial == alone > 0
+    assert with_serial > alone > 0
 
 
 def test_a_saved_target_shows_where_it_points(window):
@@ -93,9 +93,10 @@ def test_a_saved_target_shows_where_it_points(window):
     window.store.save({"name": "Lab tablet", "type": "network", "host": "192.168.1.50",
                       "port": 5555})
     window.refresh_sessions()
-    rows = {window.session_list.item(i).text(): window.session_list.item(i).data(SECOND_LINE)
-            for i in range(window.session_list.count())}
-    assert rows == {"Bench HU": "7d2f91c0 (USB)", "Lab tablet": "192.168.1.50:5555"}
+    items = [window.session_list.item(i) for i in range(window.session_list.count())]
+    assert {it.text(): it.data(SECOND_LINE) for it in items} == {
+        "Bench HU": "USB", "Lab tablet": "192.168.1.50:5555"}
+    assert "7d2f91c0" in items[0].toolTip()  # a USB device's serial
 
 
 def test_the_quick_filter_finds_a_target_by_its_serial(window):

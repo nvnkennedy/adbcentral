@@ -174,13 +174,17 @@ abort a run.
   script's) or one shared with other machines (`adbcentral serve`) is left
   alone, and **Settings → Startup** turns this off (separate mirror windows
   then stay open too).
-- **Session tree** — **Connected** devices, **Saved targets** and **Recent**
-  sessions, one line each, every branch opens and closes. Every device you connect
+- **Session tree** — **Pinned** sessions first (the pin at a row's right end, or
+  right-click → **Pin**; one click opens them), then the **Other saved** ones,
+  **Connected** devices that are not saved yet and **Recent** sessions. Each row
+  shows its state as a dot, and under its name where it is and whether it is
+  connected. Every branch opens and closes. Every device you connect
   is saved as a target automatically (named after the device, never twice; turn
   this off in **Settings → Startup**); right-click a target → **Move to folder** to
   sort targets into folders. The tree stands beside the start page; while a device
   tab is open it folds away, and **Sessions** (or Ctrl+B) brings it over the page
-  (Esc or a click elsewhere puts it away). Its pin keeps it beside the pages.
+  (Esc or a click elsewhere puts it away). The panel button in its header keeps it
+  beside the pages.
 - **Device tabs** — a tab's icon says what the device is (phone, head unit,
   tablet, TV, emulator, terminal session) with a dot for its state. Its pages are
   listed down the left edge, under the device's name: **Terminal**, **Logcat**,

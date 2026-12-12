@@ -316,7 +316,8 @@ main_window.py    menu bar, the tab row (Sessions, device tabs, New ▾, Quick c
                   tree (`sidebar`: docked, or floating over a device tab), log dock,
                   View › Layout (Standard / Compact), upgrade/self-update, shortcuts,
                   share/deploy actions
-  welcome.py        the start page: Connect, Save a target, Discover, Pair, and links
+  welcome.py        the start page: Connect, Save a target, Discover, Pair, and the shortcuts
+  session_cards.py  the session tree's rows: state dot, name, address and state, pin
   status_bar.py     the coloured status bar: state, messages by kind, ADB/devices/version chips
 device_tab.py     per-device tab; connects in the background; hosts the sub-panels;
                   the terminal's framed intro; Screen / Screenshot / Reboot at the top right

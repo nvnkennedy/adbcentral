@@ -102,13 +102,15 @@ A tabbed, multi-device workspace:
   are closable and movable; a tab's icon says what the device is, with a dot for
   its state. Everything else is in the menus (File, View, Themes, Device, Tools,
   Help) and the status bar's ADB server chip.
-- **Session tree** — saved targets in folders, **Recent** sessions **plus a LIVE
-  `adb devices`** list that auto-refreshes, one line each; right-click menu (New /
-  Open / Edit / Duplicate / Move to folder / Delete). Double-click a live device to
+- **Session tree** — **Pinned** sessions first (one click opens them), the other saved
+  targets in folders, a LIVE list of the connected devices that are not saved, and
+  **Recent** sessions; a dot and a second line say where each is and whether it is
+  connected. Right-click menu (New / Open / Pin / Edit / Duplicate / Move to folder /
+  Delete). Double-click a live device to
   open it. Connected devices are saved as targets automatically (Settings →
   Startup). It stands beside the start page and folds away while a device tab is
-  open: **Sessions** (or Ctrl+B) brings it over the page, its pin keeps it beside
-  the pages.
+  open: **Sessions** (or Ctrl+B) brings it over the page, the panel button in its
+  header keeps it beside the pages.
 - **Device pages** — listed down the left edge of each device tab, under the
   device's name, with **Split** (pages side by side, stacked or in a grid) and
   **More ▾** (device health, build details, root and mount, go wireless,

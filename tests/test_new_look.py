@@ -287,7 +287,7 @@ def test_saved_targets_in_folders(window, qapp):
     assert rows == [("Bench", "Bench"), ("Bench HU", None), ("Phone", None)]
     head = window.session_list.item(0)
     assert head.data(BRANCH_OPEN) is True and head.data(INDENT) == mw._TREE_INDENT
-    assert window.session_list.item(1).data(INDENT) == 2 * mw._TREE_INDENT
+    assert window.session_list.item(1).data(INDENT) == mw._TREE_INDENT  # (a card)
     # a click closes the folder, another opens it
     window._session_clicked(head)
     assert window.session_list.item(1).isHidden() and head.data(BRANCH_OPEN) is False

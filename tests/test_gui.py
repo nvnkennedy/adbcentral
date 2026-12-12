@@ -410,12 +410,13 @@ def test_welcome_screen(qapp):
     from adbcentral.gui.welcome import WelcomeScreen
 
     win = QMainWindow()
-    win.new_session = lambda: None
-    win.open_selected = lambda: None
-    win.upgrade_tools_gui = lambda: None
+    asked = []
+    for _icon, _tone, _title, _sub, action in WelcomeScreen.TILES:
+        setattr(win, action, lambda name=action: asked.append(name))
     ws = WelcomeScreen(win)
-    ws.refresh_status([])
-    assert "No device connected" in ws._foot.text()
+    for tile in ws.tiles:
+        tile.click()
+    assert asked == ["open_connect", "new_session", "discover_wireless", "pair_device"]
     ws.close()
     win.close()
 
@@ -966,17 +967,3 @@ def test_adb_init_thread(qapp):
     assert init_t.adb_path is None
 
 
-def test_welcome_screen_scanning_status(qapp):
-    from adbcentral.gui.welcome import WelcomeScreen
-
-    class MockWin:
-        _version = "1.2.0"
-        def new_session(self): pass
-        def open_selected(self): pass
-        def upgrade_tools_gui(self): pass
-
-    ws = WelcomeScreen(MockWin())
-    assert "Detecting" in ws._foot.text()
-    ws.refresh_status([])
-    assert "No device connected" in ws._foot.text()
-    ws.close()
