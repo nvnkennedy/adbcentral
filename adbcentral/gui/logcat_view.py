@@ -1150,6 +1150,9 @@ class _ZoomEdit(QPlainTextEdit):
         if m & Qt.ControlModifier and k == Qt.Key_Minus:
             self._bump(-1)
             return
+        if m & Qt.ControlModifier and k == Qt.Key_0:
+            self._bump(settings_mod.DEFAULTS["term_font_size"] - self.font().pointSize())
+            return
         super().keyPressEvent(event)
 
     def _bump(self, step):

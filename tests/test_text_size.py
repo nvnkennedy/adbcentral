@@ -3,7 +3,9 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QDialog
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import QApplication, QDialog
 
 from adbcentral.gui import console, logcat_view, main_window, settings as settings_mod
 
@@ -42,6 +44,15 @@ def test_a_zoom_in_either_view_reaches_both(views, saved):
     log._bump(-1)
     assert _sizes(views) == (12, 12)
     assert saved == [("term_font_size", 13), ("term_font_size", 12)]
+
+
+@pytest.mark.parametrize("which", [0, 1])
+def test_ctrl_0_goes_back_to_the_default_size(views, saved, which):
+    views[0].bump_font(4)
+    press = QKeyEvent(QEvent.KeyPress, Qt.Key_0, Qt.ControlModifier)
+    QApplication.sendEvent(views[which], press)
+    assert _sizes(views) == (11, 11)
+    assert saved[-1] == ("term_font_size", 11)
 
 
 def test_a_host_programs_change_reaches_terminals_and_logcat(views):

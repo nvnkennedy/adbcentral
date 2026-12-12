@@ -9,7 +9,7 @@ from PySide6.QtGui import QAction, QKeySequence, QShortcut
 
 from adbcentral.gui import settings as settings_mod, settings_api, theme
 
-TEXT_SIZE_PT = 11
+TEXT_SIZE_PT = 11  # (Ctrl+0 goes back to it)
 THEMES = {"dark": ("Black", "#000000"), "light": ("White", "#ffffff")}
 # key -> what it does in both tools
 WINDOW_KEYS = ("Ctrl+N", "Ctrl+T", "Ctrl+W", "Ctrl+Return", "Ctrl+B", "F11", "F1")

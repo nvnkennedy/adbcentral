@@ -594,6 +594,10 @@ class AnsiConsole(QPlainTextEdit):
         # One debounced, off-thread write however fast the wheel spins.
         settings_mod.set_later("term_font_size", size)
 
+    def reset_font(self):
+        """Back to the default text size (Ctrl+0)."""
+        self.bump_font(settings_mod.DEFAULTS["term_font_size"] - self._font_size)
+
     def set_font_size(self, size: int) -> None:
         """Show this console's text at *size* points (no settings write)."""
         if size == self._font_size:
@@ -973,6 +977,7 @@ class AnsiConsole(QPlainTextEdit):
     _LINE_CTRL_KEYS = frozenset((
         Qt.Key_C, Qt.Key_V, Qt.Key_X, Qt.Key_A, Qt.Key_Insert, Qt.Key_L, Qt.Key_W,
         Qt.Key_U, Qt.Key_K, Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus,
+        Qt.Key_0,
     ))
 
     def _claims_key(self, event) -> bool:
@@ -3138,6 +3143,9 @@ class AnsiConsole(QPlainTextEdit):
         if ctrl and not alt and key == Qt.Key_Minus:
             self.bump_font(-1)
             return
+        if ctrl and not alt and key == Qt.Key_0:
+            self.reset_font()
+            return
         if ctrl and key == Qt.Key_C and self._copy_selection():
             return
         if not (self._send and self._alive):
@@ -3596,6 +3604,9 @@ class AnsiConsole(QPlainTextEdit):
             return
         if ctrl and key == Qt.Key_Minus:
             self.bump_font(-1)
+            return
+        if ctrl and key == Qt.Key_0:
+            self.reset_font()
             return
         if not self._alive:
             return

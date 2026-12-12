@@ -44,7 +44,12 @@ _SHGFI_ICON = 0x100
 _SHGFI_LARGEICON = 0x0
 _SHGFI_SMALLICON = 0x1
 _SHGFI_USEFILEATTRIBUTES = 0x10
-_SHGFI_ADDOVERLAYS = 0x20
+# Never SHGFI_ADDOVERLAYS (0x20): overlays (a sync client's ticks, a version
+# control's badges) are drawn by other programs' DLLs, which Windows then loads
+# into this process; one of them brought the whole .NET runtime along.  The
+# arrow of a shortcut is Windows' own.
+_SHGFI_LINKOVERLAY = 0x8000
+_SHORTCUTS = frozenset((".lnk", ".url", ".appref-ms"))
 _DI_MASK = 0x1
 _DI_NORMAL = 0x3
 
@@ -338,7 +343,8 @@ class ShellIcons(QObject):
         ext = os.path.splitext(path)[1].lower()
         if not is_dir and ext not in OWN_ICON_TYPES:
             return self.type_icon(ext, ask)
-        return self._icon(("path", os.path.normcase(path)), path, 0, _SHGFI_ADDOVERLAYS, ask)
+        arrow = _SHGFI_LINKOVERLAY if not is_dir and ext in _SHORTCUTS else 0
+        return self._icon(("path", os.path.normcase(path)), path, 0, arrow, ask)
 
     def new_batch(self) -> None:
         """Lookups asked for from now on go before those still waiting (the

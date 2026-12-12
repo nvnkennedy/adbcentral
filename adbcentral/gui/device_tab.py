@@ -1048,7 +1048,7 @@ class _TerminalWidgetBase(QWidget):
 
         font_size = QLabel()
         font_size.setObjectName("terminalFontSize")
-        font_size.setToolTip("Current terminal font size. Ctrl + mouse wheel also changes it.")
+        font_size.setToolTip("Current terminal font size. Ctrl + mouse wheel also changes it, Ctrl+0 resets it.")
         self.lbl_font_size = font_size
 
         restart_shell = QPushButton("Restart shell")
