@@ -21,10 +21,14 @@ from adbcentral.gui import settings as settings_mod  # noqa: E402
 
 
 def _pump(qapp, ms):
+    """*ms* of the event loop, and at least as many turns as a chain of timers
+    takes: on a busy PC one turn alone can last longer than that."""
     end = time.monotonic() + ms / 1000.0
-    while time.monotonic() < end:
+    turns = 0
+    while time.monotonic() < end or turns < 12:
         qapp.processEvents()
         time.sleep(0.005)
+        turns += 1
 
 
 class _Signal:
