@@ -385,3 +385,25 @@ def _kill(proc, tree: bool) -> None:
         proc.kill()
     except Exception:
         pass
+
+
+def end_this_process(code: int) -> None:
+    """End this process at once with *code*; never returns.  Everything that
+    matters is done before: files written, output flushed, programs ended.
+
+    ``os._exit`` is not at once on Windows: it still runs every loaded DLL's
+    clean-up, and Qt's deletes there what waited for its ``deleteLater()``
+    while PySide6's has already gone (an access violation, and Windows' error
+    report, as the GUI closed)."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32")
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+            kernel32.TerminateProcess(kernel32.GetCurrentProcess(), int(code) & 0xFFFFFFFF)
+        except Exception:  # then the ordinary way
+            pass
+    os._exit(int(code))

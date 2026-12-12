@@ -609,12 +609,14 @@ if Signal is not None:
 
         logging.getLogger("adbcentral.gui").error(
             "the host program has gone while ADB Central did not answer: ending it")
+        from ..proctree import end_this_process
+
         try:
             from ..scrcpy import stop_all
 
             stop_all(timeout=1.0)
         finally:
-            os._exit(1)
+            end_this_process(1)
 
     class OwnedEmbedder(Embedder):
         """Keeps *window* over the host window *parent*, as a window of its
