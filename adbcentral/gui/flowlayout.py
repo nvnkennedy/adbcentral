@@ -50,7 +50,15 @@ class FlowLayout(QLayout):
         return True
 
     def heightForWidth(self, width):
-        return self._do_layout(QRect(0, 0, width, 0), test_only=True)
+        # asked for the same width again and again in one layout pass: kept
+        # until something in it changes (invalidate)
+        height = self._rows_height.get(width)
+        if height is None:
+            height = self._do_layout(QRect(0, 0, width, 0), test_only=True)
+            if len(self._rows_height) > 16:
+                self._rows_height = {}
+            self._rows_height[width] = height
+        return height
 
     def setGeometry(self, rect):
         super().setGeometry(rect)
@@ -104,12 +112,7 @@ class FlowLayout(QLayout):
         widget = self.parentWidget()
         if self._width <= 0 or widget is None or not widget.isVisible():
             return 0
-        height = self._rows_height.get(self._width)
-        if height is None:
-            if len(self._rows_height) > 16:
-                self._rows_height = {}
-            height = self._rows_height[self._width] = self.heightForWidth(self._width)
-        return height
+        return self.heightForWidth(self._width)
 
     def sizeHint(self):
         return self.minimumSize()
@@ -281,7 +284,8 @@ class ToolbarFlowLayout(FlowLayout):
         if tool and style is None:
             style = int(button.toolButtonStyle().value)
         key = (id(button), icon_alone, label, style, button.font().key(),
-               button.iconSize().toTuple(), button.styleSheet(), button.style().name())
+               button.iconSize().toTuple(), button.styleSheet(), button.style().name(),
+               button.logicalDpiX())
         cache = self.__dict__.setdefault("_measured", {})
         if key in cache:
             return cache[key]

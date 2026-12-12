@@ -1954,6 +1954,10 @@ class MainWindow(QMainWindow):
         tabs = getattr(self, "tabs", None)
         if tabs is not None:
             kind = event.type()
+            if watched is tabs.tabBar() and kind in (QEvent.MouseButtonPress,
+                                                     QEvent.MouseButtonRelease):
+                # (a tab under the mouse keeps its place until it is let go)
+                self.side_by_side.dragging = kind == QEvent.MouseButtonPress
             if watched is tabs.tabBar() and kind in (QEvent.Resize, QEvent.Show, QEvent.Hide):
                 QTimer.singleShot(0, self._sync_session_header)
                 if kind == QEvent.Resize:  # a taller tab row moves the start page down
@@ -3461,6 +3465,9 @@ class MainWindow(QMainWindow):
         if trace is not None:
             trace.connect(self._log_trace)
         self._watch_connection(w)
+        maximized = getattr(w, "screen_maximized", None)
+        if maximized is not None:  # (over: what it held back is judged)
+            maximized.connect(lambda _on: self.side_by_side.look_again())
         w.screen_active.connect(self._on_screen_active)
         # More -> New terminal session / right-click the Terminal tab
         # (a stand-in tab may not have the signal)
@@ -3520,6 +3527,9 @@ class MainWindow(QMainWindow):
         """Offer *tab*'s device to :meth:`_auto_save_target` once it connects
         (``DeviceTab.connected`` fires once, after the tab is named)."""
         tab.connected.connect(lambda: self._auto_save_target(tab))
+        side = getattr(self, "side_by_side", None)  # (a stand-in window has none)
+        if side is not None:
+            tab.connected.connect(lambda: side.connected(tab))
 
     def _connected_target(self, tab):
         """The saved-target entry for a connected *tab*: USB by serial, network
@@ -5105,10 +5115,16 @@ class MainWindow(QMainWindow):
         session in it)."""
         w = self.tabs.widget(index)
         if getattr(w, "is_session_grid", False):
-            for session in w.sessions():
-                self.close_page(session)
+            self.close_pages(w.sessions())
         elif w is not None:
             self.close_page(w)
+
+    def close_pages(self, pages) -> None:
+        """Close *pages*, those of them that are still open."""
+        with self.side_by_side.closing_several():
+            for page in pages:
+                if page in self.all_pages():
+                    self.close_page(page)
 
     def close_page(self, w) -> None:
         """Close *w*, a tab's page or a session side by side."""
@@ -5151,7 +5167,10 @@ class MainWindow(QMainWindow):
         first = 0 if self.side_by_side.grid is None else 1  # (after the Pinned tab)
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
-        page, act_side = self.tabs.widget(idx), None
+        # The pages, not their indexes: the tabs may be others by the time a
+        # row of the menu is chosen (a device connects, a host closes one).
+        row = [self.tabs.widget(i) for i in range(n)]
+        page, act_side = row[idx], None
         if _is_device_tab(page):
             chosen_one = self.side_by_side.is_pinned(page)
             act_side = menu.addAction(icons.icon("pin", "amber" if chosen_one else "blue"),
@@ -5177,22 +5196,20 @@ class MainWindow(QMainWindow):
             else:
                 self.side_by_side.pin(page)
             return
-        # close by INDEX from the right so earlier indices stay valid (the
-        # Pinned tab goes only with Close all tabs)
+        # (the Pinned tab's sessions go only with Close all tabs)
         if chosen is act_close:
-            targets = [idx]
+            targets = [page]
         elif chosen is act_others:
-            targets = [i for i in range(first, n) if i != idx]
+            targets = row[first:idx] + row[idx + 1:]
         elif chosen is act_left:
-            targets = list(range(first, idx))
+            targets = row[first:idx]
         elif chosen is act_right:
-            targets = list(range(idx + 1, n))
+            targets = row[idx + 1:]
         elif chosen is act_all:
-            targets = list(range(n))
+            targets = self.all_pages()
         else:
             return
-        for i in sorted(targets, reverse=True):
-            self._close_tab(i)
+        self.close_pages(reversed(targets))
 
     def _grid_context_menu(self, global_pos) -> None:
         """Right-click on the Pinned tab."""
@@ -5200,7 +5217,7 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
         even = menu.addAction(icons.icon("columns", "blue"), "Make the sessions the same size",
-                              side.grid.even_out)
+                              lambda: side.grid is not None and side.grid.even_out())
         even.setEnabled(len(side.sessions) > 1)
         back = menu.addAction(icons.icon("pin", "amber"), "All back to tabs", side.unpin_all)
         back.setToolTip("Every session goes back to a tab of its own and goes on running")
@@ -5344,6 +5361,7 @@ class MainWindow(QMainWindow):
             if getattr(self, "_log_dock", None) is not None:
                 self._log_dock.setVisible(parts["log"])
             self._set_sidebar_visible(parts["sidebar"])
+            self.side_by_side.look_again()  # (what changed meanwhile is judged)
         button = getattr(self, "_work_button", None)
         if button is not None and button.isChecked() != on:
             button.blockSignals(True)

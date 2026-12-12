@@ -640,3 +640,276 @@ def test_no_page_is_cut_in_a_cell(window, size):
             assert not issues, cutcheck.describe(issues)
             labels = cell.head.findChildren(QLabel) + cell.head.findChildren(QToolButton)
             assert all(cell.head.rect().contains(label.geometry()) for label in labels)
+
+
+# ---- what must never move a session --------------------------------------------------------
+def _rest(extra=90):
+    _wait(sg._LOOK_MS + extra)
+
+
+@pytest.mark.parametrize("mode", ["auto", "pinned"])
+def test_f11_and_a_maximized_screen_move_no_session_with_the_log_open(window, mode):
+    """The log leaves too little room for four; both of them hide it."""
+    tabs = _open_some(window, 4)
+    settings_mod.update({"sessions_layout": mode})
+    _pin(window, *tabs)
+    _size(window, (1600, 920))
+    window.toggle_log()
+    window.resizeDocks([window._log_dock], [260], Qt.Vertical)
+    _rest()
+    assert window.side_by_side.grid is None  # (no cell would get its room)
+    window.toggle_work_area(True)
+    _rest()
+    assert window.side_by_side.grid is None
+    window.toggle_work_area(False)
+    _rest()
+    window.show_page(tabs[0])
+    tabs[0].show_subtab("controls")
+    tabs[0].mirror_tab.act_max.setChecked(True)
+    _rest()
+    assert window.side_by_side.grid is None and tabs[0].mirror_tab.is_maximized()
+    tabs[0].mirror_tab.act_max.setChecked(False)
+    # the window's own change meanwhile counts once it is over
+    window.toggle_work_area(True)
+    window.toggle_log()
+    _size(window, BIG)
+    assert window.side_by_side.grid is None
+    window.toggle_work_area(False)
+    window._log_dock.hide()
+    _rest()
+    assert window.side_by_side.grid is not None
+
+
+def test_a_change_of_room_during_a_move_is_judged_after_it(window, monkeypatch):
+    tabs = _open_some(window, 2)
+    side = window.side_by_side
+    real, rounds = side._into_cells, []
+
+    def into_cells(show):
+        real(show)
+        if not rounds:
+            window.resize(*SMALL)
+            side.look_again()
+        rounds.append(1)
+
+    monkeypatch.setattr(side, "_into_cells", into_cells)
+    side.pin(tabs[0])
+    monkeypatch.setattr(side, "look_again", lambda: None)  # (no other event helps)
+    _rest()
+    assert side.grid is None and rounds == [1]
+
+
+def test_a_host_area_of_nothing_says_nothing_and_a_maximized_cell_comes_back(
+        qapp, tmp_path, monkeypatch):
+    win = _make_window(tmp_path, monkeypatch, embedded=True)
+    try:
+        a, b = _open_some(win, 2)
+        win.fit_host_area(QSize(*BIG))
+        _pin(win, a, b)
+        grid = win.side_by_side.grid
+        grid.maximize(b)
+        win.fit_host_area(QSize(1, 1))
+        _rest()
+        assert win.side_by_side.grid is grid and grid.maximized() is b
+        win.fit_host_area(QSize(1000, 600))
+        _rest()
+        assert win.side_by_side.grid is None
+        win.fit_host_area(QSize(*BIG))
+        _rest()
+        assert win.side_by_side.grid.maximized() is b and win.current_page() is b
+    finally:
+        win.close()
+        win.deleteLater()
+        _wait()
+
+
+# ---- the framed cell has the keyboard -------------------------------------------------------
+class _Keys(sg.QObject):
+    """Who gets the keys typed into the window."""
+
+    def __init__(self, window):
+        super().__init__()
+        self.window, self.got = window, []
+
+    def eventFilter(self, watched, event):  # noqa: N802
+        if event.type() == QEvent.KeyPress and event.text() == "x" and hasattr(watched, "parentWidget"):
+            self.got.append(watched)
+        return False
+
+    def session(self):
+        """The sessions a typed "x" reached."""
+        self.got.clear()
+        QApplication.instance().installEventFilter(self)
+        QTest.keyClick(self.window.windowHandle(), Qt.Key_X)
+        QApplication.instance().removeEventFilter(self)
+        return {tab.session["name"] for tab in self.window._device_tabs() for w in self.got
+                if tab is w or tab.isAncestorOf(w)}
+
+
+def _click(win, widget):
+    QTest.mouseClick(win.windowHandle(), Qt.LeftButton, Qt.NoModifier,
+                     widget.mapTo(win, widget.rect().center()))
+    _wait()
+
+
+def _framed(win):
+    grid = win.side_by_side.grid
+    found = [tab.session["name"] for tab in grid.sessions()
+             if grid.cell(tab).property("active") == "true"]
+    assert len(found) == 1 and win.current_page().session["name"] == found[0]
+    return found[0]
+
+
+def test_whatever_frames_a_cell_gives_it_the_keyboard(window, qapp, monkeypatch):
+    a, b, c = _open_some(window, 3)
+    _pin(window, a, b, c)
+    window.activateWindow()
+    keys = _Keys(window)
+    names = {tab: tab.session["name"] for tab in (a, b, c)}
+
+    def check(tab, what):
+        _wait()
+        assert (_framed(window), keys.session()) == (names[tab], {names[tab]}), what
+
+    def more():
+        monkeypatch.setattr(b._page_row.btn_more, "showMenu", lambda: None)
+        _click(window, b._page_row.btn_more)
+        for popup in iter(QApplication.activePopupWidget, None):
+            popup.close()
+
+    api = ControlApi(window, token="secret")
+    window.store.save({"name": "Phone", "type": "usb", "serial": "R58M12345", "pinned": True})
+    ways = {
+        "head": lambda: _click(window, window.side_by_side.grid.cell(b).head),
+        "page icon": lambda: _click(window, b._page_row.button_for("files")),
+        "API show": lambda: api._show({"serial": "R58M12345"}),
+        "API show a page": lambda: api._show({"serial": "R58M12345", "page": "logcat"}),
+        "session tree": lambda: window.open_saved("Phone"),
+        "Ctrl+2": lambda: QTest.keyClick(window.windowHandle(), Qt.Key_2, Qt.ControlModifier),
+        "maximize": lambda: (window.side_by_side.grid.maximize(b),
+                             window.side_by_side.grid.maximize(None)),
+        "a toolbar": lambda: (b.show_subtab("logcat"), _wait(), _click(
+            window, next(x for x in b.logcat.findChildren(QToolButton) if x.isVisible()
+                         and x.isEnabled() and x.menu() is None))),
+    }
+    for what, way in ways.items():
+        window.side_by_side.focus_cell(1)
+        check(a, "before " + what)
+        way()
+        check(b, what)
+    window.side_by_side.focus_cell(3)
+    _size(window, SMALL)
+    assert keys.session() == {names[c]}
+    _size(window, BIG)
+    check(c, "to tabs and back")
+    window.close_page(c)
+    check(a, "the active one closed")
+
+
+def test_a_click_on_the_picture_frames_its_cell(window, monkeypatch):
+    """scrcpy's window reports the click itself, also while the screen's place
+    has Qt's focus already."""
+    a, b = _open_some(window, 2)
+    _pin(window, a, b)
+    a.show_subtab("controls")
+    window.side_by_side.focus_cell(2)
+    panel = a.mirror_tab
+    panel._child_hwnd = 4242
+    try:
+        panel._on_embedded_child_click()
+        assert window.side_by_side.grid.active() is a
+    finally:
+        panel._click_focus_timer.stop()
+        panel._child_hwnd = None
+
+
+def test_a_move_in_the_background_keeps_the_keyboard(window, monkeypatch):
+    """ADB Central is not the active window: no widget "has" the focus, the
+    window remembers which one gets it."""
+    a, b = _open_some(window, 2)
+    _pin(window, a, b)
+    window.side_by_side.focus_cell(2)
+    b.shell.focus_terminal()
+    term = b.shell.android_widget.term
+    assert window.focusWidget() is term
+    monkeypatch.setattr(sg.QApplication, "focusWidget", staticmethod(lambda: None))
+    window.resize(*SMALL)
+    _rest()
+    assert window.side_by_side.grid is None and window.focusWidget() is term
+    window.resize(*BIG)
+    _rest()
+    assert window.side_by_side.grid is not None and window.focusWidget() is term
+
+
+# ---- an open menu, closing several ------------------------------------------------------------
+def test_the_tab_menu_closes_the_tab_it_was_opened_on(window, monkeypatch):
+    import adbcentral.gui.main_window as mw
+
+    a, b, c = _open_some(window, 3)
+    _pin(window, b, c)
+
+    def while_open(menu, _pos):  # the sessions move (a host asked) while it is open
+        window.side_by_side.set_mode("compact")
+        return next(x for x in menu.actions() if x.text().startswith("Close tab"))
+
+    monkeypatch.setattr(mw, "exec_menu", while_open)
+    window._tab_context_menu(window.tabs.tabBar().tabRect(1).center())  # a's tab
+    assert a._session_closed and not b._session_closed and not c._session_closed
+
+
+def test_no_session_moves_under_an_open_menu(window):
+    a, b = _open_some(window, 2)
+    _pin(window, a, b)
+    menu = QMenu(window)
+    menu.addAction("x")
+    menu.popup(QPoint(20, 20))
+    assert QApplication.activePopupWidget() is menu
+    _size(window, SMALL)
+    assert window.side_by_side.grid is not None
+    menu.close()
+    _rest()
+    assert window.side_by_side.grid is None
+
+
+def test_the_pinned_tab_closes_in_one_go(window, monkeypatch):
+    tabs = _open_some(window, 4)
+    _pin(window, *tabs)
+    moves = []
+    grid = window.side_by_side.grid
+    monkeypatch.setattr(type(grid), "arrange", lambda self, order: moves.append(len(order)))
+    window._close_tab(0)
+    _wait()
+    assert moves == [] and all(tab._session_closed for tab in tabs)
+    assert window.tabs.count() == 0 and window.side_by_side.grid is None
+
+
+# ---- a device that says its serial later --------------------------------------------------------
+def test_the_only_device_goes_back_once_it_has_said_which_it_is(window):
+    def only(serial):
+        window._add_device_tab({"name": "Only", "type": "usb", "serial": ""}, "Only")
+        tab = window.current_page()
+        tab._started_connect = True
+        return tab, lambda: tab._on_connected(_Handler(serial), {
+            "_probe_pending": True, "_quick_identity": True, "manufacturer": "Google",
+            "model": "Only"})
+
+    tab, connect = only("ONLY01")
+    _pin(window, tab)
+    assert settings_mod.get("grid_sessions") == []
+    connect()
+    _wait()
+    assert settings_mod.get("grid_sessions") == ["usb|ONLY01|"]
+    window.close_page(tab)
+    tab, connect = only("ONLY01")
+    assert not window.side_by_side.is_pinned(tab)
+    connect()
+    _wait()
+    assert window.side_by_side.holds(tab)
+    window.close_page(tab)
+    # taken out before it connected: it stays out
+    tab, connect = only("ONLY01")
+    window.side_by_side.pin(tab)
+    window.side_by_side.unpin(tab)
+    connect()
+    _wait()
+    assert not window.side_by_side.is_pinned(tab)

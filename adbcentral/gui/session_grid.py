@@ -24,6 +24,8 @@ pages, of one session or of several.
 
 from __future__ import annotations
 
+import contextlib
+
 from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QMenu, QSplitter,
@@ -43,6 +45,7 @@ AUTO_HOLD = QSize(40, 30)
 # minimum, and the tallest one's below the cell's head and its row of pages.
 CELL_LEAST = QSize(640, 350)
 _FIT_HOLD = 12  # (the same for a cell's room)
+NO_SIZE = QSize(320, 160)  # less is no size to judge by
 GAP = 6  # between the cells, and around them
 _REMEMBERED = 24  # sessions, the latest pinned
 _LOOK_MS = 150  # a window being dragged to a size is judged once it rests
@@ -80,15 +83,28 @@ def side_by_side(mode: str, count: int, area: QSize, page: QSize, shown: bool) -
     return area.width() >= least.width() and area.height() >= least.height()
 
 
+def frame_cell_of(widget) -> None:
+    """A click on *widget* that Qt does not see (on scrcpy's window): its cell
+    is the active one, if it is in a cell."""
+    grid = _grid_of(widget)
+    if grid is not None:
+        grid.set_active(grid.session_of(widget))
+
+
+def _grid_of(widget):
+    parent = widget.parentWidget()
+    while parent is not None and not getattr(parent, "is_session_grid", False):
+        parent = parent.parentWidget()
+    return parent
+
+
 def take_keyboard(widget) -> None:
     """The keyboard to *widget* for something its page did by itself: a shell
     that opened or came back.  In a cell only the active one's page takes it:
     with several sessions in sight, one that reconnects must not pull the
     keyboard out of the one the user types in."""
-    parent = widget.parentWidget()
-    while parent is not None and not getattr(parent, "is_session_grid", False):
-        parent = parent.parentWidget()
-    if parent is None or parent.session_of(widget) is parent.active():
+    grid = _grid_of(widget)
+    if grid is None or grid.session_of(widget) is grid.active():
         widget.setFocus(Qt.OtherFocusReason)
 
 
@@ -190,9 +206,8 @@ class SessionCell(QFrame):
         self.set_active(False)
 
     def take_in(self) -> None:
-        """The session itself, once the cell has its place: every change of
-        parent applies the stylesheet to all of a session's widgets again
-        (about 0.1 s), and moving the filled cell was a second one."""
+        """The session itself, once the cell has its place and its size: its
+        pages are laid out once, for that size."""
         if self.layout().indexOf(self.session) >= 0:
             return
         fit = getattr(self.session, "set_in_grid", None)
@@ -292,12 +307,18 @@ class _Line(QSplitter):
     def createHandle(self):  # noqa: N802 (Qt's name)
         return _Divider(self.orientation(), self)
 
+    def live(self) -> list:
+        """What it holds, without the cells of closed sessions."""
+        found = [self.widget(i) for i in range(self.count())]
+        return [widget for widget in found if not getattr(widget, "buried", False)]
+
     def shown(self) -> list:
         return [self.widget(i) for i in range(self.count()) if not self.widget(i).isHidden()]
 
     def _on_moved(self, *_args) -> None:
-        sizes = self.sizes()
-        if len(self.shown()) == 2 and sum(sizes) > 0:
+        shown = self.shown()
+        sizes = [size for at, size in enumerate(self.sizes()) if self.widget(at) in shown]
+        if len(shown) == 2 and sum(sizes) > 0:
             self.share = sizes[0] / sum(sizes)
             self.moved.emit()
 
@@ -307,12 +328,14 @@ class _Line(QSplitter):
         self.moved.emit()
 
     def apply(self) -> None:
-        if len(self.shown()) != 2:
+        shown = self.shown()
+        if len(shown) != 2:
             return
         total = (self.width() if self.orientation() == Qt.Horizontal else self.height()) - GAP
         if total > 1:
             first = round(total * self.share)
-            self.setSizes([first, total - first])
+            room = {self.indexOf(shown[0]): first, self.indexOf(shown[1]): total - first}
+            self.setSizes([room.get(at, 0) for at in range(self.count())])
 
     def resizeEvent(self, event):  # noqa: N802 (Qt's name)
         super().resizeEvent(event)
@@ -389,15 +412,9 @@ class SessionGrid(QWidget):
     def release(self, session, place) -> None:
         """*session* leaves: *place(session)* puts it where it goes, out of
         its cell, and the cell is deleted."""
-        cell = self.cell(session)
+        cell = self._take_out(session)
         if cell is None:
             return
-        if self._maximized is session:
-            self.maximize(None)
-        screen = getattr(session, "screen_maximized", None)
-        if screen is not None:
-            screen.disconnect(self._on_screen_maximized)
-        self._cells.remove(cell)
         fit = getattr(session, "set_in_grid", None)
         if fit is not None:
             fit(False)
@@ -405,8 +422,30 @@ class SessionGrid(QWidget):
         cell.hide()
         cell.setParent(None)
         cell.deleteLater()
+
+    def bury(self, session) -> None:
+        """*session* closes: its cell is hidden with the session in it, and
+        goes once that is deleted (its screen may take a while to end).
+        Giving the session another parent first took longer than closing it."""
+        cell = self._take_out(session)
+        if cell is not None:
+            cell.buried = True
+            cell.hide()
+            session.destroyed.connect(cell.deleteLater)
+
+    def _take_out(self, session):
+        cell = self.cell(session)
+        if cell is None:
+            return None
+        if self._maximized is session:
+            self.maximize(None)
+        screen = getattr(session, "screen_maximized", None)
+        if screen is not None:
+            screen.disconnect(self._on_screen_maximized)
+        self._cells.remove(cell)
         if self._active is session:
             self._active = None
+        return cell
 
     def arrange(self, order) -> None:
         """Each session of *order* in its place, the added ones into their
@@ -414,10 +453,16 @@ class SessionGrid(QWidget):
         self._cells.sort(key=lambda cell: order.index(cell.session))
         for line, cells in ((self.top, self._cells[:2]), (self.bottom, self._cells[2:])):
             for at, cell in enumerate(cells):
-                if line.indexOf(cell) != at:
-                    line.insertWidget(at, cell)
-                cell.take_in()
+                have = line.live()
+                if have[at:at + 1] != [cell]:  # (one more change of parent: only where needed)
+                    line.insertWidget(line.indexOf(have[at]) if at < len(have) else line.count(),
+                                      cell)
         self._show_cells()
+        self.layout().activate()
+        for line in self.lines():
+            line.apply()  # (each cell its size, before anything is in it)
+        for cell in self._cells:
+            cell.take_in()
         if self._active is None and self._cells:
             self.set_active(self._cells[0].session)
 
@@ -460,22 +505,35 @@ class SessionGrid(QWidget):
             session = self.session_of(self.window().childAt(event.position().toPoint()))
             if session is not None:
                 self.set_active(session)
+                # once what was clicked has had its chance to take the keyboard
+                QTimer.singleShot(0, self, self._keyboard_to_active)
         return False
 
-    def give_keyboard(self, session) -> None:
-        """*session*'s cell, and the keyboard to its page."""
-        if self.cell(session) is None:
+    def _keyboard_to_active(self) -> None:
+        if self._active is not None and self.isVisible() and not self.moving:
+            self.give_keyboard(self._active)
+
+    def give_keyboard(self, session, had=False) -> None:
+        """*session*'s cell, and the keyboard to its page, unless it is in
+        that cell already.  *had*: the widget that had it, where Qt may have
+        moved it since.  (The window's focus widget, not the program's: that
+        is none while another program is the active one.)"""
+        cell = self.cell(session)
+        if cell is None:
             return
         self.set_active(session)
+        has = self.window().focusWidget() if had is False else had
         focus = getattr(session, "focus_page", None)
-        if focus is not None and not session.isAncestorOf(QApplication.focusWidget() or self):
+        if focus is not None and (has is None or not cell.isAncestorOf(has)):
             focus()
 
     def reveal(self, session) -> None:
-        """*session*'s cell in sight, and the active one."""
+        """*session*'s cell in sight, the active one, with the keyboard."""
         if self._maximized not in (None, session):
             self.maximize(None)
         self.set_active(session)
+        if not self.moving:
+            self.give_keyboard(session)
 
     # ---- one cell fills the tab ----
     def maximized(self):
@@ -489,6 +547,7 @@ class SessionGrid(QWidget):
         if session is self._maximized or (session is not None and self.cell(session) is None):
             return
         was, self._maximized = self._maximized, session
+        had = self.window().focusWidget()
         leave = getattr(was, "leave_screen_maximized", None)
         if leave is not None:
             leave()  # (its screen had the whole window: that ends with it)
@@ -498,6 +557,9 @@ class SessionGrid(QWidget):
             self.set_active(session)
         self._show_cells()
         self.maximized_changed.emit()
+        if not self.moving:
+            # (a cell that goes hands the focus to any widget that is left)
+            self.give_keyboard(self._active, had)
 
     def _on_screen_maximized(self, on: bool) -> None:
         """Maximize above a session's screen: the screen gets the window, so
@@ -560,6 +622,13 @@ class GridKeeper(QObject):
         self.host_area = None  # the area a host program gives (logical px)
         self._preview = None  # a host's unsaved choice of sessions_layout
         self._busy = False
+        self._again = False  # the room changed while sessions were moving
+        self._later = None  # the session to show once they may move
+        self._closing_several = False
+        self._gone = False  # (and a cell was taken out meanwhile)
+        self._maximized = None  # the session whose cell filled the tab, for the next grid
+        self._kept_out = []  # taken out before they could say which device they are
+        self.dragging = False  # a tab is being dragged
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(_LOOK_MS)
@@ -575,13 +644,13 @@ class GridKeeper(QObject):
             raise ValueError(f"unknown sessions layout: {mode!r}")
         self._preview = None
         self._save({"sessions_layout": mode})
-        self.settle()
+        self.settle(asked=True)
 
     def show_mode(self, mode: str) -> None:
         """The setting changed elsewhere (the Settings dialog, a host
         program), or a host previews it unsaved."""
         self._preview = mode if settings_mod.get("sessions_layout", "auto") != mode else None
-        self.settle()
+        self.settle(asked=True)
 
     def _save(self, changes: dict) -> None:
         try:
@@ -605,18 +674,43 @@ class GridKeeper(QObject):
         tabs = self.window.tabs
         return QSize(tabs.width(), tabs.height() - tabs.tabBar().sizeHint().height())
 
-    def _wanted(self) -> bool:
+    def _holds_still(self) -> bool:
+        """The work area (F11) or a maximized screen is on: they hide the
+        menus, the log and the tree for a while, and the room they win is no
+        reason to move a session (it would end the maximized screen)."""
+        if getattr(self.window, "_work_area_saved", None) is not None:
+            return True
+        for page in self.window.all_pages():
+            panel = getattr(page, "mirror_tab", None)
+            if panel is not None and panel.isVisible() and panel.is_maximized():
+                return True
+        return False
+
+    def _wanted(self, asked: bool) -> bool:
         mode, shown = self.mode(), self.grid is not None
         if not self.sessions or mode == "compact":
             return False
-        if not self.window.isVisible():
-            return shown  # (its size says nothing yet)
-        return side_by_side(mode, len(self.sessions), self.area(), self.page_room(), shown)
+        if not self.window.isVisible() or (not asked and self._holds_still()):
+            return shown
+        area, page = self.area(), self.page_room()
+        for size in (area, page):
+            if size.width() < NO_SIZE.width() or size.height() < NO_SIZE.height():
+                return shown  # (a host's area folded away for a moment)
+        return side_by_side(mode, len(self.sessions), area, page, shown)
 
     def look_again(self) -> None:
         """The window's room may have changed."""
-        if self.sessions and not self._busy:
+        if self._busy:
+            self._again = True  # (judged once the move is over)
+        elif self.sessions:
             self._timer.start()
+
+    def _must_wait(self) -> bool:
+        """A menu, a dialog or a dragged tab stands on the tabs as they are."""
+        if self.dragging and QApplication.mouseButtons() == Qt.NoButton:
+            self.dragging = False
+        return bool(self.dragging or QApplication.activePopupWidget()
+                    or QApplication.activeModalWidget())
 
     # ---- what the user asks ----
     def is_pinned(self, session) -> bool:
@@ -634,11 +728,8 @@ class GridKeeper(QObject):
                              "is room for. Take one back to a tab first.")
             return False
         self.sessions.append(session)
-        key = self._key(session)
-        if key:
-            known = [k for k in self._remembered() if k != key] + [key]
-            self._save({"grid_sessions": known[-_REMEMBERED:]})
-        self.settle(session)
+        self._remember(session)
+        self.settle(session, asked=True)
         if self.grid is None:
             self.window._log(f"[INFO] {self.window.page_title(session)}: {self._why_tabs()}")
         return True
@@ -659,14 +750,23 @@ class GridKeeper(QObject):
             return
         self.sessions.remove(session)
         self._forget([session])
-        self.settle()
+        self.settle(asked=True)
 
     def unpin_all(self) -> None:
         sessions, self.sessions = self.sessions, []
         self._forget(sessions)
-        self.settle()
+        self.settle(asked=True)
+
+    def _remember(self, session) -> None:
+        key = self._key(session)
+        if key:
+            known = [k for k in self._remembered() if k != key] + [key]
+            self._save({"grid_sessions": known[-_REMEMBERED:]})
+        if session in self._kept_out:
+            self._kept_out.remove(session)
 
     def _forget(self, sessions) -> None:
+        self._kept_out.extend(s for s in sessions if not self._key(s))
         keys = {self._key(session) for session in sessions}
         known = self._remembered()
         kept = [key for key in known if key not in keys]
@@ -689,8 +789,17 @@ class GridKeeper(QObject):
                  else getattr(session, "_session_number", ""))
         return "|".join(str(part) for part in (*identity, which))
 
+    def connected(self, session) -> None:
+        """*session* knows its device ("the only device" had no serial till
+        then): remembered, or put back, by that."""
+        if session in self.sessions:
+            if self._key(session) not in self._remembered():
+                self._remember(session)
+        elif session not in self._kept_out:
+            self.opened(session)
+
     def opened(self, session) -> None:
-        """A session's tab opened: one that was in the grid goes back there."""
+        """A session opened: one that was in the grid goes back there."""
         if session in self.sessions or len(self.sessions) >= MOST:
             return
         key, known = self._key(session), self._remembered()
@@ -702,36 +811,56 @@ class GridKeeper(QObject):
             return known.index(own) if own in known else len(known)
 
         self.sessions = sorted([*self.sessions, session], key=place)
-        self.settle(session)
+        self.settle(session if self.window.current_page() is session else None)
 
     def closed(self, session) -> bool:
-        """*session* closes.  True when it was in a cell, which is gone then
-        (the session may outlive it: see mirror_panel.delete_when_released)."""
-        if session in self.sessions:
-            self.sessions.remove(session)
+        """*session* closes.  True when it was in a cell, which is out of sight
+        then and goes with it."""
+        for kept in (self.sessions, self._kept_out):
+            if session in kept:
+                kept.remove(session)
         if not self.holds(session):
             return False
 
-        def away(widget):
-            widget.hide()
-            widget.setParent(self.window.tabs)
-
         self.grid.moving = True
-        self.grid.release(session, away)
+        self.grid.bury(session)
         self.grid.moving = False
-        self.settle(gone=True)
+        if self._closing_several:
+            self._gone = True
+        else:
+            self.settle(gone=True, asked=True)
         return True
 
+    @contextlib.contextmanager
+    def closing_several(self):
+        """The cells left over move up once, not after each session."""
+        self._closing_several = True
+        try:
+            yield
+        finally:
+            self._closing_several = False
+            gone, self._gone = self._gone, False
+            if gone:
+                self.settle(gone=True, asked=True)
+
     # ---- moving them ----
-    def settle(self, show=None, *, gone: bool = False) -> None:
+    def settle(self, show=None, *, gone: bool = False, asked: bool = False) -> None:
         """Put every chosen session where it belongs.  *show*: the session to
         have on screen then (else what was); *gone*: a cell was taken out, the
-        others move up."""
+        others move up; *asked*: the user's own doing (else it waits for an
+        open menu, and the work area and a maximized screen hold it)."""
         window = self.window
         if self._busy or getattr(window, "_closing", False):
             return
+        if not asked and self._must_wait():
+            self._later = show if show is not None else self._later
+            self._timer.start()
+            return
         self._timer.stop()
-        wanted, grid = self._wanted(), self.grid
+        if show is None and self._later in self.sessions:
+            show = self._later
+        self._later = None
+        wanted, grid = self._wanted(asked), self.grid
         if not wanted and grid is None:
             return
         if (wanted and grid is not None and grid.sessions() == self.sessions
@@ -739,7 +868,9 @@ class GridKeeper(QObject):
             return  # (a size that changes nothing)
         tabs = window.tabs
         show = show if show is not None else window.current_page()
-        focus, native = QApplication.focusWidget(), self._native_screen()
+        # (the window's: while another program is the active one, that alone
+        # knows which widget gets the keyboard)
+        focus, native = window.focusWidget(), self._native_screen()
         self._busy = True
         tabs.setUpdatesEnabled(False)
         tabs.blockSignals(True)
@@ -756,6 +887,9 @@ class GridKeeper(QObject):
         tabs.currentChanged.emit(tabs.currentIndex())
         window._update_center()
         self._give_focus_back(focus, native)
+        if self._again:
+            self._again = False
+            self.look_again()  # (by the timer, and only a move asks again)
 
     def _into_cells(self, show) -> None:
         window, tabs, grid = self.window, self.window.tabs, self.grid
@@ -785,6 +919,9 @@ class GridKeeper(QObject):
                 grid.add(session, title, window.session_place(session))
                 window._refresh_tab_icon(session)
         grid.arrange(self.sessions)
+        if self._maximized in self.sessions:
+            grid.maximize(self._maximized)  # (as it was when there was room last)
+        self._maximized = None
         if show in self.sessions:
             grid.reveal(show)
         grid.moving = False
@@ -796,6 +933,7 @@ class GridKeeper(QObject):
         was_open = tabs.currentWidget() is grid
         at = tabs.indexOf(grid) + 1
         sessions, active = grid.sessions(), grid.active()
+        self._maximized = grid.maximized()
         for offset, session in enumerate(sessions):
             self._to_tab(session, at + offset)
         if was_open:
@@ -806,7 +944,10 @@ class GridKeeper(QObject):
         self.grid = None
         tabs.set_tab_tone(grid, None)
         tabs.removeTab(tabs.indexOf(grid))
-        grid.deleteLater()
+        # (a closed session may still be in it, waiting for its screen to end)
+        from .mirror_panel import delete_when_released
+
+        delete_when_released(grid)
 
     def _to_tab(self, session, index: int) -> None:
         title = self.grid.cell(session).title
@@ -824,30 +965,37 @@ class GridKeeper(QObject):
 
     def _give_focus_back(self, focus, native) -> None:
         """The keyboard stays where it was (hidden for the move, the widget
-        had lost it)."""
+        had lost it); where that has gone, it goes to the page on screen."""
+        window, grid = self.window, self.grid
+        page = window.current_page()
         try:
-            if focus is None or focus.window() is not self.window:
-                return
-            grid, active = self.grid, self.window.current_page()
-            if grid is not None and grid.session_of(active) is not None and (
-                    not focus.isVisible() or grid.session_of(focus) not in (None, active)):
-                grid.give_keyboard(active)  # (its session left, or another one came forward)
-                return
-            if not focus.isVisible():
-                return
-            if native is not None and focus is native.container:
+            there = (focus is not None and focus.isVisible() and focus.window() is window)
+        except RuntimeError:  # (it went with a closed session)
+            there = False
+        in_cell = grid is not None and grid.cell(page) is not None
+        if there and in_cell and grid.session_of(focus) not in (None, page):
+            there = False  # (another session came forward)
+        if not there:
+            if in_cell:
+                grid.give_keyboard(page, None)
+            elif focus is not None and hasattr(page, "focus_page"):
+                page.focus_page()
+        elif native is not None and focus is native.container:
+            if window.isActiveWindow():
                 native._focus_embedded()
-            elif not focus.hasFocus():
+            else:  # (the panel hands it to scrcpy when the window is active again)
                 focus.setFocus(Qt.OtherFocusReason)
-        except RuntimeError:
-            pass  # (it went with a closed session)
+                native._native_keyboard = True
+        elif window.focusWidget() is not focus:
+            focus.setFocus(Qt.OtherFocusReason)
 
     # ---- the tab, and the dividers ----
     def _name_tab(self) -> None:
         tabs = self.window.tabs
         index = tabs.indexOf(self.grid)
-        tabs.setTabText(index, f"Pinned ({len(self.sessions)})")
-        names = ", ".join(self.window.page_title(session) for session in self.sessions)
+        sessions = self.grid.sessions()
+        tabs.setTabText(index, f"Pinned ({len(sessions)})")
+        names = ", ".join(self.window.page_title(session) for session in sessions)
         tabs.setTabToolTip(index, f"Sessions side by side: {names}. Ctrl+1 to Ctrl+{MOST} go to a "
                                   "session. " + NOT_THE_FAVOURITE)
 
@@ -874,7 +1022,6 @@ class GridKeeper(QObject):
         sessions = grid.sessions()
         if number <= len(sessions):
             grid.reveal(sessions[number - 1])
-            grid.give_keyboard(sessions[number - 1])
 
     @staticmethod
     def _shares() -> list:

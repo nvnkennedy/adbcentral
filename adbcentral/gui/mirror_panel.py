@@ -38,6 +38,7 @@ from .fileutil import download_dir, saved_dialog
 from .flowlayout import ToolbarFlowLayout
 from .icons import icon as _icon
 from .qtutil import FunctionThread, park_thread, thread_running
+from .session_grid import frame_cell_of
 
 _log = logging.getLogger(__name__)
 
@@ -2585,6 +2586,7 @@ class MirrorPanel(QWidget):
         """
         if self._closing or not self._child_hwnd:
             return
+        frame_cell_of(self)  # (side by side with others: the keyboard is this one's)
         self._click_focus_recheck = True
         self._click_focus_timer.start(self._CLICK_FOCUS_DELAY_MS)
 
