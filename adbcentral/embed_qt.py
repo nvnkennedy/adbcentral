@@ -29,7 +29,7 @@ import sys
 import threading
 import time
 
-from .embed import Embedded, ADBCentralError, launch
+from .embed import Embedded, ADBCentralError, _answering_windows, launch
 
 _BINDINGS = ("PyQt5", "PySide6", "PyQt6", "PySide2")
 
@@ -59,6 +59,24 @@ def _attribute(name: str):
     return found if found is not None else getattr(QtCore.Qt.WidgetAttribute, name)
 
 
+class _Life:
+    """What the widget's threads know of it.  Not the widget itself: that may
+    be gone by the time they ask."""
+
+    def __init__(self):
+        self.over = threading.Event()  # closed, or deleted
+        self.taken = threading.Event()  # the widget has the started ADB Central
+
+
+def _wait_at_most(done: threading.Event, seconds: float) -> None:
+    """Wait on the program's window thread, which goes on taking what other
+    threads send its windows (ADB Central's lies in one of them)."""
+    if sys.platform == "win32":
+        _answering_windows(lambda: done.wait(seconds))
+    else:
+        done.wait(seconds)
+
+
 class ADBCentralWidget(QtWidgets.QWidget):
     """A widget that holds a whole ADB Central (see the module's notes).
 
@@ -74,7 +92,9 @@ class ADBCentralWidget(QtWidgets.QWidget):
     that as its minimum size (never below 320 x 240); without, the widget's
     minimum stays yours to set.  A new minimum counts once it has held for
     :attr:`SETTLE_MS` (ADB Central's minimum jumps for a moment as it starts,
-    and a layout that followed each jump would jump with it).  (Not
+    and a layout that followed each jump would jump with it).  No method
+    waits for ADB Central; only as the program quits (``aboutToQuit``) the
+    widget gives it up to :attr:`QUIT_WAIT_S` to take the request to close.  (Not
     ``event``: that name is QWidget's own, and taking it crashed the
     widget.)"""
 
@@ -87,6 +107,7 @@ class ADBCentralWidget(QtWidgets.QWidget):
 
     BASE_MINIMUM = (320, 240)
     SETTLE_MS = 300
+    QUIT_WAIT_S = 1.0
     CLOSE_WAIT_S = 60.0  # from ADB Central's "closing" to its end, at most
 
     def __init__(self, parent=None, *, exe=None, hide=(), autostart: bool = True,
@@ -115,6 +136,9 @@ class ADBCentralWidget(QtWidgets.QWidget):
         self._settle.timeout.connect(self._apply_minimum)
         self._starting = False
         self._closed = False
+        self._life = life = _Life()
+        # (no method of the widget: it is gone when this is called)
+        self.destroyed.connect(lambda *_a: life.over.set())
         # results of the worker threads, handed to this widget's thread
         self._result.connect(self._on_result)
         # The program quits: ADB Central closes now, as File > Exit does, rather
@@ -132,25 +156,43 @@ class ADBCentralWidget(QtWidgets.QWidget):
             return
         self._starting = True
         parent = int(self.winId())
+        life = self._life
+        options = {"exe": self._exe, "hide": self._hide, "timeout": self._timeout,
+                   "layout": self._layout, "theme": self._theme, "hosting": self._hosting}
 
         def work():
             try:
-                self._result.emit(("started", launch(parent, exe=self._exe, hide=self._hide,
-                                                     timeout=self._timeout, layout=self._layout,
-                                                     theme=self._theme,
-                                                     hosting=self._hosting)))
+                client = launch(parent, **options)
             except ADBCentralError as exc:
-                self._result.emit(("failed", str(exc)))
+                self._tell("failed", str(exc))
+                return
+            # Handed over, or closed here: the widget may have gone meanwhile,
+            # and so may the event loop that would bring it this.
+            if self._tell("started", client):
+                while not life.taken.wait(0.1):
+                    if life.over.is_set():
+                        break
+            if not life.taken.is_set():
+                client.close()
 
         threading.Thread(target=work, name="adbcentral-embed-start", daemon=True).start()
+
+    def _tell(self, kind: str, value) -> bool:
+        """Hand a worker's result to the widget's thread; False when the
+        widget has gone."""
+        try:
+            self._result.emit((kind, value))
+            return True
+        except RuntimeError:
+            return False
 
     def _on_result(self, item) -> None:
         kind, value = item
         if kind == "started":
             self._starting = False
             if self._closed:
-                threading.Thread(target=value.close, daemon=True).start()
-                return
+                return  # (the starting thread closes it)
+            self._life.taken.set()
             self.client = value
             threading.Thread(target=self._follow_events, args=(value,),
                              name="adbcentral-embed-events", daemon=True).start()
@@ -220,20 +262,34 @@ class ADBCentralWidget(QtWidgets.QWidget):
             self.minimum_changed.emit(width, height)
 
     def stop(self) -> None:
-        """Close ADB Central (it also closes by itself when this widget goes)."""
+        """Close ADB Central (it also closes by itself when this widget goes).
+        Returns at once: :attr:`finished` says when it has closed."""
         self._closed = True
+        self._life.over.set()
         client = self.client
         if client is not None:
             threading.Thread(target=client.close, daemon=True).start()
 
     def _on_quit(self) -> None:
         self._closed = True
+        self._life.over.set()
         client = self.client
-        if client is not None:
+        if client is None:
+            return
+        asked = threading.Event()
+
+        def ask():
             try:
                 client.quit()
             except ADBCentralError:
                 pass
+            finally:
+                asked.set()
+
+        # One that hangs is not waited for: it ends when it finds its window
+        # gone, as the program ends.
+        threading.Thread(target=ask, name="adbcentral-embed-quit", daemon=True).start()
+        _wait_at_most(asked, self.QUIT_WAIT_S)
 
     def showEvent(self, event):
         super().showEvent(event)

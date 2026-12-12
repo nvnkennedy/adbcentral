@@ -656,6 +656,11 @@ def main(argv=None):
         # Always open maximized; the workspace (sidebar, screen and controls
         # side by side) is designed for the full screen.
         _window.showMaximized()
+    from . import window_ties
+
+    # (inside a host and on its own: an embedded scrcpy that hangs would
+    # freeze this window too)
+    _window._ties = window_ties.start(_window)
     if api is not None:
         _window._control_api = api
         if options.handshake:

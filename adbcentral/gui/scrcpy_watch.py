@@ -172,6 +172,12 @@ def unwatch(entry) -> None:
             _wake.set()  # (the thread ends at once)
 
 
+def windows() -> list:
+    """The embedded scrcpy windows under watch."""
+    with _lock:
+        return [entry.hwnd for entry in _entries]
+
+
 def _watched(entry) -> bool:
     with _lock:
         return entry in _entries

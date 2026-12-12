@@ -79,9 +79,12 @@ says how ADB Central lives in your area. The handshake and `GET /v1/info` report
 `hosting`.
 
 - **`child`** (the default, and the only way before 1.3.0): ADB Central's window is a child
-  window inside the area. Windows clips and moves it with your window. If ADB Central hangs,
-  your window hangs with it as soon as it is raised, activated or restored, for as long as
-  ADB Central does not answer.
+  window inside the area. Windows clips and moves it with your window, and your title bar
+  stays active while the keyboard is in ADB Central. Windows makes a window wait for the
+  windows of other programs tied to it: their hidden `IME` windows (once the keyboard was
+  inside), their dialogs, and a shared input queue. ADB Central undoes those ties, its own
+  and those of the scrcpy windows inside it, so your window does not wait for one that
+  hangs. Only an action in the first half second or so of a hang still waits.
 - **`owned`**: ADB Central's window is a frameless window of its own that belongs to your
   top-level window and is laid exactly over the area. It stays in front of your window, has
   no taskbar button, and keeps its keyboard input apart from yours. While it does not
@@ -89,8 +92,19 @@ says how ADB Central lives in your area. The handshake and `GET /v1/info` report
   again once it answers. Only raising your window within the first half second of such a
   hang still waits.
 
-Measured on Windows 11 with ADB Central's side not answering for 4 s: raising the host's
-window 1 s into it took 3.0 s with `child` and 0.00 s with `owned`.
+Measured on Windows 11 with real windows and stand-in programs, one of them not answering
+for 4 s: the longest of minimise, restore, maximise, move and raise of the host's window,
+1 s into that (`python tests/real_windows.py` repeats it):
+
+| What does not answer | `child`, before 1.3.0 | `child` | `owned` |
+|---|---|---|---|
+| ADB Central, the keyboard in your program or in ADB Central | 3.0 s | 0.02 s | 0.02 s |
+| ADB Central with a dialog open | 3.0 s | 0.02 s | not measured |
+| A scrcpy inside ADB Central, the keyboard in your program or in scrcpy | 3.0 s | 0.02 s | 0.03 s |
+
+Right at the start of the hang (0.05 s into it) the host's window still waited until the
+program answered again in three cases: the keyboard was in the program that hung, a dialog
+of ADB Central was open, or ADB Central itself hung in `owned`.
 
 | With `owned` | |
 |---|---|
@@ -203,7 +217,7 @@ app.MainLoop()
 ```
 
 `launch()` waits until ADB Central is up (a few seconds). To keep your window
-responsive meanwhile, call it on a thread. `launch(exe=...)` starts the standalone
+responsive meanwhile, call it on a thread (see [which calls wait](#rules-for-a-smooth-embed)). `launch(exe=...)` starts the standalone
 `ADBCentral.exe` (unzipped from a GitHub release) instead of the ADB Central of this Python.
 
 ## C#: WinForms and WPF
@@ -755,9 +769,19 @@ PySide6 the executable of the Windows wheel is started (see
 - **Dialogs and menus** of ADB Central open in front of your window, and belong to it.
 - **When one of the two hangs.** ADB Central does not wait for your window where it can ask
   first: following the area's size and giving dialogs their owner work while your window
-  hangs, and `/v1/focus` says so instead of waiting. The other way round, Windows makes
-  your window wait for a child window that hangs: `hosting="owned"` avoids that (see
-  [Two ways to hold it](#two-ways-to-hold-it)).
+  hangs, and `/v1/focus` says so instead of waiting. The other way round see
+  [Two ways to hold it](#two-ways-to-hold-it). What still waits for an ADB Central that hangs
+  is your own call on its window: destroying the area, `SetWindowPos` or `SendMessage` to it.
+  Destroy the area once ADB Central has ended (the `finished` signal, the process).
+- **Which Python calls wait.** On a worker thread only: `launch()` (until ADB Central is up,
+  90 s at most), `close()` (until it has ended, 15 s), and every request of a client
+  (`open`, `shell`, `pause`, `quit`, …: until it is answered, 30 s unless you give another
+  time; `pause` 120 s, `call` and `shell` as long as the command). `events()` waits by its
+  nature. `ADBCentralWidget` never waits: `start()` and `stop()` return at once, and
+  `started`, `failed` and `finished` say what came of it. Only as your program quits
+  (`aboutToQuit`) it gives ADB Central up to 1 s to take the request to close; one that
+  hangs then ends by itself when it finds its window gone. A widget deleted while ADB
+  Central starts leaves none behind.
 - **Closing.** A hidden area keeps ADB Central running, so it can sit on a tab page that
   is not showing. Destroying the area closes ADB Central within about a second.
   `/v1/quit` closes it at any time, and `ADBCentralWidget` closes it when your program
