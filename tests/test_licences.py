@@ -78,6 +78,12 @@ def test_the_package_declares_the_gpl_alone():
     assert "MIT License" not in project
 
 
+def test_the_readme_and_the_app_file_name_the_developer():
+    assert "## Developer" in _read("README.md")
+    assert "Created by Naveen Daniel Kennedy" in _read("README.md")
+    assert "StringStruct('CompanyName', 'Naveen Daniel Kennedy')" in _read("adbcentral-gui.spec")
+
+
 def test_the_about_window_gives_the_notices_the_gpl_asks_for():
     """Copyright, no warranty, the licence, and how to read it (GPL v3, section 0)."""
     source = _read("adbcentral", "gui", "main_window.py")

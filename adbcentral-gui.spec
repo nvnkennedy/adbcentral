@@ -28,7 +28,7 @@ VERSION_INFO = VSVersionInfo(
                       fileType=0x1, subtype=0x0, date=(0, 0)),
     kids=[
         StringFileInfo([StringTable('040904B0', [
-            StringStruct('CompanyName', 'ADB Central'),
+            StringStruct('CompanyName', 'Naveen Daniel Kennedy'),
             StringStruct('FileDescription', 'ADB Central'),
             StringStruct('FileVersion', APP_VERSION),
             StringStruct('InternalName', 'ADB Central'),
