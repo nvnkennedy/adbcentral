@@ -82,7 +82,8 @@ def test_the_about_window_gives_the_notices_the_gpl_asks_for():
     """Copyright, no warranty, the licence, and how to read it (GPL v3, section 0)."""
     source = _read("adbcentral", "gui", "main_window.py")
     about = source[source.index("def _about"):source.index("def _build_ribbon")]
-    for needed in ("Copyright", "no warranty", "General Public License version 3", "/LICENSE'"):
+    for needed in ("Copyright", "Test Automation Lead &amp; Architect", "pypi.org/user/nvnkennedy",
+                   "linkedin.com/in/nvnkennedy", "no warranty", "General Public License version 3", "/LICENSE'"):
         assert needed in about
     assert "MIT" not in about
 
