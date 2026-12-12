@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -108,3 +109,21 @@ def test_the_processes_are_listed_without_a_usable_path(monkeypatch, path):
     "the system did not say which processes run"."""
     monkeypatch.setenv("PATH", path)
     assert os.getpid() in proctree.snapshot()
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/stat"), reason="reads Linux's /proc")
+def test_a_killed_process_nobody_has_waited_for_has_ended():
+    """A crashed ADB Central whose host had not read its exit code yet counted
+    as running, and the pause it had asked for went on in the others."""
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        assert proctree.image_path(child.pid)
+        child.kill()
+        deadline = time.monotonic() + 10
+        while proctree.image_path(child.pid) is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert proctree.image_path(child.pid) is None
+        assert child.returncode is None  # (still nobody has)
+    finally:
+        child.kill()
+        child.wait()

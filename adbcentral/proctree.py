@@ -181,6 +181,12 @@ else:
             return None
         except OSError:
             pass  # another account's
+        try:  # ended, and its parent has not asked how: the PID stays till then
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as stat:
+                if stat.read().rpartition(")")[2].split()[0] in ("Z", "X"):
+                    return None
+        except (OSError, IndexError):
+            pass
         try:
             return os.readlink(f"/proc/{pid}/exe")
         except OSError:

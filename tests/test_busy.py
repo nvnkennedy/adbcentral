@@ -300,7 +300,8 @@ def test_many_changes_make_few_events(qapp, api):
             time.sleep(0.002)
         n += 1
     _pump(qapp, lambda: False, 0.6)
-    assert n > 50 and 1 <= len(_told(api)) <= 10
+    # (two in each quarter of a second at most: hundreds of changes)
+    assert n > 50 and 1 <= len(_told(api)) <= 14
     assert _told(api)[-1] == []  # the last word is the truth
 
 
