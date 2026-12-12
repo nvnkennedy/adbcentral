@@ -186,7 +186,8 @@ _QUEUES = threading.RLock()
 # The window's thread may hang while it holds that (it gives the keyboard to a
 # scrcpy that stops answering at that moment).  It changes no queue then.
 _HELD_S = 0.5
-_held_since = [None]
+# (since when, last seen) of the collision with it that is under way
+_held = None
 
 
 @contextmanager
@@ -200,16 +201,20 @@ def joining():
 def _changing():
     """Around a change of the queues by the looking thread.  Yields False
     while the window's thread changes them: look again next time."""
+    global _held
     if _QUEUES.acquire(blocking=False):
-        _held_since[0] = None
+        _held = None
         try:
             yield True
         finally:
             _QUEUES.release()
         return
     now = time.monotonic()
-    _held_since[0] = _held_since[0] or now
-    yield now - _held_since[0] >= _HELD_S
+    # (nothing may have been changed since an earlier one, which then says
+    # nothing about this one)
+    since = _held[0] if _held is not None and now - _held[1] <= 1.0 else now
+    _held = (since, now)
+    yield now - since >= _HELD_S
 
 
 def one_queue(thread: int, other: int) -> bool:
@@ -295,11 +300,46 @@ class _Parted(NamedTuple):
 
 
 class _Lent(NamedTuple):
-    """A dialog let go: who owned it, and whether the host's minimise had
-    hidden it by then."""
+    """A dialog let go: who owned it, whether the host's minimise had hidden
+    it by then, and the windows it owns itself, at any depth (a message box
+    over it), that were hidden along."""
 
     owner: int
     hidden: bool
+    along: tuple = ()
+
+
+def owned_by(thread: int, hwnd: int) -> list:
+    """The windows of *thread* that belong to *hwnd*, at any depth."""
+    if not thread:
+        return []
+    u = _api()
+    owners = {}
+    u.EnumThreadWindows(
+        thread, u.each(lambda h, _p: owners.update({int(h): int(u.GetWindow(h, _GW_OWNER) or 0)})
+                       or True), 0)
+    found, more = [], [hwnd]
+    while more:
+        more = [h for h, owner in owners.items() if owner in more and h not in found]
+        found += more
+    return found
+
+
+def _show(hwnd: int) -> None:
+    if _ours(hwnd):
+        _api().ShowWindowAsync(hwnd, _SW_SHOWNA)
+
+
+def _show_wanted(handles) -> None:
+    """Show those of *handles* again that the minimise had hidden, and not
+    the program itself: Windows cannot tell, Qt can (on the window's
+    thread)."""
+    from PySide6.QtWidgets import QWidget
+
+    for hwnd in handles:
+        widget = QWidget.find(hwnd)
+        if widget is None or widget.isVisible():
+            _show(hwnd)
 
 
 class Ties:
@@ -323,19 +363,21 @@ class Ties:
     IDLE_S = 2.0
 
     def __init__(self, hwnd: int, *, area: int = 0, dialogs: bool = False, parting: bool = False,
-                 orphaned=None):
+                 orphaned=None, show=None):
         self.hwnd = int(hwnd)
         self.thread = _thread(self.hwnd)
         self.area = int(area or 0)  # the host's window it lives in (0: no host)
         self.dialogs = dialogs  # the host owns ADB Central's (a child window's)
         self.parting = parting
         self.orphaned = orphaned
+        self._show = show or (lambda handles: [_show(hwnd) for hwnd in handles])
         self.lent = {}  # dialog -> _Lent, the frontmost first
         self.cloaked = set()
         self.freed = 0  # hidden windows taken back so far
         self.silent = {}  # a thread that does not answer -> since when
         self.parted = {}  # ... -> _Parted
-        self._beat = time.monotonic()
+        self._alive = True  # the window's thread has said so since the last look
+        self._quiet = 0  # looks in a row without
         self._end = threading.Event()
         self._looker = None
         self._starting = threading.Lock()
@@ -352,7 +394,7 @@ class Ties:
 
     def beat(self) -> None:
         """The window's thread is alive (said from a timer of it)."""
-        self._beat = time.monotonic()
+        self._alive = True
 
     def close(self) -> None:
         self._end.set()
@@ -465,13 +507,15 @@ class Ties:
             for tie in mine:
                 # (hidden by the host's minimise, or by itself?)
                 hidden = not u.IsWindowVisible(tie.hwnd) and bool(u.IsIconic(tie.owner))
+                along = tuple(h for h in owned_by(self.thread, tie.hwnd)
+                              if not u.IsWindowVisible(h)) if hidden else ()
                 if _let_go(tie):
-                    self.lent[tie.hwnd] = _Lent(tie.owner, hidden)
+                    self.lent[tie.hwnd] = _Lent(tie.owner, hidden, along)
         # Without its owner a dialog stays on the desktop when the host is
         # minimised: left out of the picture until that is over (works on a
         # window that hangs, see owned_window.Overlay.cloak).
         for hwnd, lent in self.lent.items():
-            self._cloak(hwnd, bool(u.IsIconic(lent.owner)))
+            self._cloak_all(hwnd, bool(u.IsIconic(lent.owner)))
         if not answers:
             return
         # Given back from the back to the front, each in front of all: their
@@ -492,9 +536,14 @@ class Ties:
         if lent.hidden and not minimised:
             # the host came back while it belonged to nobody: Windows showed
             # the others, and this one (a modal one, maybe) stayed hidden
-            u.ShowWindowAsync(hwnd, _SW_SHOWNA)
-        self._cloak(hwnd, False)
+            self._show([hwnd, *lent.along])
+        self._cloak_all(hwnd, False)
         return True
+
+    def _cloak_all(self, hwnd: int, on: bool) -> None:
+        """*hwnd* with the windows it owns: a message box over it, say."""
+        for one in (hwnd, *owned_by(self.thread, hwnd)):
+            self._cloak(one, on)
 
     def _cloak(self, hwnd: int, on: bool) -> None:
         if on == (hwnd in self.cloaked) or _process(hwnd) != os.getpid():
@@ -511,9 +560,12 @@ class Ties:
         Windows cannot take it from a thread that hangs.)"""
         if self.orphaned is None:
             return
+        # Counted in looks, not by a clock: that may go on while the PC sleeps
+        self._quiet = 0 if self._alive else self._quiet + 1
+        self._alive = False
         recording = scrcpy_watch.recording()
         limit = self.ORPHANED_RECORDING_S if recording else self.ORPHANED_S
-        if time.monotonic() - self._beat >= limit:
+        if self._quiet * self.EVERY_S >= limit:
             self._end.set()
             self.orphaned()
 
@@ -553,6 +605,23 @@ def parting(environ=None) -> bool:
     return (environ.get(PART_ENV) or "").strip() == "1"
 
 
+def _relay(parent):
+    """Brings what the looking thread wants shown to the window's thread."""
+    from PySide6.QtCore import QObject, Signal
+
+    class Relay(QObject):
+        show = Signal(object)
+
+        def __init__(self):
+            super().__init__(parent)
+            self.show.connect(self.shown)
+
+        def shown(self, handles):
+            _show_wanted(handles)
+
+    return Relay()
+
+
 def start(window) -> "Ties | None":
     """Keep *window* (ADB Central's main window, shown) free: inside a host
     all the time, on its own while a scrcpy is inside it.  None where it is
@@ -573,8 +642,10 @@ def start(window) -> "Ties | None":
         if not _api().IsWindow(hwnd) or not _thread(hwnd) or _process(hwnd) != os.getpid():
             return None
         child = embedding.hosting() == "child"
+        relay = _relay(QGuiApplication.instance())
         keeper = Ties(hwnd, area=options.parent or 0, dialogs=child, parting=parting(),
-                      orphaned=embedding.end_orphaned if child else None)
+                      orphaned=embedding.end_orphaned if child else None,
+                      show=relay.show.emit)
         if keeper.area:
             timer = QTimer(QGuiApplication.instance())  # (it outlives the window)
             timer.setInterval(500)

@@ -160,7 +160,7 @@ def windows(monkeypatch):
     made = _Windows()
     monkeypatch.setattr(window_ties.Ties, "PART_S", 0.0)
     monkeypatch.setattr(window_ties, "_api", lambda: made)
-    monkeypatch.setattr(window_ties, "_held_since", [None])
+    monkeypatch.setattr(window_ties, "_held", None)
     monkeypatch.setattr(scrcpy_watch, "windows", lambda: [30])
     monkeypatch.setattr(scrcpy_watch, "processes", lambda: {333})
     monkeypatch.setattr(scrcpy_watch, "recording", lambda: False)
@@ -458,6 +458,52 @@ def test_a_host_restored_during_the_stall_gets_its_dialog_back(windows):
     assert windows.win[25].visible and windows.win[25].owner == 10
 
 
+def test_a_dialog_of_that_dialog_comes_back_too(windows):
+    """A message box over Settings belongs to a window of our own thread: it
+    was never let go, and stayed hidden.  It is modal: we looked dead."""
+    _dialog(windows, 25)
+    windows.win[26] = _Win(TOOL, "Qt6QWindowIcon", owner=25)
+    windows.win[27] = _Win(TOOL, "#32770", owner=26)  # ... and one of that one
+    windows.win[10].iconic = True
+    for hwnd in (25, 26, 27):
+        windows.win[hwnd].visible = False
+    keeper = _keeper()
+    windows.hung.add(TOOL)
+    keeper.look()
+    windows.win[10].iconic = False
+    windows.hung.clear()
+    keeper.look()
+    assert all(windows.win[hwnd].visible for hwnd in (25, 26, 27))
+
+
+def test_a_dialog_of_a_dialog_goes_with_a_host_minimised_during_the_stall(windows):
+    _dialog(windows, 25)
+    windows.win[26] = _Win(TOOL, "Qt6QWindowIcon", owner=25)
+    keeper = _keeper()
+    windows.hung.add(TOOL)
+    keeper.look()
+    windows.win[10].iconic = True
+    keeper.look()
+    assert windows.win[25].cloaked and windows.win[26].cloaked
+    windows.win[10].iconic = False
+    windows.hung.clear()
+    keeper.look()
+    assert not windows.win[25].cloaked and not windows.win[26].cloaked
+
+
+def test_what_the_program_itself_has_hidden_is_not_shown(qapp, windows, monkeypatch):
+    """Windows cannot say who hid a window; Qt knows what it wants shown."""
+    from PySide6.QtWidgets import QWidget
+
+    wanted, hidden = QWidget(), QWidget()
+    monkeypatch.setattr(wanted, "isVisible", lambda: True, raising=False)
+    monkeypatch.setattr(QWidget, "find", staticmethod({25: wanted, 26: hidden}.get))
+    shown = []
+    monkeypatch.setattr(window_ties, "_show", shown.append)
+    window_ties._show_wanted([25, 26, 27])  # (27: not Qt's, a file dialog of Windows)
+    assert shown == [25, 27]
+
+
 def test_a_dialog_that_was_hidden_by_itself_stays_hidden(windows):
     _dialog(windows, 25)
     windows.win[25].visible = False
@@ -510,23 +556,71 @@ def test_one_that_hangs_without_its_host_ends(windows, monkeypatch, recording, l
     keeper = _keeper(orphaned=lambda: ended.append(1))
     for hwnd in (20, 21, 30, 31, 32) if own_window_gone else (30, 31, 32):
         del windows.win[hwnd]
-    keeper._beat -= limit + 1
-    keeper.look()
+    monkeypatch.setattr(window_ties.Ties, "EVERY_S", 1.0)  # (a look a second)
+    for _ in range(int(limit) + 2):
+        keeper.look()
     assert ended == []  # the host is there: the hang may pass
     if own_window_gone:
         del windows.win[10]
     else:
         windows.win[20].parent = windows.win[21].owner = 0
         del windows.win[10], windows.win[11]
-    keeper.beat()
-    keeper.look()
+    for _ in range(3 * int(limit)):
+        keeper.beat()
+        keeper.look()
     assert ended == []  # it lives, and is closing
-    keeper._beat -= limit - 1
-    keeper.look()
+    # the PC sleeps for an hour in between: no look was silent meanwhile
+    clock = time.monotonic
+    monkeypatch.setattr(window_ties.time, "monotonic", lambda: clock() + 3600)
+    for _ in range(int(limit) - 1):
+        keeper.look()
     assert ended == []
-    keeper._beat -= 1.5
     keeper.look()
     assert ended == [1]
+
+
+def test_two_short_collisions_far_apart_are_no_hang(windows, monkeypatch):
+    """The first one's time was kept, and the second counted as one that had
+    lasted ever since."""
+    now = [100.0]
+    monkeypatch.setattr(window_ties.time, "monotonic", lambda: now[0])
+    held, leave = threading.Event(), threading.Event()
+
+    def focus():
+        with window_ties.joining():
+            held.set()
+            leave.wait(10)
+
+    thread = threading.Thread(target=focus)
+    thread.start()
+    try:
+        assert held.wait(5)
+        with window_ties._changing() as may:
+            assert not may
+        now[0] += 30  # (nothing to change in between: nobody looked)
+        with window_ties._changing() as may:
+            assert not may
+        for _ in range(6):  # one that does last
+            now[0] += 0.1
+            with window_ties._changing() as may:
+                pass
+        assert may
+    finally:
+        leave.set()
+        thread.join(5)
+
+
+def test_a_scrcpy_moved_into_another_cell_is_followed(windows):
+    """The grid of sessions moves the window scrcpy lies in."""
+    windows.win[22] = _Win(TOOL, parent=20)
+    keeper = _keeper()
+    keeper.look()
+    windows.win[30].parent = 22  # another cell of it
+    windows.win[31].owner = 10  # (and the keyboard went in again)
+    before = dict(windows.joins)
+    keeper.look()
+    assert windows.win[31].owner == 0
+    assert {p: n for p, n in windows.joins.items() if n} == before
 
 
 # ---- real windows ------------------------------------------------------------------------
@@ -584,14 +678,21 @@ def test_a_dialog_is_shown_again_with_a_host_restored_during_a_stall(make):
     host = make("child", scrcpy=False)
     host.use()
     dialog = int(host.tool.ask("dialog"))
+    inner = int(host.tool.ask("dialog inner"))  # a message box over Settings
+    closed = int(host.tool.ask("dialog closed"))  # one the program has hidden
     host.pump(0.4)
+    assert _seen(host, dialog) and _seen(host, inner) and not _seen(host, closed)
     host.u.ShowWindow(host.root, 6)
     host.pump(0.4)
-    assert not _seen(host, dialog)
+    assert not _seen(host, dialog) and not _seen(host, inner)
     host.tool.ask("hang 1.5")
     host.pump(0.8)
     host.u.ShowWindow(host.root, 9)
     assert host.until(lambda: _seen(host, dialog), 6), "the dialog stayed hidden"
+    assert host.until(lambda: _seen(host, inner), 2), "the one over it stayed hidden"
+    host.pump(0.5)
+    assert not _seen(host, closed)
+    assert inner in host.above(dialog)
     assert host.until(lambda: int(host.u.GetWindow(dialog, 4) or 0) == host.root, 3)
     # ... and from then on it goes and comes with its host as ever
     host.u.ShowWindow(host.root, 6)
@@ -605,16 +706,18 @@ def test_a_dialog_goes_with_a_host_minimised_during_a_stall(make):
     host = make("child", scrcpy=False)
     host.use()
     dialog = int(host.tool.ask("dialog"))
+    inner = int(host.tool.ask("dialog inner"))
     host.pump(0.4)
-    assert _seen(host, dialog)
+    assert _seen(host, dialog) and _seen(host, inner)
     host.tool.ask("hang 2")
     host.pump(0.6)
     host.u.ShowWindow(host.root, 6)
-    assert host.until(lambda: not _seen(host, dialog), 1.0), "it stayed on the desktop"
+    assert host.until(lambda: not _seen(host, dialog) and not _seen(host, inner), 1.0), (
+        "it stayed on the desktop")
     host.pump(2.5)  # it answers again, and the host is still away
-    assert not _seen(host, dialog)
+    assert not _seen(host, dialog) and not _seen(host, inner)
     host.u.ShowWindow(host.root, 9)
-    assert host.until(lambda: _seen(host, dialog), 3)
+    assert host.until(lambda: _seen(host, dialog) and _seen(host, inner), 3)
     assert host.until(lambda: int(host.u.GetWindow(dialog, 4) or 0) == host.root, 3)
 
 

@@ -68,9 +68,12 @@ def do(line):
         scrcpy_watch.watch(None, int(value), limit=999)
     elif word == "focusmirror":
         answer = str(mirror_panel._focus_embedded_child(mirrors[-1], int(screen.winId())))
-    elif word == "dialog":
-        dialogs.append(QDialog(window)); dialogs[-1].setGeometry(-2990, -2990, 60, 40)
+    elif word == "dialog":  # (value: "inner", one over the last; "closed", hidden again)
+        dialogs.append(QDialog(dialogs[-1] if value else window))
+        dialogs[-1].setGeometry(-2990, -2990, 60, 40)
         dialogs[-1].show(); answer = str(int(dialogs[-1].winId()))
+        if value == "closed":
+            dialogs.pop().hide()
     elif word == "text":
         answer = "text:" + edit.text()
     elif word == "state":
@@ -341,6 +344,16 @@ class Host:
             self.pump(0.05)
         self.pump(0.3)
         return True
+
+    def above(self, hwnd) -> list:
+        """The windows in front of *hwnd*."""
+        found = []
+        while len(found) < 3000:
+            hwnd = int(self.u.GetWindow(hwnd, 3) or 0)
+            if not hwnd:
+                break
+            found.append(hwnd)
+        return found
 
     def joins(self) -> dict:
         """How often each two programs' input is joined, as Windows counts it
