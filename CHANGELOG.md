@@ -49,7 +49,7 @@ All notable changes are recorded here. Versions follow
   runs on the window's thread only.
 - **A scrcpy that stopped answering froze mouse and keyboard**, also in the program that holds
   ADB Central, for as long as it hung. After four seconds without an answer ADB Central ends
-  it, keeps its log and says so; a recording gets longer.
+  it, keeps its log and says so. A screen that is being recorded gets 15 seconds.
 - **File Transfer stayed on "Loading…" after `adb root`, `adb disable-verity` and a reboot**
   until the tab was closed and opened again. It notices the restart (also one typed in another
   window), waits until Android has booted and lists the same folder again. A copy the restart

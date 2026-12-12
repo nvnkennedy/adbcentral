@@ -32,7 +32,7 @@ from . import icons
 from . import screen_registry
 from .device_commands import DeviceCommandDispatcher
 from .display_controls import DisplayControls
-from .display_wall import DisplayTile, TileWall, glyph, tiles_state
+from .display_wall import DisplayTile, TileWall, glyph
 from .qtutil import close_jobs, park_thread, run_job, thread_running
 
 # The keys under a tile's screen, in order (names from ADBHandler.KEYS).
@@ -194,6 +194,7 @@ class ScreenTile(DisplayTile):
         )
         self.panel.video_active_changed.connect(lambda _on: self._sync_run_button())
         self.panel.screen_stopped.connect(self._sync_run_button)
+        self.panel.pause_changed.connect(lambda _on: self._sync_run_button())
         self._sync_run_button()
 
     def _make_controls(self):
@@ -306,7 +307,8 @@ class ScreenTile(DisplayTile):
         if self._closed:
             return
         try:
-            active = self.panel.is_active()
+            paused = self.panel.is_paused()
+            active = self.panel.is_active() or paused  # (Stop ends the pause too)
             elsewhere = not active and self.runs_elsewhere() is not None
             button = self.btn_run
         except RuntimeError:  # being destroyed
@@ -315,7 +317,9 @@ class ScreenTile(DisplayTile):
         button.setProperty("role", "danger" if active else "ok")
         button.setIcon(icons.icon("stop", "on-danger") if active else icons.icon("play", "on-accent"))
         button.setEnabled(not elsewhere)
-        if active:
+        if paused:
+            button.setToolTip("Paused while other screens run: Stop keeps it from starting again")
+        elif active:
             button.setToolTip("Stop this screen")
         elif elsewhere:
             button.setToolTip("This screen shows in another page: Go there, or stop it there")
@@ -334,7 +338,7 @@ class ScreenTile(DisplayTile):
         """Start / Stop in the tile's header."""
         if self._closed:
             return
-        if self.panel.is_active():
+        if self.panel.is_active() or self.panel.is_paused():
             self.panel.stop()
         else:
             self.start_screen()
@@ -686,11 +690,11 @@ class ScreensPage(TileWall):
             1 for tile in tiles if not tile.panel.is_active() and tile.runs_elsewhere() is not None
         )
         self.btn_start_all.setEnabled(active + elsewhere < count)
-        self.btn_stop_all.setEnabled(active > 0)
+        self.btn_stop_all.setEnabled(active > 0 or bool(self.waiting_tiles()))
         if not count:
             self.summary.setText("No screens shown")
             return
-        state = tiles_state(count, active, elsewhere, len(self._queue))
+        state = self._state_text(count, active, elsewhere)
         self.summary.setText(f"{count} screen{'s' if count != 1 else ''} — {state}")
 
     def _start_tile(self, tile) -> None:

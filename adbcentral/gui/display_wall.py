@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QLabel, QPushButton, QScroll
 from PySide6.QtGui import QShortcut
 
 from . import icons
+from . import screen_limit
 from . import screen_registry
 from .display_controls import DisplayControls
 from .flowlayout import ToolbarFlowLayout
@@ -68,9 +69,10 @@ def best_columns(count, width, height, aspect, header=0.0) -> int:
     return best
 
 
-def tiles_state(count, active, elsewhere=0, queued=0) -> str:
+def tiles_state(count, active, elsewhere=0, queued=0, waiting=0) -> str:
     """What a wall's *count* tiles are doing, for its summary: "all
-    stopped", "1 running, 1 showing elsewhere, 2 more to start"…"""
+    stopped", "1 running, 1 showing elsewhere, 2 more to start"…
+    *waiting*: those that start once fewer screens run (screen_limit)."""
     many = count > 1
     if not active and not elsewhere:
         state = "all stopped" if many else "stopped"
@@ -84,6 +86,8 @@ def tiles_state(count, active, elsewhere=0, queued=0) -> str:
         state = ", ".join(bit for bit in bits if bit)
     if queued:
         state += f", {queued} more to start"
+    if waiting:
+        state += f", {waiting} waiting (at most {screen_limit.limit()} screens at once)"
     return state
 
 
@@ -304,6 +308,7 @@ class DisplayTile(QFrame):
         try:
             holder = None if self.panel.is_active() else self.runs_elsewhere()
             if holder is not None:
+                self.panel.forget_pause()  # (the screen was started there meanwhile)
                 place = screen_registry.place_name(holder, self)
                 self.elsewhere.text.setText(f"Showing in {place}")
             self.elsewhere.setVisible(holder is not None)
@@ -368,6 +373,7 @@ class TileWall(QWidget):
         self._retiring = []  # removed tiles, kept alive until their panels are done
         self._queue = []  # the tiles Start all has still to start
         self._waiting = None  # the tile Start all waits on to come up
+        self._held = False  # the queue waits until fewer screens run (screen_limit)
         self._focused = None
         self._closing = False
         self._columns = 0
@@ -416,6 +422,8 @@ class TileWall(QWidget):
         # A screen started or stopped in another page: the tiles say where
         # their screens run, and Start all / Stop all follow.
         screen_registry.registry().changed.connect(self._on_screens_changed)
+        screen_limit.room().changed.connect(self._on_room)
+        screen_registry.registry().device_gone.connect(self._on_device_gone)
 
     # ---- tiles ----
     def _wire_tile(self, tile) -> None:
@@ -429,6 +437,7 @@ class TileWall(QWidget):
             lambda on, t=tile: self._on_tile_active_changed(t, on)
         )
         tile.panel.screen_failed.connect(lambda _message: self._idle_check.start(0))
+        tile.panel.pause_changed.connect(lambda _on: self._sync_buttons())
 
     def _remove_tile(self, tile) -> None:
         """Take a tile off the wall and close its screen.
@@ -494,6 +503,8 @@ class TileWall(QWidget):
         super().showEvent(event)
         self._set_tiles_paused(False)
         self._schedule_layout()
+        if self._held:  # (in sight, they may take the place of a screen that is not)
+            screen_limit.room().ask()
 
     def hideEvent(self, event):
         # Hiding the tab stops nothing either. Running displays keep running
@@ -513,21 +524,55 @@ class TileWall(QWidget):
 
     def start_all(self) -> None:
         """Start all (the user's click): start every display that isn't
-        showing yet, one after another. Nothing else starts a display."""
+        showing yet, one after another. Nothing else starts a display.  With
+        as many screens running as may (screen_limit), the rest wait until
+        one of them stops, or Stop all."""
         if self._closing:
             return
         self._queue = [tile for tile in self._tiles if self._startable(tile)]
         if self._waiting is None:
-            self._start_next()
+            self._start_next(clicked=True)
         self._sync_buttons()
 
-    def _start_next(self) -> None:
+    def _on_room(self) -> None:
+        """A screen ended somewhere, or more may run or be paused: the tiles
+        that waited for that go on."""
+        if not self._closing and self._held and self._waiting is None:
+            self._start_next()
+
+    def waiting_tiles(self) -> list:
+        """The tiles that start by themselves once there is room: the rest of
+        a Start all, and screens that were paused for others."""
+        held = self._queue if self._held else []
+        return [tile for tile in self._tiles if tile in held or tile.panel.is_paused()]
+
+    def _state_text(self, count, active, elsewhere) -> str:
+        queued = 0 if self._held else len(self._queue)
+        return tiles_state(count, active, elsewhere, queued, len(self.waiting_tiles()))
+
+    def _start_next(self, clicked=False) -> None:
+        """Start the next tile of Start all.  Only the click itself, or a wall
+        in sight, pauses other screens for it: two hidden walls that wait
+        would otherwise take the places from each other."""
         self._next_timer.stop()
         self._waiting = None
+        was_held, self._held = self._held, False
         while self._queue and not self._closing:
             tile = self._queue.pop(0)
             if tile not in self._tiles or not self._startable(tile):
                 continue
+            # (never a screen of this wall: hidden, Start all would pause the
+            # displays it has just started to start the next ones)
+            if not screen_limit.make_room(tile.panel, spare=[t.panel for t in self._tiles],
+                                          may_pause=clicked or self.isVisible()):
+                self._queue.insert(0, tile)
+                self._held = True
+                if not was_held:
+                    count = len(self._queue)
+                    self.log.emit(
+                        f"[INFO] {count} screen{'s wait' if count != 1 else ' waits'} to start: at "
+                        f"most {screen_limit.limit()} run at once (Settings › scrcpy)")
+                break
             self._waiting = tile
             self._start_tile(tile)
             self._next_timer.start(self.START_TIMEOUT_MS)
@@ -570,11 +615,33 @@ class TileWall(QWidget):
     def stop_all(self) -> None:
         """Stop all: stop every display and drop what is left of Start all."""
         self._queue = []
+        self._held = False
         self._waiting = None
         self._next_timer.stop()
         for tile in self._tiles:
-            if tile.panel.is_active():
+            if tile.panel.is_active() or tile.panel.is_paused():
                 tile.panel.stop()
+        self._sync_buttons()
+
+    def _on_device_gone(self, device) -> None:
+        """A device went away: its tiles leave what is left of Start all
+        (their screens end by themselves, see MirrorPanel)."""
+        if self._closing:
+            return
+        self._queue = [tile for tile in self._queue
+                       if screen_registry.device_key(tile.handler) != device]
+        self._held = self._held and bool(self._queue)
+        self._sync_buttons()
+
+    def device_gone(self) -> None:
+        """The device went away: what is left of Start all is dropped and the
+        embedded screens end at once (MirrorPanel.device_gone)."""
+        self._queue = []
+        self._held = False
+        self._waiting = None
+        self._next_timer.stop()
+        for tile in self._tiles:
+            tile.panel.device_gone()
         self._sync_buttons()
 
     # ---- layout ----
@@ -695,6 +762,8 @@ class TileWall(QWidget):
         self._closing = True
         try:
             screen_registry.registry().changed.disconnect(self._on_screens_changed)
+            screen_limit.room().changed.disconnect(self._on_room)
+            screen_registry.registry().device_gone.disconnect(self._on_device_gone)
         except (RuntimeError, TypeError):
             pass
         self._esc_restore.setEnabled(False)
@@ -864,8 +933,8 @@ class DisplayWall(TileWall):
             1 for tile in tiles if not tile.panel.is_active() and tile.runs_elsewhere() is not None
         )
         self.btn_start_all.setEnabled(active + elsewhere < count)
-        self.btn_stop_all.setEnabled(active > 0)
+        self.btn_stop_all.setEnabled(active > 0 or bool(self.waiting_tiles()))
         if not count:
             return  # "Looking for displays…" or "No displays found" stays
-        state = tiles_state(count, active, elsewhere, len(self._queue))
+        state = self._state_text(count, active, elsewhere)
         self.summary.setText(f"{count} display{'s' if count != 1 else ''} — {state}")
