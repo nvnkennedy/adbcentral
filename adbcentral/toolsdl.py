@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 
-from . import netfetch
+from . import adbproc, netfetch
 from .exceptions import ADBError, ADBNotFoundError
 from .tools import (  # noqa: F401  (_exe re-exported for existing importers)
     ADB_DOWNLOAD,
@@ -449,6 +449,7 @@ def _clear_old_copies(dest: str) -> None:
             shutil.rmtree(os.path.join(parent, name), ignore_errors=True)
 
 
+@adbproc.starting()  # (never while a pause lets a host program replace these files)
 def _swap_dir(new_dir: str, dest: str) -> None:
     """Replace *dest* with *new_dir* atomically-ish: move the old directory
     aside (kept as ``dest.old`` for a manual rollback), then move the new one
@@ -573,6 +574,7 @@ def _tell(on_progress, percent: int) -> None:
 _WINGET_DRAIN_S = 5.0
 
 
+@adbproc.starting()  # (an install replaces adb / scrcpy: not while paused)
 def _run_winget(cmd: list, on_progress=None, timeout: float = _WINGET_TIMEOUT_S) -> tuple:
     """Run one winget command with no window: ``(code, output lines)``.  *code*
     is None when it did not finish within *timeout* seconds and was ended.
@@ -901,9 +903,14 @@ def _install_platform_tools(zip_path: str, existing: str | None, *, live: bool =
         _chmod_x(staged)
         _require_runnable(staged)
         # (without live: unlock adb.exe before the swap)
-        shared = _swap_live_or_stopped(
-            new_dir, adb_dir(), (lambda: _kill_adb_server(existing)) if existing else None,
-            live=live, stop_if_in_use=stop_if_in_use)
+        # One step for a pause, the copies beside scrcpy included: between the
+        # two a host program would begin to replace the same files.
+        with adbproc.starting():
+            shared = _swap_live_or_stopped(
+                new_dir, adb_dir(), (lambda: _kill_adb_server(existing)) if existing else None,
+                live=live, stop_if_in_use=stop_if_in_use)
+            _chmod_x(managed_adb() or "")
+            _sync_scrcpy_adb()
     # find_adb remembers its answer: a process that had found the system's adb
     # went on running that one beside the copy it had just installed
     clear_tools_cache()
@@ -913,8 +920,6 @@ def _install_platform_tools(zip_path: str, existing: str | None, *, live: bool =
         raise ADBNotFoundError(
             "platform-tools downloaded but adb was not found after install (unexpected layout)."
         )
-    _chmod_x(adb)
-    _sync_scrcpy_adb()
     _restore_shared_server(shared)  # other machines use it: back on the new adb
     return adb
 
@@ -1227,9 +1232,11 @@ def _install_scrcpy(zip_path: str, existing: str | None, *, live: bool = False,
             )
         # the scrcpy folder bundles its own adb.exe, which may be running as
         # the server: without live, it stops so the swap isn't blocked
-        shared = _swap_live_or_stopped(
-            staging, scrcpy_dir(), (lambda: _kill_adb_server()) if existing else None,
-            live=live, stop_if_in_use=stop_if_in_use)
+        with adbproc.starting():  # (one step for a pause, as for adb)
+            shared = _swap_live_or_stopped(
+                staging, scrcpy_dir(), (lambda: _kill_adb_server()) if existing else None,
+                live=live, stop_if_in_use=stop_if_in_use)
+            _sync_scrcpy_adb()
     clear_tools_cache()  # as for adb: the copy just installed is the one to find
     scr = managed_scrcpy()
     if not scr:
@@ -1237,7 +1244,6 @@ def _install_scrcpy(zip_path: str, existing: str | None, *, live: bool = False,
         raise ADBNotFoundError(
             "scrcpy downloaded but scrcpy.exe was not found after install (unexpected layout)."
         )
-    _sync_scrcpy_adb()
     _restore_shared_server(shared)
     return scr
 
@@ -1314,6 +1320,9 @@ def ensure_tools(*, on_progress=None, notify=None, scrcpy: bool = True) -> dict:
             "errors": errors or {},
         }
 
+    why = adbproc.paused()
+    if why is not None:
+        return norm("paused", {"download": why})  # (checked again after it)
     with _ENSURE_LOCK:
         wanted = {"adb", "scrcpy"} if scrcpy else {"adb"}
         if wanted <= _ensured:
@@ -1362,6 +1371,7 @@ def ensure_tools(*, on_progress=None, notify=None, scrcpy: bool = True) -> dict:
         return norm(note, errors)
 
 
+@adbproc.starting()  # (it replaces scrcpy's adb: not while paused)
 def _sync_scrcpy_adb() -> None:
     """Ensure scrcpy's bundled adb on Windows matches platform-tools adb to eliminate
     daemon killing conflicts. Called after every managed download, not only from

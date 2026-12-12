@@ -788,7 +788,7 @@ def test_closing_disconnects_workers_before_parking_them(app, monkeypatch):
         assert name in mw_mod._WORKER_SIGNALS
     for attr in ("_poll", "_tracker", "_adb_init", "_as", "_upd_run", "_deploy"):
         assert attr in mw_mod._WORKER_ATTRS
-    body = inspect.getsource(mw_mod.MainWindow.closeEvent)
+    body = inspect.getsource(mw_mod.MainWindow._tear_down)
     assert body.index("self._closing = True") < body.index("self._release_workers()")
 
 

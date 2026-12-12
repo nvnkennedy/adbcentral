@@ -187,6 +187,36 @@ class Client:
         ``{"ok", "message", "values": {key: value}}``; it saves nothing."""
         return self.request("POST", "/settings/action", {"key": key})
 
+    # ---- while your program replaces adb or scrcpy (1.3.0) ----
+    def pause(self, reason: str = "", timeout_s: float = 600) -> dict:
+        """Make ADB Central let go of adb and scrcpy, so their files can be
+        replaced: recordings are finished, screens, shells, logcats and
+        transfers stop, then the adb server where it is ADB Central's to
+        stop, and nothing starts either until :meth:`resume`.
+
+        Returns once that is so: ``{"paused": True, "reason", "timeout_s",
+        "server", "running": [{"pid", "name", "path"}]}``.  *running* is what
+        runs of adb and scrcpy from ADB Central's tool folders all the same
+        (another program's, a shared server): replace the files once it is
+        empty.  *server* is ``"stopped"``, ``"none"`` (none ran),
+        ``"shared"`` (with the network), ``"other"`` (another program's) or
+        ``"running"`` (it did not stop).  It takes up to a minute or so while
+        a recording is saved.  Raises ADBCentralError when it could not
+        pause: everything then goes on as before.
+
+        *reason* is shown in ADB Central's window.  A pause nobody ends ends
+        by itself after *timeout_s* seconds.  Asked again, the new reason and
+        time count, and *running* is read again."""
+        return self.request("POST", "/pause", {"reason": reason, "timeout_s": timeout_s},
+                            timeout=max(self.timeout, 120.0))
+
+    def resume(self) -> dict:
+        """End a :meth:`pause`: the adb server starts, and the tabs, shells,
+        logcats and embedded screens come back by themselves.  ``{"paused":
+        False, "server": whether the adb server answers, "error"}``.  Fine
+        without a pause."""
+        return self.request("POST", "/resume", {}, timeout=max(self.timeout, 60.0))
+
     def focus(self) -> dict:
         return self.request("POST", "/focus", {})
 
@@ -366,6 +396,18 @@ class Embedded(Client):
             return False
         return None
 
+    def focus(self) -> dict:
+        # (held as a window of its own, it may come forward only with this
+        # program's leave)
+        if os.name == "nt" and self.pid:
+            try:
+                import ctypes
+
+                ctypes.windll.user32.AllowSetForegroundWindow(int(self.pid))
+            except Exception:
+                pass
+        return super().focus()
+
     def running(self) -> bool:
         if self._ended():
             return False
@@ -446,7 +488,8 @@ def command(exe: Optional[str] = None) -> list:
 
 def launch(parent: Optional[int] = None, *, exe: Optional[str] = None, hide: Sequence[str] = (),
            api_port: int = 0, timeout: float = 90.0, extra_args: Sequence[str] = (),
-           layout: Optional[str] = None, theme: Optional[str] = None) -> Embedded:
+           layout: Optional[str] = None, theme: Optional[str] = None,
+           hosting: str = "child") -> Embedded:
     """Start ADB Central inside the window *parent* (a window handle: ``int(
     widget.winId())`` in Qt), or as a window of its own when None, and wait
     until its control API answers.
@@ -458,14 +501,21 @@ def launch(parent: Optional[int] = None, *, exe: Optional[str] = None, hide: Seq
     *layout* (``"standard"`` or ``"compact"``) and *theme* (a theme's key or name) are
     this run's View > Layout and theme from the first paint, not saved: the
     host's own, so ADB Central never comes up in another and then switches.
+    *hosting* (1.3.0, Windows): ``"child"`` makes ADB Central a child window of
+    *parent*; ``"owned"`` a window of its own that is kept over it, so that
+    neither program can freeze the other (EMBEDDING.md, "Two ways to hold it").
     Raises ADBCentralError when it did not start within
     *timeout* seconds (its first start may fetch adb and scrcpy)."""
+    if hosting not in ("child", "owned"):
+        raise ValueError(f'hosting is "child" or "owned", not {hosting!r}')
     token = secrets.token_urlsafe(32)
     folder = tempfile.mkdtemp(prefix="adbcentral-embed-")
     handshake = os.path.join(folder, "handshake.json")
     args = command(exe) + ["--api-port", str(int(api_port)), "--handshake-file", handshake]
     if parent is not None:
         args += ["--embed-into", str(int(parent))]
+        if hosting != "child":  # (an older ADBCentral.exe does not know it)
+            args += ["--hosting", hosting]
     if hide:
         args += ["--hide", ",".join(hide)]
     if layout:

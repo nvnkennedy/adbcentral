@@ -282,11 +282,12 @@ def _fresh_adb_server_state():
     started: a fake launcher left running by one test would make every later
     start wait on it instead of launching, and a recorded server would make a
     later exit test stop a server it never started."""
-    from adbcentral import tools
+    from adbcentral import adbproc, tools
 
     tools._reset_server_state()
     yield
     tools._reset_server_state()
+    adbproc.resume()  # a test may end (or fail) with ADB Central paused
 
 
 @pytest.fixture(autouse=True)

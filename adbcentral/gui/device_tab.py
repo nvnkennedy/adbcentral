@@ -559,6 +559,22 @@ class _CompletionThread(QThread):
         self.ready.emit(self.line, newline, options)
 
 
+def _server_runs(port) -> bool:
+    """Whether this PC's adb server answers (its socket only)."""
+    from .. import tools
+
+    return tools.is_adb_server_alive(port=port)
+
+
+def _state_if_served(handler):
+    """*handler*'s device state, or None when this PC's adb server has gone:
+    ``adb get-state`` would start one, a tab at a time, while the main window
+    starts it for all of them."""
+    if not _server_runs(handler.config.adb_server_port):
+        return None
+    return handler.get_state()
+
+
 class _ReconnectThread(QThread):
     """Wait for a device to become fully shell-ready after a transport reset."""
     done = Signal(bool)
@@ -573,6 +589,9 @@ class _ReconnectThread(QThread):
         self.poll_interval = poll_interval
         self._cancelled = threading.Event()
         self._deadline = None  # set once the polling starts
+        # Says whether the adb server runs, where the main window starts it
+        # again should it die: a poll here would start one of adb's own.
+        self.served = None
 
     def cancel(self):
         """Stop waiting; a closed tab must not keep re-connecting its device.
@@ -603,6 +622,10 @@ class _ReconnectThread(QThread):
         cancelled = self._cancelled.is_set
 
         while time.time() < deadline and not cancelled():
+            if self.served is not None and not self.served():
+                if self._cancelled.wait(self.poll_interval):
+                    return
+                continue
             try:
                 if host:
                     try:
@@ -4681,9 +4704,9 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         """
         self._pause_stream("Device rebooting")
 
-    def pause_for_adb_restart(self):
+    def pause_for_adb_restart(self, why="ADB server restarting"):
         """Close this transport quietly while the shared daemon is replaced."""
-        self._pause_stream("ADB server restarting")
+        self._pause_stream(why)
 
     def _pause_stream(self, reason):
         """Close the shell until :meth:`reconnect`.  A terminal never opened yet
@@ -5136,8 +5159,8 @@ class ShellPanel(QWidget):
         if self.isVisible():
             self.focus_terminal()
 
-    def pause_for_adb_restart(self):
-        self.android_widget.pause_for_adb_restart()
+    def pause_for_adb_restart(self, *why):
+        self.android_widget.pause_for_adb_restart(*why)
 
     def pause_for_device_reboot(self):
         self.android_widget.pause_for_device_reboot()
@@ -6141,12 +6164,24 @@ class DeviceTab(QWidget):
         # ``get-state`` can block for seconds exactly when the device vanished,
         # so it never runs on the UI thread.
         handler = self.handler
+        get_state = handler.get_state
+        if self._window_mends_server(handler):
+            get_state = lambda: _state_if_served(handler)  # noqa: E731
         run_job(
             self._threads,
-            self._adb_gate.wrap(handler.get_state),
+            self._adb_gate.wrap(get_state),
             lambda state, h=handler: self._on_shell_lost_state(h, state),
             lambda _msg, h=handler: self._on_shell_lost_state(h, None),
         )
+
+    def _window_mends_server(self, handler) -> bool:
+        """Whether the window starts this PC's adb server again should it have
+        died (see MainWindow.watches_adb_server)."""
+        watches = getattr(self.window(), "watches_adb_server", None)
+        config = getattr(handler, "config", None)
+        if watches is None or config is None or getattr(config, "adb_server_host", None):
+            return False
+        return watches(getattr(config, "adb_server_port", None))
 
     def _on_shell_lost_state(self, handler, state):
         if (
@@ -6244,6 +6279,9 @@ class DeviceTab(QWidget):
             initial_delay=0.1 if quick else 3.0,
             poll_interval=0.5 if quick else 2.0,
         )
+        if self._window_mends_server(self.handler):
+            port = self.handler.config.adb_server_port
+            self._rc.served = lambda: _server_runs(port)
         self._rc.done.connect(self._on_reconnected)
         self._rc.start()
 
@@ -6268,20 +6306,21 @@ class DeviceTab(QWidget):
         device is back (it asks nothing meanwhile, then loads again)."""
         self._page_recovery("phone", action, **kwargs)
 
-    def prepare_for_adb_restart(self):
-        """Suspend what runs adb by itself before the shared daemon is killed:
+    def prepare_for_adb_restart(self, why=""):
+        """Suspend what runs adb by itself before the shared daemon is killed
+        (*why*, when it is not for a restart: the pause of a host program):
         the shell streams, a wait for the device and the Phone page.  A plain
         adb command that finds no server starts one, which ADB Central would not
         know of (and, during a tools update, from the folder being replaced)."""
         if not self.handler:
             return
         self._adb_restart_in_progress = True
-        self.status.setText("Restarting local ADB server…")
+        self.status.setText(why or "Restarting local ADB server…")
         self._enable_actions(False)
         self._files_recovery("lost", "Waiting for the ADB server to restart…", limited=False)
         self._park_reconnect_wait()
         try:
-            self.shell.pause_for_adb_restart()
+            self.shell.pause_for_adb_restart(*([why] if why else []))
         except Exception:
             pass
         self._logcat_recovery("suspend_for_device_loss")

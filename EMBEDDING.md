@@ -13,6 +13,7 @@ area is destroyed. Your program drives it through a small **control API**: JSON 
 HTTP on `127.0.0.1`, protected by a token.
 
 - [How it works](#how-it-works)
+- [Two ways to hold it](#two-ways-to-hold-it): a child window, or a window of its own over the area
 - [Pick your framework](#pick-your-framework)
 - [Python: PyQt5, PySide6, PyQt6](#python-pyqt5-pyside6-pyqt6)
 - [Python: Tk and wxPython](#python-tk-and-wxpython)
@@ -21,6 +22,7 @@ HTTP on `127.0.0.1`, protected by a token.
 - [Win32, C++ and Delphi](#win32-c-and-delphi)
 - [Electron](#electron)
 - [The control API](#the-control-api)
+- [Pause, resume and screens](#pause-resume-and-screens): while your program replaces adb or scrcpy
 - [Settings](#settings): ADB Central's settings on your own Settings page
 - [Device audio and the tools](#device-audio-and-the-tools-for-a-program-that-holds-adbcentral)
 - [Rules for a smooth embed](#rules-for-a-smooth-embed)
@@ -45,6 +47,7 @@ HTTP on `127.0.0.1`, protected by a token.
    | Option | Meaning |
    |---|---|
    | `--embed-into HWND` | The area to live in: its handle, in decimal or `0x` hex. |
+   | `--hosting HOW` | `child` (the default) or `owned`: see [Two ways to hold it](#two-ways-to-hold-it) (since 1.3.0). |
    | `--api-port PORT` | Start the control API on this port. `0` picks a free one. |
    | `--handshake-file FILE` | Where ADB Central writes how to reach the API, once its window is up. |
    | `--hide PARTS` | Leave out parts of ADB Central's window, comma separated: `menubar`, `ribbon` (the tab row's commands: New, Quick connect and ⛶; also `toolbar`), `sidebar` (the session tree; also `tree`), `statusbar`, `log`, `settings` (ADB Central's own ways to its settings, for a program that shows them on its own page: see [Settings](#settings)). |
@@ -68,6 +71,43 @@ code. It closes when the area's window is destroyed, or on `POST /v1/quit`.
 
 Python programs do steps 2 to 4 with one call, `adbcentral.embed.launch(parent=hwnd)`,
 or with the ready-made Qt widget.
+
+## Two ways to hold it
+
+Since 1.3.0, on Windows. `--hosting` (`launch(hosting=...)`, `ADBCentralWidget(hosting=...)`)
+says how ADB Central lives in your area. The handshake and `GET /v1/info` report it as
+`hosting`.
+
+- **`child`** (the default, and the only way before 1.3.0): ADB Central's window is a child
+  window inside the area. Windows clips and moves it with your window. If ADB Central hangs,
+  your window hangs with it as soon as it is raised, activated or restored, for as long as
+  ADB Central does not answer.
+- **`owned`**: ADB Central's window is a frameless window of its own that belongs to your
+  top-level window and is laid exactly over the area. It stays in front of your window, has
+  no taskbar button, and keeps its keyboard input apart from yours. While it does not
+  answer, it lets go of your window, so that yours never waits for it, and belongs to it
+  again once it answers. Only raising your window within the first half second of such a
+  hang still waits.
+
+Measured on Windows 11 with ADB Central's side not answering for 4 s: raising the host's
+window 1 s into it took 3.0 s with `child` and 0.00 s with `owned`.
+
+| With `owned` | |
+|---|---|
+| Move and resize | Followed as Windows reports them (usually 1 to 3 ms behind in the test), with a look every 120 ms as well. |
+| The area hidden (another tab page), your window minimised | ADB Central's window hides, and shows again. |
+| The area partly scrolled out or cut off by a parent window | Cut at the same edge. Only window handles count: in Qt, a parent widget without a window of its own (a scroll area's viewport) does not cut it. |
+| Your dialogs | Stay in front. Under a modal one, which disables your window, ADB Central takes no clicks either. |
+| Something of yours drawn over the area | Is covered, unless it is a top-level window. |
+| A click in ADB Central | Activates its window, so your title bar looks inactive: the active window is the one that has the keyboard. Your program can keep its title bar drawn as active by answering `WM_NCACTIVATE` itself. |
+| `POST /v1/focus` | Windows lets another program's window come forward only with the active program's leave. `launch(...).focus()` gives it. From another language call `AllowSetForegroundWindow(pid)` first. The answer says `{"focused": false, "reason"}` when it was refused. |
+| Your window closed | ADB Central ends, as with `child`. |
+
+While ADB Central hangs in `owned`, its last picture stays over the area for as long as the
+area is where it was. Once your window is minimised, moved or shows another page, the
+picture goes within a tenth of a second and comes back when ADB Central answers. If your
+program ends while ADB Central hangs, ADB Central is ended after about 5 s. A host that is
+always on top (`WS_EX_TOPMOST`) keeps ADB Central over it.
 
 ## Pick your framework
 
@@ -329,7 +369,7 @@ busy, for example with a dialog open).
 
 | Request | Body | Result |
 |---|---|---|
-| `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered, and `settings_schema` (the schema version of [Settings](#settings); missing before 1.1.0). |
+| `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered, and `settings_schema` (the schema version of [Settings](#settings); missing before 1.1.0). Since 1.3.0 also `hosting` (`child`, `owned`, or `""` when it is in no other program's window), `paused`, `pause_reason`, `screens` (see [Pause, resume and screens](#pause-resume-and-screens)). |
 | `GET /v1/devices` | | Every device adb reports: `serial`, `state`, `online`, `network`, `model`, `open`. |
 | `GET /v1/tabs` | | The open tabs: `tab` (a number), `index`, `title`, `kind`, `serial`, `page`, `connected`, `current`. |
 | `POST /v1/open` | `{"serial"}` or `{"host", "port"}`, optional `"page"` | Opens the device's tab, or brings the open one up, on that page. A page asked for before the device has connected is shown once it has. |
@@ -345,7 +385,9 @@ busy, for example with a dialog open).
 | `PUT /v1/settings` | `{"changes": {key: value}, "persist": true}` | Checks every value, then saves all of them or none: `{"ok", "applied", "errors", "next_start"}`. A wrong value: 400, with that result in `result`. |
 | `POST /v1/settings/action` | `{"key": "detect_adb" or "detect_scrcpy"}` | Runs one of the schema's actions: `{"ok", "message", "values"}`. |
 | `GET /v1/events?after=N&wait=S` | | What happened since event `N`, waiting up to `S` seconds (60 at most) for something. |
-| `POST /v1/focus` | | Gives ADB Central the keyboard (when your window is the active one). |
+| `POST /v1/pause` | `{"reason", "timeout_s"}`, both optional | Since 1.3.0. Lets go of adb and scrcpy, and answers once that is so (see [Pause, resume and screens](#pause-resume-and-screens)). |
+| `POST /v1/resume` | | Since 1.3.0. Goes on after a pause. |
+| `POST /v1/focus` | | Gives ADB Central the keyboard (when your window is the active one): `{"focused": true}`. Since 1.3.0 `{"focused": false, "reason"}` when your window does not answer Windows at that moment. |
 | `POST /v1/quit` | | Closes ADB Central as File > Exit does. |
 
 **Pages:** `terminal`, `logcat`, `files`, `controls` (also `screen`), `apps`, `phone`
@@ -379,7 +421,103 @@ POST /v1/device
 | `min_size` | `min_width`, `min_height`, `min_width_px`, `min_height_px`, `pixel_ratio`: the window's minimum size changed (another page, a device connected) |
 | `log` | `text`: a line of ADB Central's log |
 | `settings_changed` | `keys`: settings whose values changed, wherever they were changed (see [Settings](#settings)) |
-| `closing` | ADB Central is closing |
+| `paused` | Since 1.3.0. `reason`, `timeout_s`, `server`, `running`: what `POST /v1/pause` answered |
+| `resumed` | Since 1.3.0. `why`: `request`, `timeout` (nobody ended the pause), `other` (another ADB Central of this account had paused, and goes on) or `failed` (the pause could not be completed; `error` says why) |
+| `screen_started`, `screen_ended` | Since 1.3.0. `serial`, `display`, `pid`, `window`, `embedded`, `page`; `screen_ended` also `exit_code` and `reason` |
+| `closing` | `reason` (since 1.3.0): `quit` (`POST /v1/quit`, its own File > Exit), `host_closed` (the area has gone) or `update` (it starts again as the new version). Said before anything is torn down: a recording may still be saved after it |
+
+## Pause, resume and screens
+
+Since 1.3.0. Windows does not let a running program's file be replaced. A program
+that brings a new adb or scrcpy asks ADB Central to let go of both first:
+
+```python
+from adbcentral.embed import launch, ADBCentralError
+
+central = launch(parent=hwnd)
+try:
+    state = central.pause("updating adb", timeout_s=300)
+except ADBCentralError as exc:
+    print(exc)                         # it could not pause: everything goes on as before
+else:
+    try:
+        if state["running"]:           # [{"pid": 4711, "name": "adb.exe", "path": "…"}]
+            print("still in use by", state["running"], state["server"])
+        else:
+            replace_the_files()
+    finally:
+        central.resume()               # always, also when replacing them failed
+```
+
+**`POST /v1/pause {"reason": "updating adb", "timeout_s": 600}`** finishes recordings,
+closes the screens, cancels transfers, holds the shells, logcats and device lists,
+ends the adb commands that still run, and stops the adb server. From then on ADB
+Central starts neither adb nor scrcpy. It answers once that is so:
+
+```json
+{"paused": true, "reason": "updating adb", "timeout_s": 600, "server": "stopped", "running": []}
+```
+
+- `running` is every adb and scrcpy that runs from the folders ADB Central uses, whoever
+  started it: another program's, a server left alone, an `adb` typed into a PowerShell or
+  CMD terminal. `path` is `""` where Windows does not tell it (another account's process).
+  **Replace the files only when the list is empty.**
+- `server` says what became of this PC's adb server: `stopped`, `none` (none ran),
+  `shared` (it serves other PCs, so it was left running), `other` (another program's, left
+  running, or one that another program started again at once) or `running` (it did not
+  stop). ADB Central stops a server it started, on another port too, and any server that
+  runs from its own tools folder (`%USERPROFILE%\.adbcentral\tools`), also when an earlier
+  ADB Central or another window of it started that one: it would keep adb.exe in use.
+- **Every ADB Central of the same Windows account pauses along** (since 1.3.0): the user's
+  own window, one in another program, and `adbcentral` commands in a terminal, which are
+  refused with the reason. Windows finish their recordings first, say the pause, and go on
+  with it. Only `adbcentral update` works meanwhile, so it can be the way your program
+  brings the new files. An ADB Central before 1.3.0, or of another account, knows nothing of
+  it: the server is watched for 3 s after it stopped, and one that comes back is in
+  `server` (`other`) and `running`. To be sure, ask again (`POST /v1/pause`) just before you
+  replace the files.
+- It takes about five seconds, and up to about a minute while a recording is saved or a
+  restart of the adb server is under way. Give the request 120 s. When something does
+  not stop in time the answer is 409 with the reason, and everything goes on as before:
+  ADB Central is never left half paused.
+- Asked again while paused, the new reason and time count and `running` is read again.
+- A pause nobody ends ends by itself after `timeout_s` seconds (1 to 86400, 600 when left
+  out), in case your program crashed meanwhile.
+
+While paused, the window says so with your reason, `GET /v1/info` has `"paused": true` and
+`"pause_reason"`, and `POST /v1/device`, `/v1/screen` (start) and `/v1/open` (a device that
+is not open) answer 409. `GET /v1/devices` still lists the devices from before the pause.
+`/v1/quit` works as ever.
+
+**`POST /v1/resume`** starts the adb server, reads the devices again, opens the shells,
+goes on with the logcats and starts the screens that ran inside ADB Central (a separate
+scrcpy window and cancelled transfers do not come back). It answers when the server has
+started: `{"paused": false, "server": true, "error": ""}`, or `"server": false` with the
+reason once its retries have failed too (504 when that takes over 40 s; it goes on
+trying). The devices and screens follow a moment later, as USB is read again. Without a
+pause it changes nothing. While another ADB Central of this account is paused it answers
+409, and goes on with that one.
+
+**The screens scrcpy shows.** `GET /v1/info` has them in `screens`, and the events
+`screen_started` and `screen_ended` say when that changes:
+
+```json
+{"serial": "R58M12345", "display": 0, "pid": 18844, "window": 2689142, "embedded": true,
+ "page": "controls"}
+```
+
+`pid` is scrcpy's process (0 with the screencap renderer, which has none) and `window`
+its window handle (0 until it is known, and outside Windows). `page` is `controls`,
+`displays`, or `screens` for ADB Central's own Screens tab. `screen_ended` comes once the
+process has ended, with its `exit_code` (`null` when not known) and a `reason`: `stopped`
+(in ADB Central), `closed` (its window), or what scrcpy said went wrong. A camera's picture
+is not in the list: it belongs to no display.
+
+**When the adb server dies** (adb.exe crashed, or another program stopped it) ADB Central
+starts it again, connects the network devices with an open tab again, and its shells and
+logcats go on. A server that was shared with the network comes back for this PC only; the
+log says so, and how to share it again. A server that dies within a minute of each restart is started four times
+in a row, then no more: the log (event `log`) says so and what to do.
 
 ## Settings
 
@@ -615,6 +753,11 @@ PySide6 the executable of the Windows wheel is started (see
 - **Keyboard.** A click in ADB Central gives it the keyboard, as in any window.
   `/v1/focus` does the same from code while your window is the active one.
 - **Dialogs and menus** of ADB Central open in front of your window, and belong to it.
+- **When one of the two hangs.** ADB Central does not wait for your window where it can ask
+  first: following the area's size and giving dialogs their owner work while your window
+  hangs, and `/v1/focus` says so instead of waiting. The other way round, Windows makes
+  your window wait for a child window that hangs: `hosting="owned"` avoids that (see
+  [Two ways to hold it](#two-ways-to-hold-it)).
 - **Closing.** A hidden area keeps ADB Central running, so it can sit on a tab page that
   is not showing. Destroying the area closes ADB Central within about a second.
   `/v1/quit` closes it at any time, and `ADBCentralWidget` closes it when your program

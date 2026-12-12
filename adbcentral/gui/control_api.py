@@ -19,6 +19,9 @@ or ``{"ok": false, "error": "…"}`` with a matching HTTP status.
                                     "settings", "theme": name}
                                    ("toolbar" = "ribbon", "tree" = "sidebar")
     POST /v1/dialog                {"name": "settings"|"new_target"|"connect"|"about"}
+    POST /v1/pause                 {"reason", "timeout_s"}: let go of adb and scrcpy
+                                   (the host replaces their files)
+    POST /v1/resume                go on after a pause
     POST /v1/focus                 give ADB Central the keyboard
     POST /v1/quit                  close ADB Central
     GET  /v1/settings/schema       how a host draws ADB Central's settings (settings_api)
@@ -47,10 +50,12 @@ import json
 import logging
 import os
 import secrets
+import sys
 import threading
 import time
 import urllib.parse
 from collections import deque
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -59,6 +64,7 @@ from .. import __version__
 from . import embedding
 from . import settings as settings_mod
 from . import settings_api
+from .host_pause import DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S
 
 API_VERSION = 1
 _MAX_BODY = 1 << 20  # a request is a few hundred bytes; never read a flood
@@ -138,6 +144,32 @@ class EventLog:
         self._last = 0
         self._closed = False
         self._cond = threading.Condition()
+        self._answering = 0  # /v1/events requests between asking and answered
+
+    @contextmanager
+    def request(self):
+        """Around one ``/v1/events`` request, its answer sent included (see
+        :meth:`drain`)."""
+        with self._cond:
+            self._answering += 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._answering -= 1
+                self._cond.notify_all()
+
+    def drain(self, timeout: float) -> bool:
+        """Wait until every waiting request has been answered: the API ends
+        with this process, and the last event must have left it by then."""
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while self._answering:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return False
+                self._cond.wait(left)
+        return True
 
     @property
     def last(self) -> int:
@@ -179,8 +211,6 @@ class _Server(ThreadingHTTPServer):
         """A client that went away (a host that quit with a connection still
         open) is no error; anything else goes to ADB Central's log, never to a
         console the host may have."""
-        import sys
-
         error = sys.exc_info()[1]
         if isinstance(error, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
             return
@@ -216,8 +246,14 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ApiError(401, "the token is missing or wrong")
             url = urllib.parse.urlsplit(self.path)
             query = dict(urllib.parse.parse_qsl(url.query))
+            path = url.path.rstrip("/") or "/"
             body = self._body() if method in ("POST", "PUT") else {}
-            result = api.dispatch(method, url.path.rstrip("/") or "/", body, query)
+            if path == "/v1/events":
+                with api.events.request():
+                    self._reply(200, {"ok": True,
+                                      "result": api.dispatch(method, path, body, query)})
+                return
+            result = api.dispatch(method, path, body, query)
             self._reply(200, {"ok": True, "result": result})
         except ApiError as exc:
             answer = {"ok": False, "error": exc.message}
@@ -275,6 +311,14 @@ class ControlApi(QObject):
     _call = Signal(object)
     UI_TIMEOUT_S = 10.0  # a request that changes the window
     READ_WAIT_S = 0.5  # a request that reads: then the last look answers
+    # A pause has limits of its own (gui/host_pause: recordings 25 s, then
+    # ending adb and scrcpy); a resume waits for the adb server's start.
+    PAUSE_WAIT_S = 100.0
+    RESUME_WAIT_S = 40.0
+    # A started screen is told once its window is known, or after this long.
+    SCREEN_WINDOW_S = 10.0
+    # ... and an ended one once its scrcpy has gone, or after this long.
+    SCREEN_END_S = 25.0
 
     def __init__(self, window, *, port: int = 0, token: str | None = None, parent=None):
         super().__init__(parent)
@@ -288,6 +332,8 @@ class ControlApi(QObject):
         self._tab_ids = {}  # tab widget -> its number in the API
         self._next_tab = 1
         self._seen = {"devices": {}, "tabs": {}, "current": None, "pages": {}, "min_size": None}
+        self._screens_seen = {}  # (panel id, pid) -> what /v1/events knows of it
+        self._closing_told = False
         self._snapshot = {}  # what the window showed at the last look (_notice)
         self._snapshot_lock = threading.Lock()
         self._watch = QTimer(self)
@@ -296,6 +342,13 @@ class ControlApi(QObject):
         log = getattr(getattr(window, "log_panel", None), "line_added", None)
         if log is not None:
             log.connect(lambda text: self.events.publish("log", text=text))
+        closing = getattr(window, "closing", None)
+        if closing is not None:
+            closing.connect(self.say_closing)
+        pause = self._host_pause()
+        if pause is not None:
+            pause.paused.connect(lambda answer: self._pause_changed("paused", answer))
+            pause.resumed.connect(lambda how: self._pause_changed("resumed", how))
 
     # ---- life ----
     @property
@@ -318,19 +371,28 @@ class ControlApi(QObject):
     def stop(self) -> None:
         self._watch.stop()
         settings_mod.remove_listener(self._settings_saved)
-        self.events.publish("closing")
+        self.say_closing("quit")  # (said already when the window closed)
         self.events.close()
+        self.events.drain(1.0)
         try:
             self._server.shutdown()
             self._server.server_close()
         except Exception:
             pass
 
+    def say_closing(self, reason: str) -> None:
+        """The ``closing`` event, once: as the window begins to close, well
+        before this API ends."""
+        if not self._closing_told:
+            self._closing_told = True
+            self.events.publish("closing", reason=str(reason or "quit"))
+
     def handshake(self) -> dict:
         """What the handshake file holds: how a host reaches this API."""
         return {"api": self.url, "port": self.port, "token": self.token, "pid": os.getpid(),
                 "version": __version__, "api_version": API_VERSION,
-                "window": self._window_handle(), "embedded": embedding.is_embedded()}
+                "window": self._window_handle(), "embedded": embedding.is_embedded(),
+                "hosting": embedding.hosting()}
 
     def authorized(self, header: str) -> bool:
         scheme, _sep, value = str(header or "").partition(" ")
@@ -374,6 +436,8 @@ class ControlApi(QObject):
             ("POST", "/v1/ui"): lambda: self.on_ui(lambda: self._set_ui(body)),
             ("POST", "/v1/device"): lambda: self._device(body),
             ("POST", "/v1/dialog"): lambda: self.on_ui(lambda: self._dialog(body)),
+            ("POST", "/v1/pause"): lambda: self._pause(body),
+            ("POST", "/v1/resume"): self._resume,
             ("POST", "/v1/focus"): lambda: self.on_ui(self._focus),
             ("POST", "/v1/quit"): lambda: self.on_ui(self._quit),
             # settings: the request's own thread (a credential vault may be
@@ -428,10 +492,163 @@ class ControlApi(QObject):
         return {
             "version": __version__, "api_version": API_VERSION, "pid": os.getpid(),
             "window": self._window_handle(), "embedded": options.embedded,
+            "hosting": embedding.hosting(),
             "parent": options.parent, "pages": sorted(PAGES), "ui_parts": list(embedding.HIDE_PARTS),
             "device_calls": sorted(DEVICE_CALLS), "dialogs": sorted(DIALOGS),
             "settings_schema": settings_api.SCHEMA_VERSION, "events": self.events.last,
+            **self._pause_state(), "screens": [dict(r) for r, _s in self._screen_list()],
         }
+
+    # ---- the pause of a host that replaces adb / scrcpy ----
+    def _host_pause(self):
+        return getattr(self.window, "host_pause", None)
+
+    def _pause_state(self) -> dict:
+        pause = self._host_pause()
+        on = pause is not None and pause.state == "paused"
+        return {"paused": on, "pause_reason": pause.reason if on else ""}
+
+    def _refuse_paused(self) -> None:
+        """409 while paused, or on the way there (any thread)."""
+        pause = self._host_pause()
+        if pause is not None and pause.active:
+            raise ApiError(409, pause.text)
+
+    def _pause_changed(self, event: str, data: dict) -> None:
+        data = dict(data)
+        data.pop("paused", None)
+        self._remember()  # (a read that cannot wait tells the new state too)
+        self.events.publish(event, **data)
+
+    def _pause(self, body: dict) -> dict:
+        unknown = sorted(set(body) - {"reason", "timeout_s"})
+        if unknown:
+            raise ApiError(400, f'no field called {unknown[0]!r}: give "reason" and "timeout_s"')
+        reason = body.get("reason") or ""
+        if not isinstance(reason, str):
+            raise ApiError(400, '"reason" must be text')
+        seconds = body.get("timeout_s", DEFAULT_TIMEOUT_S)
+        if (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
+                or not 1 <= seconds <= MAX_TIMEOUT_S):
+            raise ApiError(400, f'"timeout_s" must be from 1 to {MAX_TIMEOUT_S:g} seconds')
+        reason = " ".join(reason.split())[:200]
+        return self._ticket(lambda pause: pause.pause(reason, float(seconds)),
+                            self.PAUSE_WAIT_S, "ADB Central could not pause in time")
+
+    def _resume(self) -> dict:
+        return self._ticket(lambda pause: pause.resume(), self.RESUME_WAIT_S,
+                            "ADB Central goes on, but its adb server has not started yet")
+
+    def _ticket(self, ask, wait: float, late: str) -> dict:
+        """Ask the window's pause for something and wait on this request's
+        own thread for its answer.  A request that gave up leaves nothing
+        behind: a pause nobody was told of ends again."""
+        pause = self._host_pause()
+        if pause is None:
+            raise ApiError(409, "this window cannot be paused")
+        lock, state = threading.Lock(), {"ticket": None, "gone": False}
+
+        def begin():
+            with lock:
+                if not state["gone"]:  # (else: the window was busy for too long)
+                    state["ticket"] = ask(pause)
+
+        try:
+            self.on_ui(begin)
+            ticket = state["ticket"]
+            if not ticket.wait(wait):
+                raise ApiError(504, late)
+        except ApiError:
+            with lock:
+                state["gone"] = True
+                ticket = state["ticket"]
+            if ticket is not None:
+                self._call.emit((lambda: pause.give_up(ticket), {"done": threading.Event()}))
+            raise
+        if ticket.error:
+            raise ApiError(409, ticket.error)
+        return ticket.result
+
+    # ---- the screens scrcpy shows ----
+    def _screen_list(self) -> list:
+        """``[(record, scrcpy session)]`` of the device screens that run now
+        (see screen_registry; the screencap renderer has no process: pid 0)."""
+        module = sys.modules.get("adbcentral.gui.screen_registry")
+        if module is None:
+            return []  # no device page was ever opened
+        found = []
+        for (_device, display), panel in sorted(module.registry().held().items(),
+                                                key=lambda item: item[0]):
+            try:
+                session = getattr(panel, "_scrcpy", None)
+                screencap = getattr(panel, "_screencap", None) is not None
+                if session is None and not screencap:
+                    continue  # (starting, or closing)
+                window = getattr(panel, "_child_hwnd", None)
+                embedded = screencap or bool(window) or bool(getattr(panel, "_embed_on", False))
+                found.append(({
+                    "serial": str(getattr(panel.handler, "serial", None) or ""),
+                    "display": display, "pid": int(session.pid) if session is not None else 0,
+                    "window": int(window or getattr(panel, "_separate_hwnd", None) or 0),
+                    "embedded": embedded, "page": self._page_holding(panel),
+                }, (id(panel), session)))
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                continue  # (a panel being destroyed)
+        return found
+
+    def _page_holding(self, panel) -> str:
+        """The API's name of the page that shows *panel*'s screen: "controls",
+        "displays", or "screens" for the window's own Screens tab."""
+        for _index, tab in self._device_tabs():
+            if tab.isAncestorOf(panel):
+                subtabs = getattr(tab, "_subtabs", None) or {}
+                for name in ("displays", "controls"):
+                    page = subtabs.get(PAGES[name])
+                    if page is not None and page.isAncestorOf(panel):
+                        return name
+                return "controls"
+        return "screens"
+
+    def _notice_screens(self) -> None:
+        """Publish ``screen_started`` and ``screen_ended``."""
+        now = time.monotonic()
+        current = {}
+        for record, (panel, session) in self._screen_list():
+            current[(panel, record["pid"])] = (record, session)
+        known = self._screens_seen
+        for key, (record, session) in current.items():
+            entry = known.get(key)
+            if entry is None:
+                entry = known[key] = {"since": now, "told": False, "ended": None}
+            entry.update(record=record, session=session)
+            # scrcpy's window comes up a moment after its process
+            if not entry["told"] and (record["window"] or not record["pid"] or os.name != "nt"
+                                      or now - entry["since"] >= self.SCREEN_WINDOW_S):
+                entry["told"] = True
+                self.events.publish("screen_started", **record)
+        for key in [k for k in known if k not in current]:
+            entry = known[key]
+            session = entry["session"]
+            if entry["ended"] is None:
+                # gone from its page while scrcpy still runs: it was stopped
+                entry["ended"] = now
+                entry["stopped"] = session is None or bool(session.running)
+            if (session is not None and session.running
+                    and now - entry["ended"] < self.SCREEN_END_S):
+                continue  # still closing: its exit code is not known yet
+            del known[key]
+            if not entry["told"]:
+                self.events.publish("screen_started", **entry["record"])
+            code, reason = None, "stopped" if entry["stopped"] else "closed"
+            if session is not None:
+                try:
+                    ended = session.outcome()
+                    code = ended["exit_code"]
+                    if code and not entry["stopped"]:
+                        reason = ended["error"] or reason
+                except Exception:
+                    pass
+            self.events.publish("screen_ended", **entry["record"], exit_code=code, reason=reason)
 
     # devices and tabs
     def _device_tabs(self):
@@ -573,6 +790,7 @@ class ControlApi(QObject):
         except ApiError:
             index = None
         if index is None:
+            self._refuse_paused()
             live = {d.serial for d in getattr(window, "_live_devices", None) or []}
             if serial in live:
                 window.open_live_device(serial)
@@ -607,6 +825,7 @@ class ControlApi(QObject):
         if panel is None:
             raise ApiError(409, "the device has not connected yet")
         if action == "start":
+            self._refuse_paused()
             tab.show_subtab("controls")
             if body.get("display_id") is not None:
                 panel.start(display_id=int(body["display_id"]))
@@ -658,6 +877,12 @@ class ControlApi(QObject):
 
     def _focus(self) -> dict:
         window = self.window
+        owned = embedding.hosting() == "owned"
+        parent = embedding.active().parent
+        if parent and not owned and not embedding.host_answers(parent):
+            # Windows takes the keyboard from the host's window first, and
+            # waits for that window: one that hangs would hang this one too.
+            return {"focused": False, "reason": "the host's window does not answer"}
         window.activateWindow()
         window.setFocus()
         if os.name == "nt":
@@ -667,16 +892,18 @@ class ControlApi(QObject):
                 ctypes.windll.user32.SetFocus(self._window_handle())
             except Exception:
                 pass
+        if owned:
+            # a window of its own: Windows decides whether it may come forward
+            from .owned_window import is_foreground
+
+            if not is_foreground(self._window_handle()):
+                return {"focused": False, "reason": "Windows did not let ADB Central's window "
+                        "come forward (the host was not the active program)"}
         return {"focused": True}
 
     def _quit(self) -> dict:
-        from PySide6.QtWidgets import QApplication
-
-        def close():
-            self.window.close()
-            QApplication.instance().quit()
-
-        QTimer.singleShot(0, close)  # after this answer has gone
+        # after this answer has gone
+        QTimer.singleShot(0, lambda: embedding.close_window(self.window, "quit"))
         return {"quitting": True}
 
     # settings (see settings_api)
@@ -774,6 +1001,7 @@ class ControlApi(QObject):
         if seen.get("min_size") is not None and seen["min_size"] != minimum:
             self.events.publish("min_size", **minimum)
         seen["min_size"] = minimum
+        self._notice_screens()
         self._remember()
 
     # devices
@@ -803,6 +1031,7 @@ class ControlApi(QObject):
             raise ApiError(400, '"args" is a list and "kwargs" an object')
         if "safe" in kwargs:
             raise ApiError(400, '"safe" is set by the API: a failure comes back as the result')
+        self._refuse_paused()
         handler = self.on_ui(lambda: self._handler_for(serial))
         fn = getattr(handler, method)
         try:
@@ -815,4 +1044,6 @@ class ControlApi(QObject):
             result = fn(*args, **kwargs)
         except TypeError as exc:  # wrong arguments for the command
             raise ApiError(400, f"{method}: {exc}")
+        if getattr(result, "success", True) is False:
+            self._refuse_paused()  # (a pause ended it)
         return jsonable(result)

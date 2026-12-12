@@ -456,6 +456,8 @@ def _gui_arguments(args) -> list:
     out = []
     if getattr(args, "parent", None):
         out += ["--embed-into", str(args.parent)]
+    if getattr(args, "hosting", "child") != "child":
+        out += ["--hosting", args.hosting]
     if getattr(args, "api_port", None) is not None:
         out += ["--api-port", str(args.api_port)]
     if getattr(args, "handshake", None):
@@ -2085,7 +2087,17 @@ def _update_line(r: dict) -> tuple:
 
 
 def _update(args) -> int:
-    """``adbcentral update [adb|scrcpy|all] [--check] [--force]``."""
+    """``adbcentral update [adb|scrcpy|all] [--check] [--force]``.
+
+    Runs while an ADB Central window is paused too: a host program pauses it
+    to bring new tools, and this command is one way to do that."""
+    from . import adbproc
+
+    with adbproc.allowed_while_paused():
+        return _update_tools(args)
+
+
+def _update_tools(args) -> int:
     from . import toolsdl
 
     from .tools import locate

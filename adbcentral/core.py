@@ -780,6 +780,8 @@ class ADBHandler:
 
         try:
             done = adbproc.run(cmd, timeout=eff_timeout, cancel=cancel)
+        except adbproc.AdbPaused as exc:
+            raise ADBError(str(exc)) from exc
         except OSError as exc:
             # not only a missing adb: one that antivirus quarantined or locked,
             # or a file that is not a program, must still be an ADBError
@@ -808,6 +810,8 @@ class ADBHandler:
         here too, as for a one-shot command (see :meth:`_exec`)."""
         try:
             return adbproc.popen(cmd, **kwargs)
+        except adbproc.AdbPaused as exc:
+            raise ADBError(str(exc)) from exc
         except OSError as exc:
             raise ADBError(f"adb executable not runnable: {exc}") from exc
 
@@ -1466,9 +1470,12 @@ class ADBHandler:
         calls it on exit (Settings → Startup) so no adb daemon is left behind."""
 
         def _do():
+            from .tools import _restart_over
+
             self._kill_server()
             if self.config.adb_server_host:
                 return True  # a remote server answers only its own machine
+            _restart_over()  # (stopped for good: nobody waits for its start)
             alive = is_adb_server_alive(port=self.config.adb_server_port, timeout=0.2)
             if alive:
                 self._emit(logging.WARNING, "the adb server is still running after kill-server")
@@ -1595,6 +1602,8 @@ class ADBHandler:
                     input=(code + "\n").encode(),
                     timeout=30,
                 )
+            except adbproc.AdbPaused as exc:
+                raise ADBError(str(exc)) from exc
             except OSError as exc:
                 raise ADBError(f"adb executable not runnable: {exc}") from exc
             if done.ended:
@@ -4165,6 +4174,8 @@ class ADBHandler:
             raise ADBTimeoutError(
                 f"adb command timed out after {timeout:g}s: {' '.join(args)!r}"
             ) from None
+        except adbproc.AdbPaused as exc:
+            raise ADBError(str(exc)) from exc
         except OSError as exc:
             # not only a missing adb (see _exec): a locked or quarantined one too
             raise ADBError(f"adb executable not runnable: {exc}") from exc

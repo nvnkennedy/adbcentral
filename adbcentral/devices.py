@@ -742,6 +742,7 @@ def start_shared_server(
     # takes the port first.
     with tools.adb_server_lock():
         status = _start_shared_server(port, adb, restart)
+    tools._restart_over()
     _remember_shared_port(port)
     return status
 
@@ -798,15 +799,16 @@ def _launch_shared_server(port: int, adb: str) -> str:
     extra = {}
     if os.name != "nt":
         extra["start_new_session"] = True
-    proc = subprocess.Popen(
-        [adb, "-a", "-P", str(port), "nodaemon", "server", "start"],
-        creationflags=NO_WINDOW | DETACHED,  # survives, no console
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=_server_env(),
-        **extra,
-    )
+    with adbproc.starting():  # (refused while ADB Central is paused)
+        proc = subprocess.Popen(
+            [adb, "-a", "-P", str(port), "nodaemon", "server", "start"],
+            creationflags=NO_WINDOW | DETACHED,  # survives, no console
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=_server_env(),
+            **extra,
+        )
     deadline = time.monotonic() + _SHARED_START_S
     try:
         while True:

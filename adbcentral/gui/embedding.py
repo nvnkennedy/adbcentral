@@ -47,6 +47,7 @@ class EmbedOptions:
     token: Optional[str] = None  # the API's token, when the host chose it
     layout: Optional[str] = None  # View > Layout for this run: "standard" or "compact"
     theme: Optional[str] = None  # the theme for this run (a theme key)
+    hosting: str = "child"  # how it lives there: "child" or "owned" (see owned_window)
 
     @property
     def embedded(self) -> bool:
@@ -63,6 +64,11 @@ _ACTIVE = EmbedOptions()
 
 def active() -> EmbedOptions:
     return _ACTIVE
+
+
+def hosting() -> str:
+    """"child" or "owned" inside another program's window, else ""."""
+    return _ACTIVE.hosting if _ACTIVE.embedded else ""
 
 
 def is_embedded() -> bool:
@@ -100,6 +106,7 @@ def _hide_parts(text: str) -> Tuple[str, ...]:
 
 
 LAYOUTS = ("standard", "compact")
+HOSTINGS = ("child", "owned")
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -107,6 +114,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--embed-into", dest="parent", type=_window_handle, metavar="HWND",
         help="live inside this window of another program (its handle, decimal or 0x hex)")
+    parser.add_argument(
+        "--hosting", choices=HOSTINGS, type=str.lower, default="child", metavar="HOW",
+        help="how to live there: child (a child window, the default) or owned (a window of its "
+             "own laid over that one, so that neither program can freeze the other)")
     parser.add_argument(
         "--api-port", type=_api_port, metavar="PORT",
         help="start the control API on 127.0.0.1 at this port (0: any free one)")
@@ -133,7 +144,7 @@ def parse(argv) -> EmbedOptions:
     known, _rest = parser.parse_known_args([str(a) for a in (argv or [])])
     return EmbedOptions(parent=known.parent, api_port=known.api_port,
                         handshake=known.handshake, hide=tuple(known.hide or ()),
-                        layout=known.layout, theme=known.theme)
+                        layout=known.layout, theme=known.theme, hosting=known.hosting)
 
 
 def take_token(environ=None) -> Optional[str]:
@@ -169,6 +180,53 @@ def host_alive(hwnd: int) -> bool:
     try:
         _c, _w, u = _user32()
         return bool(u.IsWindow(hwnd))
+    except Exception:
+        return True
+
+
+# How long a host's window may take to answer, and how long one that did not
+# is not asked again (a host that hangs costs one short wait a second).
+_HOST_ANSWER_MS = 200
+_HOST_SILENT_S = 1.0
+_silent_until = {}
+
+
+def host_answers(hwnd: int) -> bool:
+    """Whether the thread of the host's window *hwnd* takes messages now
+    (True off Windows, and for a window that is gone: nothing waits on it).
+
+    Anything that moves the keyboard or the order of windows between the two
+    programs waits for both.  Ask this first."""
+    if os.name != "nt" or not hwnd:
+        return True
+    try:
+        import ctypes
+        import threading
+        import time
+        from ctypes import wintypes
+
+        u = ctypes.WinDLL("user32")  # (argument types of its own)
+        u.IsWindow.argtypes = (wintypes.HWND,)
+        u.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.c_void_p)
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.SendMessageTimeoutW.argtypes = (
+            wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t, wintypes.UINT,
+            wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
+        u.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+        if not u.IsWindow(hwnd):
+            return True
+        if int(u.GetWindowThreadProcessId(hwnd, None) or 0) == threading.get_native_id():
+            return True
+        now = time.monotonic()
+        if _silent_until.get(hwnd, 0.0) > now:
+            return False
+        answer = ctypes.c_size_t()
+        if u.SendMessageTimeoutW(hwnd, 0, 0, 0, 0x0002,  # WM_NULL, SMTO_ABORTIFHUNG
+                                 _HOST_ANSWER_MS, ctypes.byref(answer)):
+            _silent_until.pop(hwnd, None)
+            return True
+        _silent_until[hwnd] = time.monotonic() + _HOST_SILENT_S
+        return False
     except Exception:
         return True
 
@@ -297,8 +355,10 @@ def own_by(hwnd: int, owner: int) -> bool:
         u.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                    ctypes.c_int, ctypes.c_int, wintypes.UINT)
         on_top = bool(get(owner, _GWL_EXSTYLE) & 0x00000008)  # WS_EX_TOPMOST
+        # (NOOWNERZORDER: without it Windows moves the owner along, and waits
+        # for the host's thread to take that)
         u.SetWindowPos(hwnd, wintypes.HWND(-1 if on_top else 0), 0, 0, 0, 0,
-                       0x0001 | 0x0002 | 0x0010)  # NOSIZE | NOMOVE | NOACTIVATE
+                       0x0001 | 0x0002 | 0x0010 | 0x0200)  # NOSIZE | NOMOVE | NOACTIVATE
         return True
     except Exception:
         return False
@@ -397,6 +457,30 @@ if Signal is not None:
             "pixel_ratio": round(ratio, 4),
         }
 
+    def close_window(window, reason: str) -> None:
+        """Close ADB Central's *window* as File > Exit does, and end the event
+        loop whatever else is open.  *reason* goes into the control API's
+        ``closing`` event.
+
+        ``QApplication.quit()`` asks every window first, and a modal dialog
+        that does not close (one that waits for an answer, one that shows
+        progress) calls it off: the main window had gone by then, and the
+        process stayed without one.  ``exit`` ends every loop, the dialogs'
+        own too."""
+        from PySide6.QtWidgets import QApplication
+
+        if getattr(window, "_tearing_down", False):
+            # It is closing already, and may be saving a recording: ending the
+            # loops now would cut that.  Looked at again until it has closed.
+            QTimer.singleShot(100, lambda: close_window(window, reason))
+            return
+        try:
+            if not getattr(window, "_closing", False):
+                window._close_reason = reason
+                window.close()
+        finally:
+            QApplication.exit(0)
+
     class _Owners(QObject):
         """Gives every window ADB Central shows besides its own (dialogs,
         menus, message boxes) the host's top-level window as owner.
@@ -445,6 +529,12 @@ if Signal is not None:
             self._timer = QTimer(self)
             self._timer.setInterval(self.POLL_MS)
             self._timer.timeout.connect(self._follow)
+            self._closed = False
+
+        def window_closed(self) -> None:
+            """The window has closed (File > Exit): it is not laid or shown
+            again.  Only the host's end is still waited for."""
+            self._closed = True
 
         @property
         def parent_handle(self) -> int:
@@ -486,6 +576,8 @@ if Signal is not None:
                 self._timer.stop()
                 self.host_closed.emit()
                 return
+            if self._closed:
+                return
             window = self._window
             keep_to_itself(int(window.winId()))  # (Qt may set the styles again)
             size = host_client_size(self._parent)
@@ -508,3 +600,82 @@ if Signal is not None:
                 return  # asked for already, and this is what came of it
             window.setGeometry(wanted)
             self._asked = (wanted, window.geometry())
+
+    def _end_orphaned() -> None:
+        """The host has gone while ADB Central hangs: nobody sees its window,
+        which has no taskbar button, and nobody could close it.  (On the
+        guard's thread; the adb clients end with the process.)"""
+        import logging
+
+        logging.getLogger("adbcentral.gui").error(
+            "the host program has gone while ADB Central did not answer: ending it")
+        try:
+            from ..scrcpy import stop_all
+
+            stop_all(timeout=1.0)
+        finally:
+            os._exit(1)
+
+    class OwnedEmbedder(Embedder):
+        """Keeps *window* over the host window *parent*, as a window of its
+        own with an input queue of its own (see :mod:`.owned_window`)."""
+
+        def attach(self) -> bool:
+            from .owned_window import Overlay
+
+            if not host_alive(self._parent):
+                return False
+            window = self._window
+            window.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
+            # shown without taking the keyboard from the host
+            window.setAttribute(Qt.WA_ShowWithoutActivating, True)
+            self._overlay = Overlay(int(window.winId()), self._parent)
+            self._busy = False
+            self._follow()  # its place and its owner before it is first seen
+            window.show()
+            self._follow()
+            self._overlay.listen(self._follow)
+            self._overlay.guard(_end_orphaned)
+            self._timer.start()  # (what no event tells, and a lost one)
+            return True
+
+        def detach(self) -> None:
+            super().detach()
+            self._overlay.close()
+
+        def window_closed(self) -> None:
+            super().window_closed()
+            self._overlay.close()  # (no event of the host, and no guard)
+
+        def _follow(self) -> None:
+            if self._busy:
+                return  # (Qt ran an event inside the one before)
+            self._busy = True
+            try:
+                self._lay_over()
+            finally:
+                self._busy = False
+
+        def _lay_over(self) -> None:
+            from .owned_window import device_minimum, read_area
+
+            area = read_area(self._parent) if host_alive(self._parent) else None
+            if area is None:
+                self.detach()
+                self.host_closed.emit()
+                return
+            if self._closed:
+                return  # (following it once more would show it again)
+            window = self._window
+            ratio = float(window.devicePixelRatioF() or 1.0)
+            fit = getattr(window, "fit_host_area", None)
+            if callable(fit):
+                fit(QSize(max(1, round((area.rect[2] - area.rect[0]) / ratio)),
+                          max(1, round((area.rect[3] - area.rect[1]) / ratio))))
+            self._overlay.hwnd = int(window.winId())
+            self._overlay.follow(device_minimum(window.minimumSize(), ratio))
+
+    def embedder(window, options: EmbedOptions) -> Embedder:
+        """What keeps *window* in the host's, as *options* ask."""
+        owned = options.hosting == "owned" and os.name == "nt"
+        return (OwnedEmbedder if owned else Embedder)(window, options.parent)

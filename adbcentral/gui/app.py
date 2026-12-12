@@ -420,9 +420,12 @@ _EXIT_SERVER_WAIT_S = 4.0
 
 
 def _stop_adb_server(log) -> None:
+    from ..adbproc import allowed_while_paused
     from ..tools import server_lock_patience
 
-    with server_lock_patience(_EXIT_SERVER_WAIT_S):
+    # (closed in the middle of a host program's pause, whose stop of the
+    # server ended with the window: this one is the last to do it)
+    with allowed_while_paused(), server_lock_patience(_EXIT_SERVER_WAIT_S):
         _stop_owned_adb_server(log)
 
 
@@ -521,8 +524,9 @@ def _start_control_api(window, options):
 
 def _close_for_host(window) -> None:
     """The window ADB Central lived in has gone: close as File > Exit does."""
-    window.close()
-    QApplication.instance().quit()
+    from .embedding import close_window
+
+    close_window(window, "host_closed")
 
 
 # How long the way out waits for workers that outlived the window.
@@ -633,7 +637,7 @@ def main(argv=None):
     if options.api and api is None:
         return _end_unused(app, _window, 3)
     if options.embedded:
-        embedder = embedding.Embedder(_window, options.parent)
+        embedder = embedding.embedder(_window, options)
         embedder.host_closed.connect(lambda: _close_for_host(_window))
         if not embedder.attach():
             _handshake_failure(options, f"there is no window {options.parent} to go into")
