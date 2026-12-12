@@ -158,6 +158,8 @@ def watch(session, hwnd, keep_log=None, limit=None) -> Watched:
             _thread = threading.Thread(target=_look_after, name="adbcentral-scrcpy-watch",
                                        daemon=True)
             _thread.start()
+    for call in list(_on_watch):
+        call()
     return entry
 
 
@@ -172,10 +174,36 @@ def unwatch(entry) -> None:
             _wake.set()  # (the thread ends at once)
 
 
+def _living() -> list:
+    """The entries whose window is still their scrcpy's (Windows uses handles
+    again, for other programs' windows)."""
+    with _lock:
+        entries = list(_entries)
+    return [entry for entry in entries if entry.pid and window_process(entry.hwnd) == entry.pid]
+
+
 def windows() -> list:
     """The embedded scrcpy windows under watch."""
+    return [entry.hwnd for entry in _living()]
+
+
+def processes() -> set:
+    """The processes of those."""
+    return {entry.pid for entry in _living()}
+
+
+def recording() -> bool:
+    """Whether one of them writes a recording (see ``watch``'s *limit*)."""
     with _lock:
-        return [entry.hwnd for entry in _entries]
+        return any((entry.limit or 0) > HUNG_S for entry in _entries)
+
+
+_on_watch: list = []
+
+
+def on_watch(call) -> None:
+    """*call* whenever a window comes under watch (on the caller's thread)."""
+    _on_watch.append(call)
 
 
 def _watched(entry) -> bool:

@@ -82,29 +82,46 @@ says how ADB Central lives in your area. The handshake and `GET /v1/info` report
   window inside the area. Windows clips and moves it with your window, and your title bar
   stays active while the keyboard is in ADB Central. Windows makes a window wait for the
   windows of other programs tied to it: their hidden `IME` windows (once the keyboard was
-  inside), their dialogs, and a shared input queue. ADB Central undoes those ties, its own
-  and those of the scrcpy windows inside it, so your window does not wait for one that
-  hangs. Only an action in the first half second or so of a hang still waits.
+  inside), their dialogs, and, while the keyboard is inside, the input queue they share.
+  ADB Central undoes the first two, its own and those of the scrcpy windows inside it (see
+  [When something hangs](#when-something-hangs)).
 - **`owned`**: ADB Central's window is a frameless window of its own that belongs to your
   top-level window and is laid exactly over the area. It stays in front of your window, has
   no taskbar button, and keeps its keyboard input apart from yours. While it does not
-  answer, it lets go of your window, so that yours never waits for it, and belongs to it
-  again once it answers. Only raising your window within the first half second of such a
-  hang still waits.
+  answer, it lets go of your window, so that yours does not wait for it, and belongs to it
+  again once it answers.
+
+### When something hangs
 
 Measured on Windows 11 with real windows and stand-in programs, one of them not answering
 for 4 s: the longest of minimise, restore, maximise, move and raise of the host's window,
 1 s into that (`python tests/real_windows.py` repeats it):
 
-| What does not answer | `child`, before 1.3.0 | `child` | `owned` |
-|---|---|---|---|
-| ADB Central, the keyboard in your program or in ADB Central | 3.0 s | 0.02 s | 0.02 s |
-| ADB Central with a dialog open | 3.0 s | 0.02 s | not measured |
-| A scrcpy inside ADB Central, the keyboard in your program or in scrcpy | 3.0 s | 0.02 s | 0.03 s |
+| | What does not answer | Before 1.3.0 | Now | With `ADBCENTRAL_PART_INPUT=1` |
+|---|---|---|---|---|
+| `child` | ADB Central or a scrcpy in it, the keyboard in your program | 3.0 s | 0.02 s | 0.02 s |
+| `child` | ... the keyboard inside (your program has joined its input with ADB Central's) | 3.0 s | **3.0 s** | 0.02 s |
+| `child` | ADB Central, with a dialog of it open | 3.0 s | **3.0 s** | 0.02 s |
+| `owned` | ADB Central | 0.02 s | 0.03 s | 0.02 s |
+| `owned` | A scrcpy in it | 3.0 s | **3.0 s** | 0.03 s |
 
-Right at the start of the hang (0.05 s into it) the host's window still waited until the
-program answered again in three cases: the keyboard was in the program that hung, a dialog
-of ADB Central was open, or ADB Central itself hung in `owned`.
+What still waits, waits until the program answers again (an embedded scrcpy that hangs is
+ended after about 4 s). In the first moments of a hang (0.05 s into it) all but the first
+row wait, also with the input parted.
+
+Two switches, read as ADB Central starts:
+
+- **`ADBCENTRAL_WINDOW_TIES=0`** in its environment, or `--window-ties off`
+  (`launch(extra_args=("--window-ties", "off"))`), turns all of this off: for a program
+  that takes care of it itself. Without a host it runs only while a scrcpy is shown inside
+  ADB Central's window.
+- **`ADBCENTRAL_PART_INPUT=1`** also parts the input of a thread that has not answered for
+  0.4 s from the others', and joins it again as it was once it answers. Off by default: keys
+  typed in that time go to the other program.
+
+ADB Central changes only windows of its own and of the scrcpy it has started. If your
+program's area is gone while ADB Central hangs, it ends itself after about 8 s (30 s while
+it records).
 
 | With `owned` | |
 |---|---|
@@ -780,7 +797,7 @@ PySide6 the executable of the Windows wheel is started (see
   nature. `ADBCentralWidget` never waits: `start()` and `stop()` return at once, and
   `started`, `failed` and `finished` say what came of it. Only as your program quits
   (`aboutToQuit`) it gives ADB Central up to 1 s to take the request to close; one that
-  hangs then ends by itself when it finds its window gone. A widget deleted while ADB
+  hangs then ends by itself about 8 s after its area has gone. A widget deleted while ADB
   Central starts leaves none behind.
 - **Closing.** A hidden area keeps ADB Central running, so it can sit on a tab page that
   is not showing. Destroying the area closes ADB Central within about a second.

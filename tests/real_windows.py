@@ -52,9 +52,8 @@ if parent:
     assert holder.attach()
 else:
     window.setGeometry(-3000, -3000, 260, 180); window.show()
-if os.environ.get("TIES") != "0":  # (0: as it was without them, to compare)
-    from adbcentral.gui import window_ties
-    keeper = window_ties.start(window)
+from adbcentral.gui import window_ties
+keeper = window_ties.start(window)
 dialogs, mirrors = [], []
 
 def do(line):
@@ -88,6 +87,22 @@ class Relay(QObject):
 relay = Relay(); relay.said.connect(do); lines(relay.said.emit)
 print(int(window.winId()), flush=True)
 app.exec()
+"""
+
+HOST = """
+import ctypes, sys, time
+from ctypes import wintypes as w
+u = ctypes.windll.user32
+u.CreateWindowExW.restype = w.HWND
+u.CreateWindowExW.argtypes = (w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD) + (ctypes.c_int,) * 4 + (
+    w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID)
+root = u.CreateWindowExW(0x80, "STATIC", "", 0x80000000, -3000, -3000, 300, 200, None, None, None, None)
+area = u.CreateWindowExW(0, "STATIC", "", 0x52000000, 0, 0, 300, 200, root, None, None, None)
+u.ShowWindow(w.HWND(root), 4)
+print(area, flush=True)
+msg = w.MSG()
+while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+    u.DispatchMessageW(ctypes.byref(msg))
 """
 
 SCRCPY = _LINES + """
@@ -183,7 +198,7 @@ def user32():
     u.CreateWindowExW.argtypes = (w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD) + (ctypes.c_int,) * 4 + (
         w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID)
     for name, args, result in (
-        ("ShowWindow", (w.HWND, ctypes.c_int), w.BOOL), ("DestroyWindow", (w.HWND,), w.BOOL),
+        ("ShowWindow", (w.HWND, ctypes.c_int), w.BOOL), ("IsWindowVisible", (w.HWND,), w.BOOL), ("DestroyWindow", (w.HWND,), w.BOOL),
         ("SetWindowPos", (w.HWND, w.HWND) + (ctypes.c_int,) * 4 + (w.UINT,), w.BOOL),
         ("GetWindow", (w.HWND, w.UINT), w.HWND), ("GetAncestor", (w.HWND, w.UINT), w.HWND),
         ("GetWindowThreadProcessId", (w.HWND, ctypes.POINTER(w.DWORD)), w.DWORD),
@@ -215,14 +230,14 @@ class Host:
         u.ShowWindow(self.root, 4)
         self.tool = self.scrcpy = None
 
-    def start(self, scrcpy=True):
+    def start(self, scrcpy=True, joined=True):
+        """*joined*: as a host does that holds a child, its input is joined
+        with the child's (or the keys stay with the host)."""
         self.tool = Program(TOOL, self.area, self.hosting, pump=self.until)
         if scrcpy:
             self.scrcpy = Program(SCRCPY, pump=self.until)
             assert self.tool.ask(f"mirror {self.scrcpy.hwnd}") == "ok"
-        if self.hosting == "child":
-            # a host that holds a child joins its input with the child's, or
-            # the keys stay with the host
+        if self.hosting == "child" and joined:
             self.u.AttachThreadInput(self.u.GetWindowThreadProcessId(self.root, None),
                                      self.u.GetWindowThreadProcessId(self.tool.hwnd, None), True)
         self.pump(0.3)
@@ -327,6 +342,25 @@ class Host:
         self.pump(0.3)
         return True
 
+    def joins(self) -> dict:
+        """How often each two programs' input is joined, as Windows counts it
+        (undone one by one, and made again)."""
+        threads = {"host": self.u.GetWindowThreadProcessId(self.root, None),
+                   "tool": self.u.GetWindowThreadProcessId(self.tool.hwnd, None)}
+        if self.scrcpy is not None:
+            threads["scrcpy"] = self.u.GetWindowThreadProcessId(self.scrcpy.hwnd, None)
+        found = {}
+        for one in threads:
+            for two in threads:
+                pair, count = (threads[one], threads[two]), 0
+                while one != two and count < 50 and self.u.AttachThreadInput(*pair, False):
+                    count += 1
+                for _ in range(count):
+                    self.u.AttachThreadInput(*pair, True)
+                if count:
+                    found[f"{one}-{two}"] = count
+        return found
+
     def owned(self):
         """``[(class, whose, owner's program)]``: the windows of the programs
         inside that a window of another program owns."""
@@ -373,15 +407,25 @@ def timed(action) -> float:
     return time.monotonic() - began
 
 
+# without gui/window_ties, with it, and with the input parted as well
+WAYS = (("before", {"ADBCENTRAL_WINDOW_TIES": "0"}), ("after", {}),
+        ("after, input parted", {"ADBCENTRAL_PART_INPUT": "1"}))
+
+
+def _way(settings):
+    for name in ("ADBCENTRAL_WINDOW_TIES", "ADBCENTRAL_PART_INPUT"):
+        os.environ.pop(name, None)
+    os.environ.update(settings)
+
+
 def bench(hang=4.0):
     """Print the longest time a window thread waits in any of
-    :meth:`Host.actions` while a program hangs, without and with
-    ``gui/window_ties`` (the ``TIES`` variable), 1 s and 0.05 s into the
-    hang."""
-    def longest(hosting, who, inside, dialog, after):
+    :meth:`Host.actions` while a program hangs, 1 s and 0.05 s into the hang,
+    each in :data:`WAYS`."""
+    def longest(hosting, who, inside, dialog, joined, after):
         host = Host(hosting)
         try:
-            host.start()
+            host.start(joined=joined)
             host.use()
             if who == "tool":
                 host.tool.ask("focus")
@@ -392,30 +436,34 @@ def bench(hang=4.0):
                 host.back()
             getattr(host, who).ask(f"hang {hang}")
             time.sleep(after)
-            return max(timed(action) for action in host.actions().values())
+            took = {name: timed(action) for name, action in host.actions().items()}
+            return max((seconds, name) for name, seconds in took.items())
         finally:
             host.close()
 
-    cases = [(hosting, who, inside, False, after)
-             for hosting in ("child", "owned") for who in ("tool", "scrcpy")
+    cases = [("child", who, inside, False, joined, after)
+             for joined in (True, False) for who in ("tool", "scrcpy")
              for inside in (False, True) for after in (1.0, 0.05)]
-    cases += [("child", "tool", False, True, after) for after in (1.0, 0.05)]
+    cases += [("owned", who, inside, False, False, after) for who in ("tool", "scrcpy")
+              for inside in (False, True) for after in (1.0, 0.05)]
+    cases += [("child", "tool", False, True, True, after) for after in (1.0, 0.05)]
     for case in cases:
-        hosting, who, inside, dialog, after = case
-        took = []
-        for ties in ("0", "1"):
-            os.environ["TIES"] = ties
-            took.append(longest(*case))
-        print(f"{hosting:5} | {who:6} hangs | keyboard {'inside' if inside else 'back  '} | "
-              f"{'dialog' if dialog else '-     '} | {after:4} s in | "
-              f"before {took[0]:.2f} s | after {took[1]:.2f} s", flush=True)
+        hosting, who, inside, dialog, joined, after = case
+        cells = []
+        for name, settings in WAYS:
+            _way(settings)
+            seconds, action = longest(*case)
+            cells.append(f"{name} {seconds:.2f}" + (f" ({action})" if seconds > 0.1 else ""))
+        print(f"{hosting:5} | {'joined' if joined else '-     '} | {who:6} hangs | "
+              f"keyboard {'inside' if inside else 'back  '} | {'dialog' if dialog else '-     '} | "
+              f"{after:4} s in | " + " | ".join(cells), flush=True)
     for state in ("min", "max"):
-        took = []
-        for ties in ("0", "1"):
-            os.environ["TIES"] = ties
-            took.append(alone(state, hang))
-        print(f"ADB Central on its own, its scrcpy hangs: {state} | before {took[0]:.2f} s | "
-              f"after {took[1]:.2f} s", flush=True)
+        cells = []
+        for name, settings in WAYS:
+            _way(settings)
+            cells.append(f"{name} {alone(state, hang):.2f}")
+        print(f"ADB Central on its own, its scrcpy hangs: {state} | " + " | ".join(cells),
+              flush=True)
 
 
 def alone(state, hang) -> float:

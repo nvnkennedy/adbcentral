@@ -286,8 +286,8 @@ class ADBCentralWidget(QtWidgets.QWidget):
             finally:
                 asked.set()
 
-        # One that hangs is not waited for: it ends when it finds its window
-        # gone, as the program ends.
+        # One that hangs is not waited for: some seconds after its area has
+        # gone it is ended by a thread of its own (gui/window_ties).
         threading.Thread(target=ask, name="adbcentral-embed-quit", daemon=True).start()
         _wait_at_most(asked, self.QUIT_WAIT_S)
 

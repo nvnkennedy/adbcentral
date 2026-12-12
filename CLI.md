@@ -367,6 +367,7 @@ inside another program's window and let that program drive it; see
 | Option | Meaning |
 |---|---|
 | `--embed-into HWND` | Live inside this window of another program (its handle, decimal or `0x` hex): fill its client area, follow its size, close when it goes. |
+| `--window-ties ON\|OFF` | `off`: leave the hidden ties between this program's windows and the host's as Windows makes them (also `ADBCENTRAL_WINDOW_TIES=0`; see EMBEDDING.md, "When something hangs"). |
 | `--hosting HOW` | How to live there: `child` (a child window, the default) or `owned` (a window of its own laid over it, so that neither program can freeze the other). Windows only. |
 | `--api-port PORT` | Start the control API on 127.0.0.1 at this port (`0`: any free one). |
 | `--handshake-file FILE` | Write the control API's address and token to FILE once the window is up (as JSON). |

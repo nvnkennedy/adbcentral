@@ -3,8 +3,7 @@
 Windows takes the windows a window owns along when that window is minimised,
 maximised, restored or raised, and waits for the thread of each.  Two kinds
 of owned windows tie one program to another that way, so that one that hangs
-freezes the other for as long as it does (measured, 12.12.2026), and a third
-tie does the same:
+freezes the other for as long as it does (measured, 12.12.2026):
 
 * the hidden ``IME`` window every thread with a window has.  Once the keyboard
   was in a window inside another program's, Windows makes that program's
@@ -14,23 +13,23 @@ tie does the same:
   in again).  The input method itself goes on working.
 * ADB Central's dialogs and menus, which belong to the host's window so that
   they stay in front of it (``embedding.own_by``).  They are let go only while
-  ADB Central does not answer, and given back after.
-* the input queue the threads share (an embedded scrcpy's with ADB Central's;
-  with the host's, where the host joined them to give ADB Central the
-  keyboard).  While the keyboard is in a window that hangs, whatever moves it
-  away waits for that window: a minimise, a click elsewhere.  A thread that
-  does not answer is parted from the others, and joined to them again once it
-  answers.
+  ADB Central does not answer, and given back after, shown or hidden as the
+  host's window is by then.
 
-Taking an owner away has a side effect: Windows parts the input queues of the
-two threads, where they were one.  Keys typed into an embedded scrcpy went to
-ADB Central then.  So they are joined again, if they were.
+A third tie is left alone unless asked for (:func:`parting`): the input queue
+the threads share.  While the keyboard is in a window that hangs, what moves
+it away waits for that window: a minimise of the host with the keyboard inside
+ADB Central or in a dialog of it, or (held as an owned window) in a scrcpy.
 
-A thread of its own does both, a few times a second: the window's thread may be
-the one that hangs.  Nothing it does waits for another program: which windows
-there are and who owns them Windows answers itself, and taking an owner away
-sends no message.  Only windows of this process and of the scrcpy windows
-inside it are touched.  No Qt here.
+A thread of its own does all this, a few times a second: the window's thread
+may be the one that hangs.  Nothing it does waits for another program: which
+windows there are and who owns them Windows answers itself, and taking an
+owner away sends no message.
+
+**Only windows of this process and of the scrcpy windows inside it are ever
+changed.**  :func:`_set_owner` is the one place that changes an owner, and it
+asks whose window it is right before; nothing runs without a real window of
+this process (:func:`start`).
 """
 
 from __future__ import annotations
@@ -39,19 +38,28 @@ import logging
 import os
 import threading
 import time
+from contextlib import contextmanager
 from typing import NamedTuple
 
 from . import scrcpy_watch
 
 _log = logging.getLogger("adbcentral.gui")
 
+# "0": nothing of this module runs; the same as --window-ties off.
+SWITCH_ENV = "ADBCENTRAL_WINDOW_TIES"
+# "1": the input of a thread that hangs is parted as well (see parting).
+PART_ENV = "ADBCENTRAL_PART_INPUT"
+
 # The hidden windows of the input method: one of each a thread.
 _INPUT_WINDOWS = ("IME", "MSCTFIME UI")
 _GWLP_HWNDPARENT, _GWL_EXSTYLE = -8, -20
-_GW_HWNDPREV, _GW_OWNER, _GA_ROOT = 3, 4, 2
+_GW_OWNER, _GA_ROOT = 4, 2
 _WS_EX_TOPMOST = 0x00000008
+_DWMWA_CLOAK = 13
+_SW_SHOWNA = 8
 # NOSIZE | NOMOVE | NOACTIVATE | NOOWNERZORDER | ASYNCWINDOWPOS
 _SWP = 0x0001 | 0x0002 | 0x0010 | 0x0200 | 0x4000
+_MOST = 16  # joins of one pair undone at most
 
 
 class Tie(NamedTuple):
@@ -72,28 +80,38 @@ def _api():
     from ctypes import wintypes as w
 
     u = ctypes.WinDLL("user32", use_last_error=True)  # (argument types of its own)
+    k = ctypes.WinDLL("kernel32")
+    d = ctypes.WinDLL("dwmapi")
     each = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
     long_ptr = ctypes.c_ssize_t
-    for name, args, result in (
-        ("IsWindow", (w.HWND,), w.BOOL),
-        ("GetWindow", (w.HWND, w.UINT), w.HWND),
-        ("GetAncestor", (w.HWND, w.UINT), w.HWND),
-        ("GetClassNameW", (w.HWND, w.LPWSTR, ctypes.c_int), ctypes.c_int),
-        ("GetWindowThreadProcessId", (w.HWND, ctypes.POINTER(w.DWORD)), w.DWORD),
-        ("EnumThreadWindows", (w.DWORD, each, w.LPARAM), w.BOOL),
-        ("GetWindowLongPtrW", (w.HWND, ctypes.c_int), long_ptr),
-        ("SetWindowLongPtrW", (w.HWND, ctypes.c_int, long_ptr), long_ptr),
-        ("SetWindowPos", (w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                          w.UINT), w.BOOL),
-        ("SendMessageTimeoutW", (w.HWND, w.UINT, ctypes.c_size_t, long_ptr, w.UINT, w.UINT,
-                                 ctypes.POINTER(ctypes.c_size_t)), long_ptr),
-        ("AttachThreadInput", (w.DWORD, w.DWORD, w.BOOL), w.BOOL),
-        ("GetGUIThreadInfo", (w.DWORD, ctypes.c_void_p), w.BOOL),
+    for lib, name, args, result in (
+        (u, "IsWindow", (w.HWND,), w.BOOL),
+        (u, "IsWindowVisible", (w.HWND,), w.BOOL),
+        (u, "IsIconic", (w.HWND,), w.BOOL),
+        (u, "GetWindow", (w.HWND, w.UINT), w.HWND),
+        (u, "GetAncestor", (w.HWND, w.UINT), w.HWND),
+        (u, "GetClassNameW", (w.HWND, w.LPWSTR, ctypes.c_int), ctypes.c_int),
+        (u, "GetWindowThreadProcessId", (w.HWND, ctypes.POINTER(w.DWORD)), w.DWORD),
+        (u, "EnumThreadWindows", (w.DWORD, each, w.LPARAM), w.BOOL),
+        (u, "GetWindowLongPtrW", (w.HWND, ctypes.c_int), long_ptr),
+        (u, "SetWindowLongPtrW", (w.HWND, ctypes.c_int, long_ptr), long_ptr),
+        (u, "SetWindowPos", (w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                             ctypes.c_int, w.UINT), w.BOOL),
+        (u, "ShowWindowAsync", (w.HWND, ctypes.c_int), w.BOOL),
+        (u, "SendMessageTimeoutW", (w.HWND, w.UINT, ctypes.c_size_t, long_ptr, w.UINT, w.UINT,
+                                    ctypes.POINTER(ctypes.c_size_t)), long_ptr),
+        (u, "AttachThreadInput", (w.DWORD, w.DWORD, w.BOOL), w.BOOL),
+        (u, "GetGUIThreadInfo", (w.DWORD, ctypes.c_void_p), w.BOOL),
+        (k, "OpenThread", (w.DWORD, w.BOOL, w.DWORD), w.HANDLE),
+        (k, "GetProcessIdOfThread", (w.HANDLE,), w.DWORD),
+        (k, "GetExitCodeThread", (w.HANDLE, ctypes.POINTER(w.DWORD)), w.BOOL),
+        (k, "CloseHandle", (w.HANDLE,), w.BOOL),
+        (d, "DwmSetWindowAttribute", (w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD), ctypes.c_long),
     ):
-        function = getattr(u, name, None)
+        function = getattr(lib, name, None)
         if function is None:  # (32-bit Windows)
-            function = getattr(u, name.replace("Ptr", ""))
-            setattr(u, name, function)
+            function = getattr(lib, name.replace("Ptr", ""))
+            setattr(lib, name, function)
         function.argtypes, function.restype = args, result
 
     class ThreadInfo(ctypes.Structure):
@@ -101,14 +119,46 @@ def _api():
                     ("hwndFocus", w.HWND), ("hwndCapture", w.HWND), ("hwndMenuOwner", w.HWND),
                     ("hwndMoveSize", w.HWND), ("hwndCaret", w.HWND), ("rcCaret", w.RECT)]
 
-    u.ctypes, u.w, u.each, u.ThreadInfo = ctypes, w, each, ThreadInfo
+    u.ctypes, u.w, u.each, u.ThreadInfo, u.kernel, u.dwm = ctypes, w, each, ThreadInfo, k, d
     _API.append(u)
     return u
+
+
+# ---- whose window is it ----------------------------------------------------------------
+def _process(hwnd: int) -> int:
+    """The process of the window *hwnd*; 0 when there is no such window."""
+    u = _api()
+    pid = u.w.DWORD()
+    if not hwnd or not u.GetWindowThreadProcessId(hwnd, u.ctypes.byref(pid)):
+        return 0
+    return int(pid.value)
+
+
+def _ours(hwnd: int) -> bool:
+    """Whether *hwnd* is a window of this process, or of a scrcpy inside ADB
+    Central that is watched (one ADB Central started)."""
+    pid = _process(hwnd)
+    return bool(pid) and (pid == os.getpid() or pid in scrcpy_watch.processes())
+
+
+def _set_owner(hwnd: int, owner: int) -> bool:
+    """Give the window *hwnd* another owner (0: none).  The one place that
+    does; a window that is not ours is refused."""
+    if not _ours(hwnd):
+        return False
+    _api().SetWindowLongPtrW(hwnd, _GWLP_HWNDPARENT, owner)
+    return True
+
+
+def _thread(hwnd: int) -> int:
+    return int(_api().GetWindowThreadProcessId(hwnd, None) or 0) if hwnd else 0
 
 
 def ties(thread: int) -> list:
     """The :class:`Tie` of every window of *thread* that belongs to a window
     of another one.  Asks Windows only, never the windows."""
+    if not thread:
+        return []  # (Windows takes 0 for every thread of the desktop)
     u = _api()
     found, name = [], u.ctypes.create_unicode_buffer(32)
 
@@ -116,10 +166,9 @@ def ties(thread: int) -> list:
         owner = u.GetWindow(hwnd, _GW_OWNER)
         if owner:
             # (a window inside another program's counts as that one's: a
-            # scrcpy's IME window belongs to scrcpy's own window, which lies
-            # in ADB Central's, and that in the host's)
-            root = u.GetAncestor(owner, _GA_ROOT) or owner
-            if u.GetWindowThreadProcessId(root, None) not in (0, thread):
+            # scrcpy's IME window may belong to scrcpy's own window, which
+            # lies in ADB Central's, and that in the host's)
+            if _thread(u.GetAncestor(owner, _GA_ROOT) or owner) not in (0, thread):
                 u.GetClassNameW(hwnd, name, 32)
                 found.append(Tie(int(hwnd), int(owner), name.value in _INPUT_WINDOWS))
         return True
@@ -128,61 +177,134 @@ def ties(thread: int) -> list:
     return found
 
 
-def _active(thread: int) -> int:
-    """The active window of *thread*'s input queue (0: none)."""
-    u = _api()
-    info = u.ThreadInfo()
-    info.cbSize = u.ctypes.sizeof(info)
-    if not u.GetGUIThreadInfo(thread, u.ctypes.byref(info)):
-        return 0
-    return int(info.hwndActive or 0)
+# ---- the input queues ------------------------------------------------------------------
+# Held while threads' input is joined or parted: here, and where the window's
+# thread joins a scrcpy's for a moment to give it the keyboard (mirror_panel).
+# Never while anybody is asked or waited for: the window's thread may be the
+# one that wants it.
+_QUEUES = threading.RLock()
+# The window's thread may hang while it holds that (it gives the keyboard to a
+# scrcpy that stops answering at that moment).  It changes no queue then.
+_HELD_S = 0.5
+_held_since = [None]
+
+
+@contextmanager
+def joining():
+    """Around joining two threads' input for a moment (the window's thread)."""
+    with _QUEUES:
+        yield
+
+
+@contextmanager
+def _changing():
+    """Around a change of the queues by the looking thread.  Yields False
+    while the window's thread changes them: look again next time."""
+    if _QUEUES.acquire(blocking=False):
+        _held_since[0] = None
+        try:
+            yield True
+        finally:
+            _QUEUES.release()
+        return
+    now = time.monotonic()
+    _held_since[0] = _held_since[0] or now
+    yield now - _held_since[0] >= _HELD_S
 
 
 def one_queue(thread: int, other: int) -> bool:
-    """Whether the two threads share one input queue: they have the same
-    active window then, and never otherwise (each queue's is a window of its
-    own threads)."""
-    active = _active(thread)
-    return bool(active) and active == _active(other)
+    """Whether the two threads surely share one input queue: they have the
+    same active window.  (False says nothing: with the keyboard in a third
+    program neither has one.)"""
+    u = _api()
+
+    def active(one):
+        info = u.ThreadInfo()
+        info.cbSize = u.ctypes.sizeof(info)
+        if not u.GetGUIThreadInfo(one, u.ctypes.byref(info)):
+            return 0
+        return int(info.hwndActive or 0)
+
+    window = active(thread)
+    return bool(window) and window == active(other)
+
+
+def _let_go(tie: Tie) -> bool:
+    """Take the owner of *tie*'s window away, and leave the input queues as
+    joined as they were.
+
+    With the owner Windows takes away one join of the two threads, also one
+    that somebody else made: keys typed into an embedded scrcpy went to ADB
+    Central then.  So one more join is made first, where there is one.
+    False: not now, or not ours."""
+    u = _api()
+    with _changing() as may:
+        if not may or not _ours(tie.hwnd):
+            return False
+        thread, other = _thread(tie.hwnd), _thread(tie.owner)
+        if thread and other and thread != other:
+            if one_queue(thread, other):
+                u.AttachThreadInput(thread, other, True)
+            elif u.AttachThreadInput(thread, other, False):
+                # (no active window to tell by: the keyboard is elsewhere, and
+                # this moment apart costs nobody a key)
+                u.AttachThreadInput(thread, other, True)
+                u.AttachThreadInput(thread, other, True)
+        return _set_owner(tie.hwnd, 0)
 
 
 def part(thread: int, other: int) -> list:
-    """Give the two threads an input queue each; returns what joined them,
-    for :func:`join` ([]: they had one each)."""
+    """Undo every join of the two threads' input; returns them, for
+    :func:`join` ([]: there were none, or not now)."""
     u = _api()
     undone = []
-    while one_queue(thread, other) and len(undone) < 16:
-        for pair in ((thread, other), (other, thread)):
-            if u.AttachThreadInput(*pair, False):
+    with _changing() as may:
+        for pair in ((thread, other), (other, thread)) if may else ():
+            while len(undone) < _MOST and u.AttachThreadInput(*pair, False):
                 undone.append(pair)
-                break
-        else:
-            break  # (joined through a third thread)
     return undone
 
 
-def join(undone) -> None:
-    """The threads share one input queue again (unless they do already: the
-    host may have joined them)."""
-    if undone and not one_queue(*undone[0]):
-        _api().AttachThreadInput(*undone[0], True)
+def join(undone) -> bool:
+    """Make the joins again that :func:`part` undid; False: not now."""
+    with _changing() as may:
+        for pair in undone if may else ():
+            _api().AttachThreadInput(*pair, True)
+        return may
 
 
-def _let_go(tie: Tie) -> None:
-    """Take the owner of *tie*'s window away, and nothing else."""
+def _thread_runs(thread: int, pid: int) -> bool:
+    """Whether *thread* of process *pid* still runs."""
     u = _api()
-    thread = u.GetWindowThreadProcessId(tie.hwnd, None)
-    # (the thread of the window around the owner: see ties)
-    other = u.GetWindowThreadProcessId(u.GetAncestor(tie.owner, _GA_ROOT) or tie.owner, None)
-    joined = bool(thread and other and thread != other) and one_queue(thread, other)
-    u.SetWindowLongPtrW(tie.hwnd, _GWLP_HWNDPARENT, 0)
-    if joined and not one_queue(thread, other):
-        u.AttachThreadInput(thread, other, True)
+    handle = u.kernel.OpenThread(0x0800, False, thread)  # QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        code = u.w.DWORD()
+        return bool(u.kernel.GetProcessIdOfThread(handle) == pid
+                    and u.kernel.GetExitCodeThread(handle, u.ctypes.byref(code))
+                    and code.value == 259)  # STILL_ACTIVE
+    finally:
+        u.kernel.CloseHandle(handle)
+
+
+class _Parted(NamedTuple):
+    hwnd: int
+    pid: int
+    undone: list
+
+
+class _Lent(NamedTuple):
+    """A dialog let go: who owned it, and whether the host's minimise had
+    hidden it by then."""
+
+    owner: int
+    hidden: bool
 
 
 class Ties:
-    """Keeps ADB Central's window *hwnd* (a window of the calling thread), its
-    host and the scrcpy windows inside free of each other."""
+    """Keeps ADB Central's window *hwnd* (a window of this process), its host
+    and the scrcpy windows inside free of each other."""
 
     EVERY_S = 0.1
     ANSWER_MS = 200
@@ -191,30 +313,68 @@ class Ties:
     # merely busy (it opens a tab) would lose the keys typed meanwhile to the
     # other program.
     PART_S = 0.4
+    # With the host's area gone and the thread of ADB Central's window silent
+    # for this long, the process is ended (longer while a recording is being
+    # written).
+    ORPHANED_S = 8.0
+    ORPHANED_RECORDING_S = 30.0
+    # On its own it runs only while a scrcpy is inside, and a little longer:
+    # one that starts again finds it.
+    IDLE_S = 2.0
 
-    def __init__(self, hwnd: int, dialogs: bool):
-        u = _api()
+    def __init__(self, hwnd: int, *, area: int = 0, dialogs: bool = False, parting: bool = False,
+                 orphaned=None):
         self.hwnd = int(hwnd)
-        self.thread = int(u.GetWindowThreadProcessId(self.hwnd, None))
+        self.thread = _thread(self.hwnd)
+        self.area = int(area or 0)  # the host's window it lives in (0: no host)
         self.dialogs = dialogs  # the host owns ADB Central's (a child window's)
-        self.lent = {}  # dialog -> the host's window that owned it
+        self.parting = parting
+        self.orphaned = orphaned
+        self.lent = {}  # dialog -> _Lent, the frontmost first
+        self.cloaked = set()
         self.freed = 0  # hidden windows taken back so far
         self.silent = {}  # a thread that does not answer -> since when
-        self.parted = {}  # a thread that does not answer -> what joined it (part)
+        self.parted = {}  # ... -> _Parted
+        self._beat = time.monotonic()
         self._end = threading.Event()
-        self._looker = threading.Thread(target=self._run, name="adbcentral-window-ties",
-                                        daemon=True)
+        self._looker = None
+        self._starting = threading.Lock()
 
+    # ---- life ----
     def start(self) -> "Ties":
-        self._looker.start()
+        """Look from now on (again, if it had stopped for want of a scrcpy)."""
+        with self._starting:
+            if self._looker is None and not self._end.is_set():
+                self._looker = threading.Thread(target=self._run, name="adbcentral-window-ties",
+                                                daemon=True)
+                self._looker.start()
         return self
+
+    def beat(self) -> None:
+        """The window's thread is alive (said from a timer of it)."""
+        self._beat = time.monotonic()
 
     def close(self) -> None:
         self._end.set()
 
+    @property
+    def running(self) -> bool:
+        return self._looker is not None
+
     def _run(self) -> None:
         said = False
+        idle_since = None
         while not self._end.wait(self.EVERY_S):
+            if not self.area:
+                if scrcpy_watch.windows() or self.parted:
+                    idle_since = None
+                else:
+                    idle_since = idle_since or time.monotonic()
+                    with self._starting:
+                        if (time.monotonic() - idle_since >= self.IDLE_S
+                                and not scrcpy_watch.windows()):
+                            self._looker = None
+                            return
             try:
                 self.look()
             except Exception:
@@ -222,97 +382,207 @@ class Ties:
                     said = True
                     _log.exception("the ties between the windows could not be looked at")
 
+    # ---- one look ----
     def look(self) -> None:
         u = _api()
-        mine = self._untie(self.thread)
+        mine = self._untie(self.thread) if _process(self.hwnd) == os.getpid() else []
         root = u.GetAncestor(self.hwnd, _GA_ROOT) if u.IsWindow(self.hwnd) else 0
-        host = u.GetWindowThreadProcessId(root, None) if root else 0
+        host = _thread(root)
         inside = {}
         for hwnd in scrcpy_watch.windows():
-            # (its own thread id each time: 0 when the window has gone)
-            thread = u.GetWindowThreadProcessId(hwnd, None)
+            thread = _thread(hwnd)
             if thread and thread != self.thread:
                 inside[thread] = hwnd
                 self._untie(thread)
-        for thread, hwnd in inside.items():
-            self._hold_input(thread, hwnd, (self.thread, host))
-        for known in (self.silent, self.parted):
-            for thread in set(known) - set(inside) - {self.thread}:
-                del known[thread]  # it has ended, and its queue with it
-        answers = self._hold_input(self.thread, self.hwnd, (host,))
-        if self.dialogs and (mine or self.lent):
-            self._hold_dialogs(mine, answers)
-
-    def _hold_input(self, thread: int, hwnd: int, others) -> bool:
-        """*thread* shares its input with *others* while its window *hwnd*
-        answers; whether it does."""
-        asked = time.monotonic()
-        if self._answers(hwnd, thread in self.silent):
-            self.silent.pop(thread, None)
-            for undone in self.parted.pop(thread, []):
-                join(undone)
-            return True
-        if time.monotonic() - self.silent.setdefault(thread, asked) < self.PART_S:
-            return False
-        kept = self.parted.setdefault(thread, [])
-        for other in others:
-            if other and other != thread:
-                undone = part(thread, other)
-                if undone:
-                    kept.append(undone)
-        return False
+        if self.parting:
+            for thread, hwnd in inside.items():
+                self._hold_input(thread, hwnd, (self.thread, host))
+            for thread in set(self.parted) - set(inside) - {self.thread}:
+                self._not_listed(thread)
+        for thread in set(self.silent) - set(inside) - set(self.parted) - {self.thread}:
+            del self.silent[thread]
+        if self.area and not u.IsWindow(self.area):
+            self._hold_orphan()
+        elif self.area and u.IsWindow(self.hwnd):
+            answers = self._hold_input(self.thread, self.hwnd, (host,))
+            if self.dialogs and (mine or self.lent):
+                self._hold_dialogs(mine, answers)
 
     def _untie(self, thread: int) -> list:
         """Free the hidden windows of *thread*; returns its other ties."""
         others = []
         for tie in ties(thread):
-            if tie.hidden:
-                _let_go(tie)
-                self.freed += 1
-            else:
+            if not tie.hidden:
                 others.append(tie)
+            elif _let_go(tie):
+                self.freed += 1
         return others
 
-    def _hold_dialogs(self, mine, answers: bool) -> None:
-        """The dialogs belong to the host while ADB Central answers."""
-        if answers:
-            lent, self.lent = self.lent, {}
-            for hwnd, owner in lent.items():
-                give_back(hwnd, owner)
-            return
-        for tie in mine:
-            self.lent[tie.hwnd] = tie.owner
-            _let_go(tie)
+    def _hold_input(self, thread: int, hwnd: int, others) -> bool:
+        """Whether *thread* answers.  With :attr:`parting`, it shares its
+        input with *others* only while it does."""
+        asked = time.monotonic()
+        if self._answers(hwnd, thread in self.silent):
+            self.silent.pop(thread, None)
+            known = self.parted.get(thread)
+            if known is not None and join(known.undone):
+                del self.parted[thread]
+            return True
+        if (time.monotonic() - self.silent.setdefault(thread, asked) < self.PART_S
+                or not self.parting):
+            return False
+        known = self.parted.setdefault(thread, _Parted(hwnd, _process(hwnd), []))
+        for other in others:
+            if other and other != thread:
+                known.undone.extend(part(thread, other))
+        return False
+
+    def _not_listed(self, thread: int) -> None:
+        """*thread*'s input was parted, and its window is not watched at this
+        moment (its panel takes care of it itself, or watches it anew)."""
+        known = self.parted[thread]
+        if not _thread_runs(thread, known.pid):
+            del self.parted[thread]  # it has ended, and its queue with it
+        elif not _api().IsWindow(known.hwnd) or self._answers(known.hwnd, True):
+            if join(known.undone):
+                del self.parted[thread]
 
     def _answers(self, hwnd: int, silent: bool) -> bool:
         u = _api()
-        if not u.IsWindow(hwnd):
-            return False  # (gone with its host: nothing is given back to that)
         answer = u.ctypes.c_size_t()
         return bool(u.SendMessageTimeoutW(
             hwnd, 0, 0, 0, 0x0002,  # WM_NULL, ABORTIFHUNG
             self.HUNG_ANSWER_MS if silent else self.ANSWER_MS, u.ctypes.byref(answer)))
 
+    # ---- the dialogs ----
+    def _hold_dialogs(self, mine, answers: bool) -> None:
+        """The dialogs belong to the host while ADB Central answers."""
+        u = _api()
+        for hwnd in [h for h in self.lent if _process(h) != os.getpid()]:
+            del self.lent[hwnd]  # closed meanwhile
+            self.cloaked.discard(hwnd)
+        if not answers:
+            for tie in mine:
+                # (hidden by the host's minimise, or by itself?)
+                hidden = not u.IsWindowVisible(tie.hwnd) and bool(u.IsIconic(tie.owner))
+                if _let_go(tie):
+                    self.lent[tie.hwnd] = _Lent(tie.owner, hidden)
+        # Without its owner a dialog stays on the desktop when the host is
+        # minimised: left out of the picture until that is over (works on a
+        # window that hangs, see owned_window.Overlay.cloak).
+        for hwnd, lent in self.lent.items():
+            self._cloak(hwnd, bool(u.IsIconic(lent.owner)))
+        if not answers:
+            return
+        # Given back from the back to the front, each in front of all: their
+        # order stays.  Not to a host that is minimised: Windows would bring
+        # back with it only what it has hidden itself.
+        for hwnd, lent in reversed(list(self.lent.items())):
+            if u.IsWindow(lent.owner) and u.IsIconic(lent.owner) and not lent.hidden:
+                continue
+            if self._give_back(hwnd, lent):
+                del self.lent[hwnd]
 
-def give_back(hwnd: int, owner: int) -> None:
+    def _give_back(self, hwnd: int, lent: _Lent) -> bool:
+        u = _api()
+        minimised = bool(u.IsWindow(lent.owner) and u.IsIconic(lent.owner))
+        if u.IsWindow(lent.owner) and not u.GetWindow(hwnd, _GW_OWNER):
+            if not give_owner(hwnd, lent.owner):
+                return False  # (next time)
+        if lent.hidden and not minimised:
+            # the host came back while it belonged to nobody: Windows showed
+            # the others, and this one (a modal one, maybe) stayed hidden
+            u.ShowWindowAsync(hwnd, _SW_SHOWNA)
+        self._cloak(hwnd, False)
+        return True
+
+    def _cloak(self, hwnd: int, on: bool) -> None:
+        if on == (hwnd in self.cloaked) or _process(hwnd) != os.getpid():
+            return
+        u = _api()
+        value = u.w.BOOL(on)
+        if u.dwm.DwmSetWindowAttribute(hwnd, _DWMWA_CLOAK, u.ctypes.byref(value), 4) == 0:
+            (self.cloaked.add if on else self.cloaked.discard)(hwnd)
+
+    # ---- left behind ----
+    def _hold_orphan(self) -> None:
+        """The host's area is gone.  ADB Central closes by itself then; one
+        that hangs never hears of it.  (Its own window may still be there:
+        Windows cannot take it from a thread that hangs.)"""
+        if self.orphaned is None:
+            return
+        recording = scrcpy_watch.recording()
+        limit = self.ORPHANED_RECORDING_S if recording else self.ORPHANED_S
+        if time.monotonic() - self._beat >= limit:
+            self._end.set()
+            self.orphaned()
+
+
+def give_owner(hwnd: int, owner: int) -> bool:
     """*hwnd* is a dialog of the host's window *owner* again, in front of it
-    (the host may have been raised over it meanwhile)."""
+    (the host may have been raised over it meanwhile).  Windows joins the
+    two threads' input with that, as when the dialog got its owner first:
+    :func:`_let_go` had left one join in its place, which goes now.
+    False: not now, or not ours."""
     u = _api()
-    if not (u.IsWindow(hwnd) and u.IsWindow(owner)) or u.GetWindow(hwnd, _GW_OWNER):
-        return
-    u.SetWindowLongPtrW(hwnd, _GWLP_HWNDPARENT, owner)
+    with _changing() as may:
+        thread, other = _thread(hwnd), _thread(owner)
+        if not may or not _set_owner(hwnd, owner):
+            return False
+        if thread and other and thread != other:
+            u.AttachThreadInput(thread, other, False)
     on_top = bool(u.GetWindowLongPtrW(owner, _GWL_EXSTYLE) & _WS_EX_TOPMOST)
     u.SetWindowPos(hwnd, -1 if on_top else 0, 0, 0, 0, 0, _SWP)
+    return True
+
+
+# ---- switched on -------------------------------------------------------------------------
+def wanted(options=None, environ=None) -> bool:
+    """Whether this runs at all (``ADBCENTRAL_WINDOW_TIES=0``, ``--window-ties
+    off``)."""
+    environ = os.environ if environ is None else environ
+    if (environ.get(SWITCH_ENV) or "").strip().lower() in ("0", "off", "no", "false"):
+        return False
+    return options is None or bool(getattr(options, "window_ties", True))
+
+
+def parting(environ=None) -> bool:
+    """Whether the input of a thread that hangs is parted too: only when asked
+    for (``ADBCENTRAL_PART_INPUT=1``)."""
+    environ = os.environ if environ is None else environ
+    return (environ.get(PART_ENV) or "").strip() == "1"
 
 
 def start(window) -> "Ties | None":
-    """Keep *window* (ADB Central's main window, shown) free; None off Windows."""
+    """Keep *window* (ADB Central's main window, shown) free: inside a host
+    all the time, on its own while a scrcpy is inside it.  None where it is
+    switched off or there is no real window to keep: off Windows, and on Qt's
+    other platforms (offscreen), whose handles are only numbers."""
     from . import embedding
 
-    if os.name != "nt":
+    options = embedding.active()
+    if os.name != "nt" or not wanted(options):
         return None
     try:
-        return Ties(int(window.winId()), embedding.hosting() == "child").start()
+        from PySide6.QtCore import QTimer
+        from PySide6.QtGui import QGuiApplication
+
+        if QGuiApplication.platformName() != "windows":
+            return None
+        hwnd = int(window.winId())
+        if not _api().IsWindow(hwnd) or not _thread(hwnd) or _process(hwnd) != os.getpid():
+            return None
+        child = embedding.hosting() == "child"
+        keeper = Ties(hwnd, area=options.parent or 0, dialogs=child, parting=parting(),
+                      orphaned=embedding.end_orphaned if child else None)
+        if keeper.area:
+            timer = QTimer(QGuiApplication.instance())  # (it outlives the window)
+            timer.setInterval(500)
+            timer.timeout.connect(keeper.beat)
+            timer.start()
+            return keeper.start()
+        scrcpy_watch.on_watch(keeper.start)
+        return keeper
     except Exception:
         _log.exception("the ties between the windows are not watched")
         return None

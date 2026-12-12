@@ -33,6 +33,7 @@ from . import scrcpy_watch
 from . import screen_limit
 from . import screen_registry
 from . import settings as settings_mod
+from . import window_ties
 from .device_commands import DeviceCommandDispatcher, command_error, input_display
 from .fileutil import download_dir, saved_dialog
 from .flowlayout import ToolbarFlowLayout
@@ -286,12 +287,13 @@ def _focus_window(hwnd) -> bool:
         target_tid = u.GetWindowThreadProcessId(hwnd, None)
         my_tid = k.GetCurrentThreadId()
         attached = False
-        if target_tid and target_tid != my_tid:
-            attached = bool(u.AttachThreadInput(my_tid, target_tid, True))
-        u.SetFocus(hwnd)
-        focused = int(u.GetFocus() or 0) == int(hwnd)
-        if attached:
-            u.AttachThreadInput(my_tid, target_tid, False)
+        with window_ties.joining():
+            if target_tid and target_tid != my_tid:
+                attached = bool(u.AttachThreadInput(my_tid, target_tid, True))
+            u.SetFocus(hwnd)
+            focused = int(u.GetFocus() or 0) == int(hwnd)
+            if attached:
+                u.AttachThreadInput(my_tid, target_tid, False)
         return focused
     except Exception:
         return False
@@ -361,14 +363,15 @@ def _focus_embedded_child(child_hwnd, parent_hwnd) -> bool:
                 u.SetFocus(root)
         my_tid = int(threading.get_native_id())
         attached = False
-        if target_tid != my_tid:
-            attached = bool(u.AttachThreadInput(my_tid, target_tid, True))
-        try:
-            u.SetFocus(child)
-            focused = int(u.GetFocus() or 0) == child
-        finally:
-            if attached:
-                u.AttachThreadInput(my_tid, target_tid, False)
+        with window_ties.joining():
+            if target_tid != my_tid:
+                attached = bool(u.AttachThreadInput(my_tid, target_tid, True))
+            try:
+                u.SetFocus(child)
+                focused = int(u.GetFocus() or 0) == child
+            finally:
+                if attached:
+                    u.AttachThreadInput(my_tid, target_tid, False)
         return focused and int(u.GetFocus() or 0) == child
     except Exception:
         return False

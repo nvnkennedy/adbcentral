@@ -658,9 +658,8 @@ def main(argv=None):
         _window.showMaximized()
     from . import window_ties
 
-    # (inside a host and on its own: an embedded scrcpy that hangs would
-    # freeze this window too)
-    _window._ties = window_ties.start(_window)
+    # (inside a host, and on its own while a scrcpy is inside this window)
+    _window._ties = ties = window_ties.start(_window)
     if api is not None:
         _window._control_api = api
         if options.handshake:
@@ -672,6 +671,8 @@ def main(argv=None):
     try:
         code = app.exec()
     finally:
+        if ties is not None:
+            ties.close()  # (the way out below takes its time, and is no hang)
         if api is not None:
             api.stop()
         _stop_started_tools()
