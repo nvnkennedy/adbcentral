@@ -295,9 +295,16 @@ def pause(reason: str = "", wait: float = 5.0) -> bool:
     Starts already on their way get *wait* seconds to be on record; False
     when one of them has not finished by then.  What runs already is
     :func:`end_clients`' business."""
-    deadline = time.monotonic() + max(0.0, wait)
     with _Gate.cond:
         _Gate.reason = str(reason or "")
+    return wait_started(wait)
+
+
+def wait_started(wait: float) -> bool:
+    """Wait up to *wait* seconds until no start is on its way (see
+    :func:`starting`); whether that is so."""
+    deadline = time.monotonic() + max(0.0, wait)
+    with _Gate.cond:
         while _Gate.starting:
             left = deadline - time.monotonic()
             if left <= 0:
