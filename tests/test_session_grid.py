@@ -50,6 +50,10 @@ def _make_window(tmp_path, monkeypatch, *, embedded=False):
     monkeypatch.setattr(mw.MainWindow, "toasts_muted", lambda self: True)
     monkeypatch.setattr(mw.DeviceTab, "start_connect", lambda self, *a, **k: None)
     monkeypatch.setattr(mw.DeviceTab, "_auto_start_connect", lambda self, *a, **k: None)
+    if QApplication.platformName() == "windows":
+        room = QApplication.primaryScreen().availableGeometry()
+        if room.width() < BIG[0] or room.height() < BIG[1]:  # Windows cuts a window to the screen
+            pytest.skip(f"needs a screen with room for {BIG[0]} x {BIG[1]}")
     win = mw.MainWindow()
     win.setWindowState(Qt.WindowNoState)
     win.resize(*BIG)
@@ -476,6 +480,7 @@ def test_the_minimum_a_host_is_told_does_not_grow(qapp, tmp_path, monkeypatch):
         win.fit_host_area(QSize(1366, 700))
         _wait(sg._LOOK_MS + 60)
         assert win.side_by_side.grid is None and len(win._device_tabs()) == 4
+        win.menuBar().hide()  # (as a host has it: its rows cost the page 30 px)
         win.fit_host_area(QSize(1500, 820))
         _size(win, (1500, 820))
         assert win.side_by_side.grid is not None

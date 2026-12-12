@@ -9,7 +9,7 @@ All notable changes are recorded here. Versions follow
 
 - **Sessions side by side on a big screen**: right-click a device tab, Show side by side. Up to
   four sessions share the Pinned tab, each with its own pages; one can fill the tab, and Ctrl+1
-  to Ctrl+4 go from one to the next. Below 1500 x 820 the same sessions are tabs and go back
+  to Ctrl+4 go from one to the next. Below about 1500 x 820 the same sessions are tabs and go back
   when there is room. Nothing in them starts again. View › Layout or Settings › Appearance:
   Automatic, Never or Always. The split of one device's pages is called Split pages.
 - **Pinned sessions beside the start page**: a click opens one, or goes to it when it is open.

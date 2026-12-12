@@ -224,7 +224,8 @@ def test_it_does_not_start_without_a_real_window(qapp, monkeypatch):
     monkeypatch.setattr(window_ties.Ties, "start", lambda self: pytest.fail("it started"))
     monkeypatch.setattr(embedding, "_ACTIVE", embedding.EmbedOptions(parent=10))
     window = QWidget()
-    assert qapp.platformName() != "windows" and window_ties.start(window) is None
+    if qapp.platformName() != "windows":
+        assert window_ties.start(window) is None
     if os.name == "nt":  # Qt's Windows platform, and still no window of ours
         from PySide6.QtGui import QGuiApplication
 

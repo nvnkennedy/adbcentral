@@ -406,7 +406,7 @@ busy, for example with a dialog open).
 |---|---|---|
 | `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered, and `settings_schema` (the schema version of [Settings](#settings); missing before 1.1.0). Since 1.3.0 also `hosting` (`child`, `owned`, or `""` when it is in no other program's window), `busy` (see [What would be lost](#what-would-be-lost)), `paused`, `pause_reason`, `screens` (see [Pause, resume and screens](#pause-resume-and-screens)). |
 | `GET /v1/devices` | | Every device adb reports: `serial`, `state`, `online`, `network`, `model`, `open`. |
-| `GET /v1/tabs` | | The open tabs: `tab` (a number), `index`, `title`, `kind`, `serial`, `page`, `connected`, `current`. Since 1.4.0 also `grid`: true for a session shown side by side with others in the Pinned tab. Each of them is listed, and `show`, `open`, `close` and `screen` work on it, like any other; `index` counts them too. |
+| `GET /v1/tabs` | | The open tabs: `tab` (a number), `index`, `title`, `kind`, `serial`, `page`, `connected`, `current`. Since 1.3.0 also `grid`: true for a session shown side by side with others in the Pinned tab. Each of them is listed, and `show`, `open`, `close` and `screen` work on it, like any other; `index` counts them too. |
 | `POST /v1/open` | `{"serial"}` or `{"host", "port"}`, optional `"page"` | Opens the device's tab, or brings the open one up, on that page. A page asked for before the device has connected is shown once it has. |
 | `POST /v1/show` | `{"serial"}` or `{"tab"}`, optional `"page"` | Brings a device tab up. |
 | `POST /v1/close` | `{"serial"}` or `{"tab"}` | Closes a tab. |
@@ -799,7 +799,7 @@ PySide6 the executable of the Windows wheel is started (see
   (124 px with their names, 40 px with icons only in Compact or in a small area), and
   below them its actions: Screen, Split, Reboot and More. A head unit's tab opens
   without its Phone page; `open(serial, page="phone")` still opens it.
-- **Sessions side by side** (since 1.4.0). In an area of at least 1500 x 820 logical
+- **Sessions side by side** (since 1.3.0). In an area of at least 1500 x 820 logical
   pixels the sessions the user pinned share one tab, up to four; in less they are tabs.
   Nothing is asked of the host: the minimum size stays a tab's. The setting
   `sessions_layout` (`auto`, `compact` for never, `pinned` for always) is in the

@@ -202,7 +202,7 @@ abort a run.
   **More** (⋯). The session goes on running as it is. ⛶ in a cell's head (or a double-click
   there) lets it fill the tab, the pin takes it back to a tab; **Ctrl+1** to **Ctrl+4** go to
   a cell, and a double-click on a divider evens the cells out. Sessions opened again go back
-  to their cells. In less room than 1500 x 820 the same sessions are ordinary tabs;
+  to their cells. In less room than about 1500 x 820 the same sessions are ordinary tabs;
   **View → Layout → Sessions side by side** (also in **Settings → Appearance**) changes that
   to never or always. To see single pages together instead, use **Split ▾**. (The pin in the
   session tree is another one: it marks a favourite.)

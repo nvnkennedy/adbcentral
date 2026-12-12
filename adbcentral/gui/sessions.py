@@ -82,7 +82,7 @@ def normalize_session(session: dict) -> dict:
     folder = _text(session.get("folder"), "folder")
     if folder:
         normalized["folder"] = folder
-    # Pinned: first in the session panel (1.4.0).  Only a plain true counts; an
+    # Pinned: first in the session panel (1.3.0).  Only a plain true counts; an
     # odd value is no reason to refuse the target.
     if session.get("pinned") is True:
         normalized["pinned"] = True
@@ -194,7 +194,7 @@ def _keep_before_writing(path: str, error) -> None:
 
 
 # ---- the pins, kept a second time -------------------------------------------
-# An ADB Central before 1.4.0 writes sessions.json without the "pinned" it does
+# An ADB Central before 1.3.0 writes sessions.json without the "pinned" it does
 # not know.  session-pins.json names the pinned targets as well, by name and
 # by what they point at, and such a target is pinned again when it is read.
 # Both files change together under the lock of sessions.json.
