@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QPushButton, QLineEdit, QCo
 
 from ..core import ADBHandler
 from . import icons, theme, settings as settings_mod
+from .console import follow_text_size, show_text_size
 from .icons import icon
 from .qtutil import (
     close_jobs, disconnect_signals, exec_menu, page_toolbar, park_thread, run_job,
@@ -1126,12 +1127,13 @@ class _LogcatThread(QThread):
 
 
 class _ZoomEdit(QPlainTextEdit):
-    """A read-only log view whose font zooms with Ctrl+wheel / Ctrl+± — the
-    persisted size is shared with the terminal (same ``term_font_size``)."""
+    """A read-only log view whose font zooms with Ctrl+wheel / Ctrl+±, the
+    terminals with it: they share one size (``term_font_size``)."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setReadOnly(True)
+        follow_text_size(self)
 
     def wheelEvent(self, event):
         if event.modifiers() & Qt.ControlModifier:
@@ -1156,10 +1158,16 @@ class _ZoomEdit(QPlainTextEdit):
         size = max(settings_mod.FONT_SIZE_MIN, min(settings_mod.FONT_SIZE_MAX, current + step))
         if size == current:
             return
-        f.setPointSize(size)
-        self.setFont(f)
+        show_text_size(size)
         # one debounced, off-thread settings write per zoom gesture
         settings_mod.set_later("term_font_size", size)
+
+    def set_font_size(self, size: int) -> None:
+        """Show the log at *size* points (no settings write)."""
+        f = self.font()
+        if f.pointSize() != size:
+            f.setPointSize(size)
+            self.setFont(f)
 
 
 class _Remark:

@@ -406,7 +406,7 @@ from adbcentral.embed import launch
 
 central = launch(parent=hwnd, hide=("settings",))
 schema = central.settings_schema()          # sections, fields, actions
-values = central.settings()                 # {"term_font_size": 12, …}
+values = central.settings()                 # {"term_font_size": 11, …}
 result = central.apply_settings({"term_font_size": 14, "theme": "light"})
 # {"ok": True, "applied": ["term_font_size", "theme"], "errors": {}, "next_start": []}
 ```
