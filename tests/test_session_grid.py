@@ -771,17 +771,25 @@ def test_whatever_frames_a_cell_gives_it_the_keyboard(window, qapp, monkeypatch)
         _wait()
         assert (_framed(window), keys.session()) == (names[tab], {names[tab]}), what
 
-    def more():
-        monkeypatch.setattr(b._page_row.btn_more, "showMenu", lambda: None)
-        _click(window, b._page_row.btn_more)
-        for popup in iter(QApplication.activePopupWidget, None):
+    opened = []
+
+    def close_menu():
+        popup = QApplication.activePopupWidget()
+        opened.append(popup is not None)
+        if popup is not None:
             popup.close()
+
+    def more():  # (its menu has an event loop of its own until it closes)
+        QTimer.singleShot(250, close_menu)
+        _click(window, b._page_row.btn_more)
+        _wait(300)
 
     api = ControlApi(window, token="secret")
     window.store.save({"name": "Phone", "type": "usb", "serial": "R58M12345", "pinned": True})
     ways = {
         "head": lambda: _click(window, window.side_by_side.grid.cell(b).head),
         "page icon": lambda: _click(window, b._page_row.button_for("files")),
+        "More": more,
         "API show": lambda: api._show({"serial": "R58M12345"}),
         "API show a page": lambda: api._show({"serial": "R58M12345", "page": "logcat"}),
         "session tree": lambda: window.open_saved("Phone"),
@@ -797,6 +805,7 @@ def test_whatever_frames_a_cell_gives_it_the_keyboard(window, qapp, monkeypatch)
         check(a, "before " + what)
         way()
         check(b, what)
+    assert opened == [True]
     window.side_by_side.focus_cell(3)
     _size(window, SMALL)
     assert keys.session() == {names[c]}
