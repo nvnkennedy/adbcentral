@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "adbcentral"
-version = "1.2.0"
+version = "1.2.1"
 description = "ADB Central — Android ADB + scrcpy device toolkit for automotive/embedded (Android Automotive OS / IVI) & general Android: Python API, CLI, and a full PySide6 (Qt 6) GUI."
 readme = "README.md"
 requires-python = ">=3.8"

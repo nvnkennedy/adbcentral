@@ -3,6 +3,12 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.2.1
+
+### Changed
+
+- The README names the developer. The program is the same as 1.2.0.
+
 ## 1.2.0
 
 ### Changed

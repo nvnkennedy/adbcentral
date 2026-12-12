@@ -69,7 +69,7 @@ Pick whichever fits — both give you the full GUI.
 
 ### A · Windows app — no Python needed
 
-1. Download **`ADBCentral-1.2.0-win64.zip`** from the
+1. Download **`ADBCentral-1.2.1-win64.zip`** from the
    **[latest GitHub Release](https://github.com/NVNKENNEDY/adbcentral/releases/latest)**
    (also linked from the [website](https://nvnkennedy.github.io/adbcentral/)), and unzip it
    into a folder of its own.
@@ -1114,6 +1114,12 @@ See [ARCHITECTURE.md](https://github.com/NVNKENNEDY/adbcentral/blob/main/ARCHITE
 - **Ideas and feature requests:** [Discussions → Ideas](https://github.com/NVNKENNEDY/adbcentral/discussions/categories/ideas)
 - **Show what you built:** [Discussions → Show and tell](https://github.com/NVNKENNEDY/adbcentral/discussions/categories/show-and-tell)
 - **Bugs:** [open an issue](https://github.com/NVNKENNEDY/adbcentral/issues/new/choose), with the log from **Save log…**
+
+## Developer
+
+Created by Naveen Daniel Kennedy, Test Automation Lead & Architect, Automotive Infotainment:
+[github.com/nvnkennedy](https://github.com/nvnkennedy) ·
+[pypi.org/user/nvnkennedy](https://pypi.org/user/nvnkennedy)
 
 ## License
 
