@@ -30,6 +30,8 @@ import os
 import subprocess
 import threading
 import time
+import weakref
+from contextlib import contextmanager
 from typing import Callable, NamedTuple, Optional
 
 # The exit code of a client that ADB Central ended: it ran past its time limit,
@@ -248,6 +250,152 @@ def in_job(proc_or_pid) -> Optional[bool]:
 
 
 # --------------------------------------------------------------------------- #
+# The pause: no adb and no scrcpy starts from this process
+# --------------------------------------------------------------------------- #
+class AdbPaused(OSError):
+    """ADB Central is paused (see :func:`pause`), so no adb or scrcpy starts.
+    An OSError, as every caller of :func:`popen` expects for an adb that
+    could not be started."""
+
+
+class _Gate:
+    """Whether adb and scrcpy may start, and what runs of them."""
+
+    cond = threading.Condition()
+    reason: Optional[str] = None  # None: not paused
+    starting = 0  # starts between their check and a process on record
+    clients = weakref.WeakKeyDictionary()  # process -> its children end with it too
+    ended = weakref.WeakSet()  # clients the pause ended
+    exempt = threading.local()
+
+
+def _pause_text(reason: str) -> str:
+    return "ADB Central is paused" + (f": {reason}" if reason else "")
+
+
+def paused() -> Optional[str]:
+    """Why nothing starts for the calling thread ("ADB Central is paused:
+    ..."), or None while it may start adb and scrcpy."""
+    if getattr(_Gate.exempt, "on", False):
+        return None
+    reason = _Gate.reason
+    return None if reason is None else _pause_text(reason)
+
+
+def check_paused() -> None:
+    """Raise :class:`AdbPaused` while ADB Central is paused."""
+    why = paused()
+    if why is not None:
+        raise AdbPaused(why)
+
+
+def pause(reason: str = "", wait: float = 5.0) -> bool:
+    """From now on no adb and no scrcpy starts from this process (a host
+    program replaces their files): every start raises :class:`AdbPaused`.
+    Starts already on their way get *wait* seconds to be on record; False
+    when one of them has not finished by then.  What runs already is
+    :func:`end_clients`' business."""
+    deadline = time.monotonic() + max(0.0, wait)
+    with _Gate.cond:
+        _Gate.reason = str(reason or "")
+        while _Gate.starting:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            _Gate.cond.wait(left)
+    return True
+
+
+def resume() -> None:
+    """adb and scrcpy may start again.  Twice is fine."""
+    with _Gate.cond:
+        _Gate.reason = None
+
+
+@contextmanager
+def allowed_while_paused():
+    """Within the block this thread may start adb although ADB Central is
+    paused: the pause's own ``adb kill-server``."""
+    outer = getattr(_Gate.exempt, "on", False)
+    _Gate.exempt.on = True
+    try:
+        yield
+    finally:
+        _Gate.exempt.on = outer
+
+
+@contextmanager
+def starting():
+    """Around every start of adb or scrcpy: raises :class:`AdbPaused` while
+    paused.  A pause waits for the block to end, so a process it starts is
+    either on record (:func:`track`) when the pause looks, or never started."""
+    with _Gate.cond:
+        check_paused()
+        _Gate.starting += 1
+    try:
+        yield
+    finally:
+        with _Gate.cond:
+            _Gate.starting -= 1
+            _Gate.cond.notify_all()
+
+
+def track(proc, *, tree: bool = False) -> None:
+    """Put *proc* on record as an adb client (or a scrcpy) of ours; with
+    *tree*, what it started ends with it."""
+    with _Gate.cond:
+        try:
+            _Gate.clients[proc] = tree
+        except TypeError:
+            pass  # a test's stand-in
+
+
+def live_clients() -> list:
+    """The processes on record that still run."""
+    with _Gate.cond:
+        known = list(_Gate.clients)
+    return [proc for proc in known if _runs(proc)]
+
+
+def _runs(proc) -> bool:
+    try:
+        return proc.poll() is None
+    except Exception:
+        return False
+
+
+def end_clients(wait: float = 3.0) -> list:
+    """End every client on record that still runs (only them, never an adb
+    server one of them started) and wait up to *wait* seconds for them;
+    returns those that run all the same."""
+    from .proctree import kill_tree
+
+    doomed = live_clients()
+    for proc in doomed:
+        with _Gate.cond:
+            tree = _Gate.clients.get(proc, False)
+            _Gate.ended.add(proc)
+        try:
+            if tree and isinstance(proc, subprocess.Popen):
+                kill_tree(proc.pid)
+            proc.kill()
+        except Exception:
+            pass  # gone meanwhile; one that is not is returned below
+    deadline = time.monotonic() + max(0.0, wait)
+    while any(_runs(proc) for proc in doomed) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return [proc for proc in doomed if _runs(proc)]
+
+
+def _ended_by_pause(proc) -> bool:
+    with _Gate.cond:
+        try:
+            return proc in _Gate.ended
+        except TypeError:
+            return False
+
+
+# --------------------------------------------------------------------------- #
 # Starting and waiting
 # --------------------------------------------------------------------------- #
 _REAL_POPEN = subprocess.Popen
@@ -256,14 +404,19 @@ _REAL_POPEN = subprocess.Popen
 def popen(cmd, **kwargs) -> subprocess.Popen:
     """``subprocess.Popen(cmd, **kwargs)`` for an adb client: on Windows in
     this process's kill-on-close job (see the module docstring).  Raises
-    OSError as Popen does.  A stand-in for Popen (a test's) is called as it
-    is: only a real process can be put into a job."""
-    if subprocess.Popen is not _REAL_POPEN or _Job.handle() is None:
-        return subprocess.Popen(cmd, **kwargs)
-    kwargs["creationflags"] = int(kwargs.get("creationflags", 0) or 0) | _CREATE_SUSPENDED
-    proc = subprocess.Popen(cmd, **kwargs)
-    _Job.admit(proc)
-    return proc
+    OSError as Popen does (:class:`AdbPaused` while ADB Central is paused).
+    A stand-in for Popen (a test's) is called as it is: only a real process
+    can be put into a job."""
+    with starting():
+        if subprocess.Popen is not _REAL_POPEN or _Job.handle() is None:
+            proc = subprocess.Popen(cmd, **kwargs)
+        else:
+            kwargs["creationflags"] = (int(kwargs.get("creationflags", 0) or 0)
+                                       | _CREATE_SUSPENDED)
+            proc = subprocess.Popen(cmd, **kwargs)
+            _Job.admit(proc)
+        track(proc)
+        return proc
 
 
 class Finished(NamedTuple):
@@ -318,6 +471,8 @@ def run(cmd, *, timeout=None, cancel=None, input=None, creationflags=NO_WINDOW,
                 step = left if step is None else min(step, left)
             try:
                 out, err = proc.communicate(input=pending, timeout=step)
+                if _ended_by_pause(proc):
+                    return Finished(TIMEOUT_EXIT_CODE, out or b"", err or b"", "cancelled")
                 return Finished(proc.returncode, out or b"", err or b"", "")
             except subprocess.TimeoutExpired:
                 pending = None  # (written already: only the first call may)

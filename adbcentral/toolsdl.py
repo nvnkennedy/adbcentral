@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 
-from . import netfetch
+from . import adbproc, netfetch
 from .exceptions import ADBError, ADBNotFoundError
 from .tools import (  # noqa: F401  (_exe re-exported for existing importers)
     ADB_DOWNLOAD,
@@ -449,6 +449,7 @@ def _clear_old_copies(dest: str) -> None:
             shutil.rmtree(os.path.join(parent, name), ignore_errors=True)
 
 
+@adbproc.starting()  # (never while a pause lets a host program replace these files)
 def _swap_dir(new_dir: str, dest: str) -> None:
     """Replace *dest* with *new_dir* atomically-ish: move the old directory
     aside (kept as ``dest.old`` for a manual rollback), then move the new one
@@ -573,6 +574,7 @@ def _tell(on_progress, percent: int) -> None:
 _WINGET_DRAIN_S = 5.0
 
 
+@adbproc.starting()  # (an install replaces adb / scrcpy: not while paused)
 def _run_winget(cmd: list, on_progress=None, timeout: float = _WINGET_TIMEOUT_S) -> tuple:
     """Run one winget command with no window: ``(code, output lines)``.  *code*
     is None when it did not finish within *timeout* seconds and was ended.
@@ -1314,6 +1316,9 @@ def ensure_tools(*, on_progress=None, notify=None, scrcpy: bool = True) -> dict:
             "errors": errors or {},
         }
 
+    why = adbproc.paused()
+    if why is not None:
+        return norm("paused", {"download": why})  # (checked again after it)
     with _ENSURE_LOCK:
         wanted = {"adb", "scrcpy"} if scrcpy else {"adb"}
         if wanted <= _ensured:

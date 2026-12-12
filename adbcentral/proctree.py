@@ -30,6 +30,7 @@ __all__ = [
     "CONSOLE_LOCK",
     "snapshot",
     "descendants",
+    "image_path",
     "is_adb_server",
     "kill_tree",
     "stop_process",
@@ -94,6 +95,32 @@ if os.name == "nt":
     _k32.TerminateProcess.restype = wintypes.BOOL
     _k32.CloseHandle.argtypes = (wintypes.HANDLE,)
     _k32.CloseHandle.restype = wintypes.BOOL
+    _k32.QueryFullProcessImageNameW.argtypes = (
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
+    _k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    _k32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    _k32.GetExitCodeProcess.restype = wintypes.BOOL
+    _ERROR_INVALID_PARAMETER = 87  # OpenProcess: there is no such process
+    _STILL_ACTIVE = 259
+
+    def image_path(pid: int) -> Optional[str]:
+        """The executable *pid* runs; "" when Windows does not tell (another
+        account's process), None when the process has ended."""
+        handle = _k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return None if ctypes.get_last_error() == _ERROR_INVALID_PARAMETER else ""
+        try:
+            # an ended process stays openable while anybody holds a handle to it
+            code = wintypes.DWORD()
+            if _k32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != _STILL_ACTIVE:
+                return None
+            size = wintypes.DWORD(32768)
+            text = ctypes.create_unicode_buffer(size.value)
+            if not _k32.QueryFullProcessImageNameW(handle, 0, text, ctypes.byref(size)):
+                return ""
+            return text.value
+        finally:
+            _k32.CloseHandle(handle)
 
     def _creation_time(handle) -> float:
         times = [wintypes.FILETIME() for _ in range(4)]
@@ -143,6 +170,20 @@ if os.name == "nt":
             _k32.CloseHandle(handle)
 
 else:
+
+    def image_path(pid: int) -> Optional[str]:
+        """The executable *pid* runs; "" when the system does not tell, None
+        when the process has ended."""
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return None
+        except OSError:
+            pass  # another account's
+        try:
+            return os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            return ""
 
     def _created(pid: int) -> float:
         return 0.0

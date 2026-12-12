@@ -202,6 +202,7 @@ def list_displays(
     answered within *timeout* seconds: scrcpy and the adb clients it started
     are ended then.
     """
+    from . import adbproc
     from .proctree import stop_process
 
     exe = find_scrcpy(scrcpy_path)
@@ -216,14 +217,16 @@ def list_displays(
     # Windows a pipe is read until the last of them lets go of it.  A push to
     # a head unit that stopped answering held the call long past its timeout.
     with tempfile.TemporaryFile() as captured:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=captured,
-            stderr=subprocess.STDOUT,
-            creationflags=NO_WINDOW,
-            env=_server_env(remote, adb_server_port, adb_path),
-        )
+        with adbproc.starting():  # (refused while ADB Central is paused)
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=captured,
+                stderr=subprocess.STDOUT,
+                creationflags=NO_WINDOW,
+                env=_server_env(remote, adb_server_port, adb_path),
+            )
+            adbproc.track(proc, tree=True)
         try:
             returncode = proc.wait(timeout=timeout)
         except BaseException as exc:  # out of time, or interrupted
@@ -839,21 +842,27 @@ def launch_scrcpy(
     flags = NO_WINDOW
     if os.name == "nt":
         flags |= subprocess.CREATE_NEW_PROCESS_GROUP
+    from . import adbproc
+
     start, more = subprocess.Popen, {}
     if in_job:
-        from .adbproc import popen as start
-
+        start = adbproc.popen
         more["stdin"] = subprocess.DEVNULL  # never the caller's (a `stop` line is ours)
     try:
-        proc = start(
-            cmd,
-            creationflags=flags,
-            env=env,
-            stdout=(logfh or None),
-            stderr=(subprocess.STDOUT if logfh else None),
-            **more,
-        )
-
+        # Refused while ADB Central is paused; a pause that begins meanwhile
+        # waits until the session is listed (stop_all then finds it).
+        with adbproc.starting():
+            proc = start(
+                cmd,
+                creationflags=flags,
+                env=env,
+                stdout=(logfh or None),
+                stderr=(subprocess.STDOUT if logfh else None),
+                **more,
+            )
+            session = ScrcpySession(proc, serial, log_path=log_path, tunnel_host=remote)
+    except adbproc.AdbPaused as exc:
+        raise ScrcpyError(str(exc)) from exc
     except Exception as exc:  # pragma: no cover
         raise ScrcpyError(f"Failed to launch scrcpy: {exc}") from exc
     finally:
@@ -865,7 +874,6 @@ def launch_scrcpy(
                 logfh.close()
             except Exception:
                 pass
-    session = ScrcpySession(proc, serial, log_path=log_path, tunnel_host=remote)
     session.command = list(cmd)
     session.scrcpy_path, session.scrcpy_version = exe, scrcpy_release
     session.adb_path, session.adb_version = adb_path, adb_release

@@ -430,10 +430,11 @@ def tool_version(name: str, path: str | None, timeout: float = 15.0) -> str | No
         if name == "adb":
             found = _ADB_RELEASE.search(_adb_version_output(path, timeout=timeout))
         else:
-            done = subprocess.run(
-                [path, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
-                timeout=timeout, creationflags=NO_WINDOW,
-            )
+            with adbproc.starting():  # (not while ADB Central is paused)
+                done = subprocess.run(
+                    [path, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
+                    timeout=timeout, creationflags=NO_WINDOW,
+                )
             said = (done.stdout or b"") + b"\n" + (done.stderr or b"")
             if isinstance(said, bytes):
                 said = said.decode("utf-8", "replace")
@@ -1229,6 +1230,8 @@ def _await_launch(launch: _Launch, port: int, timeout: float) -> bool:
         timeout = min(timeout, left)
     deadline = time.monotonic() + timeout
     while True:
+        if _refused_while_paused():
+            return False
         # The socket is the source of truth.  Return as soon as the daemon is
         # usable, even if adb.exe is still printing its startup banner or doing
         # follow-up USB work.
@@ -1272,6 +1275,16 @@ def _await_launch(launch: _Launch, port: int, timeout: float) -> bool:
     return False
 
 
+def _refused_while_paused() -> bool:
+    """True while ADB Central is paused (:func:`adbproc.pause`): no server is
+    started or waited for, and :func:`last_adb_server_error` says why."""
+    global _LAST_ADB_SERVER_ERROR
+    why = adbproc.paused()
+    if why is not None:
+        _LAST_ADB_SERVER_ERROR = why
+    return why is not None
+
+
 def ensure_adb_server(
     adb_path: str | None = None, timeout: float = 15.0, port: int = DEFAULT_ADB_SERVER_PORT
 ) -> bool:
@@ -1288,11 +1301,15 @@ def ensure_adb_server(
     discovery.  It is launched with :class:`subprocess.Popen`, so callers such
     as the GUI's socket tracker can observe the daemon as soon as it listens
     instead of waiting for that client process to exit.
+
+    While ADB Central is paused it starts nothing and returns False.
     """
     # This function is called during launch as well as on demand.  A local
     # loopback probe only needs a short bound; the actual daemon launch still
     # gets the caller's timeout.
     global _LAST_ADB_SERVER_ERROR
+    if _refused_while_paused():
+        return False
     port = local_adb_port(port)
     probe_timeout = min(0.10, max(0.02, timeout))
     if is_adb_server_alive(port=port, timeout=probe_timeout):
@@ -1456,6 +1473,37 @@ def owned_adb_server(port: int = DEFAULT_ADB_SERVER_PORT) -> str | None:
     if running and not _same_file(running, adb):
         return None
     return adb
+
+
+def running_tools(folders) -> list | None:
+    """The adb and scrcpy processes that run from one of *folders* (or below
+    it), whoever started them: ``[{"pid", "name", "path"}]`` by pid.  One
+    whose path Windows does not tell (another account's) is listed with
+    ``path`` "": it may be one of them.  None when the processes of this PC
+    cannot be read."""
+    from . import proctree
+
+    procs = proctree.snapshot()
+    if procs is None:
+        return None
+
+    def norm(path):
+        return os.path.normcase(os.path.realpath(path))
+
+    roots = {norm(folder) for folder in folders if folder}
+    found = []
+    for info in procs.values():
+        if info.name not in ("adb", "adb.exe", "scrcpy", "scrcpy.exe"):
+            continue
+        path = proctree.image_path(info.pid)
+        if path is None:
+            continue  # ended since the snapshot
+        if path:
+            place = norm(path)
+            if not any(place.startswith(root.rstrip(os.sep) + os.sep) for root in roots):
+                continue
+        found.append({"pid": info.pid, "name": info.name, "path": path})
+    return sorted(found, key=lambda item: item["pid"])
 
 
 # --------------------------------------------------------------------------- #

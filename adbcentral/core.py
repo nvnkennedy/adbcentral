@@ -776,6 +776,8 @@ class ADBHandler:
 
         try:
             done = adbproc.run(cmd, timeout=eff_timeout, cancel=cancel)
+        except adbproc.AdbPaused as exc:
+            raise ADBError(str(exc)) from exc
         except OSError as exc:
             # not only a missing adb: one that antivirus quarantined or locked,
             # or a file that is not a program, must still be an ADBError
@@ -804,6 +806,8 @@ class ADBHandler:
         here too, as for a one-shot command (see :meth:`_exec`)."""
         try:
             return adbproc.popen(cmd, **kwargs)
+        except adbproc.AdbPaused as exc:
+            raise ADBError(str(exc)) from exc
         except OSError as exc:
             raise ADBError(f"adb executable not runnable: {exc}") from exc
 
@@ -1558,6 +1562,8 @@ class ADBHandler:
                     input=(code + "\n").encode(),
                     timeout=30,
                 )
+            except adbproc.AdbPaused as exc:
+                raise ADBError(str(exc)) from exc
             except OSError as exc:
                 raise ADBError(f"adb executable not runnable: {exc}") from exc
             if done.ended:
@@ -4094,6 +4100,8 @@ class ADBHandler:
             raise ADBTimeoutError(
                 f"adb command timed out after {timeout:g}s: {' '.join(args)!r}"
             ) from None
+        except adbproc.AdbPaused as exc:
+            raise ADBError(str(exc)) from exc
         except OSError as exc:
             # not only a missing adb (see _exec): a locked or quarantined one too
             raise ADBError(f"adb executable not runnable: {exc}") from exc
