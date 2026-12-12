@@ -32,6 +32,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
+# As in the app (gui/gc_guard.py): collected on a worker thread, a test's dropped
+# QTimer or QObject dies there, and the run ends in an access violation.  The
+# fixture below collects after every test, on the main thread.
+gc.disable()
+
 # The ports an adb server of this PC may be listening on (the default, and the
 # one its environment names): no test reaches them, see _no_adb_server_of_this_pc.
 ADB_PORTS_OF_THIS_PC = {5037}
