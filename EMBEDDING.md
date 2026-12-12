@@ -120,7 +120,7 @@ ADB Central's minimum jumps for a moment as it starts.
 ADB Central itself runs on PySide6, in a process of its own. In a program whose
 Python has no PySide6 (a PyQt5 program, say), the widget starts the app that
 ADB Central's Windows wheel carries (unpacked once per version to
-`%LOCALAPPDATA%\ADB Centralpp-<version>\`), so nothing needs to be installed for it.
+`%LOCALAPPDATA%\ADB Central\app-<version>\`), so nothing needs to be installed for it.
 Elsewhere, point the widget at the app unzipped from a GitHub release:
 `ADBCentralWidget(exe=r"C:\Tools\ADBCentral\ADBCentral.exe")`.
 

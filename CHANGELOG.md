@@ -33,7 +33,7 @@ All notable changes are recorded here. Versions follow
   on every start (run from a copy in `~/.adbcentral/gui`). Now the GUI runs in the
   installed Python's own `pythonw.exe`, and the shortcuts start `pythonw -m adbcentral gui`.
   In a Python without PySide6 it runs the app the wheel carries, built as one folder and
-  unpacked once per version to `%LOCALAPPDATA%\ADB Centralpp-<version>\`. Nothing is
+  unpacked once per version to `%LOCALAPPDATA%\ADB Central\app-<version>\`. Nothing is
   packed (UPX). The first start after the upgrade points the shortcuts and taskbar pins
   that started an old copy at the new start, and removes the copies.
 - Task Manager now names the GUI of a pip install after Python's `pythonw.exe` (the

@@ -1000,7 +1000,7 @@ Antivirus programs report both as a threat. Now:
   icon (the parts below).
 - **Without PySide6, the bundled app** (`bundled.py`): the wheel carries the
   one-folder PyInstaller build zipped (`adbcentral/bin/adbcentral-gui.zip`), unpacked
-  once per version to `%LOCALAPPDATA%\ADB Centralpp-<version>\` into a temporary
+  once per version to `%LOCALAPPDATA%\ADB Central\app-<version>\` into a temporary
   folder renamed into place when whole (a stamp written last, a fingerprint of the
   zip's entries, the count of its files), so a half-unpacked app never runs and a
   broken one is replaced; older versions' folders that are not running are removed.

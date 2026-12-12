@@ -671,7 +671,7 @@ python scripts/release.py patch    # bump -> test -> app -> build -> twine check
 `adbcentral-gui` runs from the installed package when PySide6 is available
 (`adbcentral[gui]`), in this Python's own `pythonw.exe`, and otherwise starts the app
 bundled in the wheel (`adbcentral/bin/adbcentral-gui.zip`, one folder, unpacked once
-per version to `%LOCALAPPDATA%\ADB Centralpp-<version>\`). Nothing unpacks itself
+per version to `%LOCALAPPDATA%\ADB Central\app-<version>\`). Nothing unpacks itself
 on every start and no program file is copied or rewritten: antivirus programs report
 those as threats. The same zip is attached to the GitHub Release, whose page shows
 that version's section of `CHANGELOG.md` (`python scripts/release_notes.py` prints
