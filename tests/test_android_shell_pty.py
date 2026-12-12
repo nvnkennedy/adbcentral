@@ -269,7 +269,9 @@ def test_the_shell_opens_on_a_device_terminal_with_a_hidden_first_line(qapp):
         first = handler.sessions[0].sent[0]
         assert first.startswith(b" ") and first.endswith(b"\n") and b"\r" not in first
         assert re.search(rb"^ stty cols \d+ rows \d+ 2>/dev/null; ", first)
-        assert b"; set +o emacs 2>/dev/null; set +o vi 2>/dev/null; " in first
+        for editor in (b"emacs", b"vi"):  # (tried first: a shell that refuses ends the line)
+            assert (b"; (set +o " + editor + b") 2>/dev/null && set +o " + editor
+                    + b" 2>/dev/null; ") in first
         # the device's first prompt, the line's garbled echo and its mark are
         # not shown: only the prompt after it, below the banner
         assert _after_banner(term) == "PD2318:/ $ "
@@ -293,7 +295,7 @@ def test_the_terminal_gets_the_size_of_the_view(qapp):
         _close(widget)
 
 
-def test_a_first_line_that_never_answers_shows_everything_after_a_while(qapp, monkeypatch):
+def test_a_first_line_that_never_answers_shows_the_prompt_after_a_while(qapp, monkeypatch):
     from adbcentral.gui.device_tab import _AndroidShellWidget
 
     class Plain(_Mksh):
@@ -312,7 +314,7 @@ def test_a_first_line_that_never_answers_shows_everything_after_a_while(qapp, mo
         _pump(qapp, lambda: False, timeout=0.1)
         assert "printf" not in term.toPlainText()  # held back for now
         _settle(qapp, widget, "PD2318:/ $ ")
-        assert "printf: inaccessible" in term.toPlainText()
+        assert "printf" not in term.toPlainText()  # the line was not the user's
         assert term.shell_at_prompt()  # the prompt is recognised all the same
     finally:
         _close(widget)

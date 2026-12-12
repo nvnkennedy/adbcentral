@@ -930,6 +930,7 @@ class _TerminalWidgetBase(QWidget):
     log = Signal(str)
     # an output line where the device refused a change (at most once a minute)
     access_refused = Signal(str)
+    trace = Signal(str)  # details for the log panel only
     ACCESS_NOTICE_S = 60.0
 
     def __init__(self, handler=None, parent=None):
@@ -3457,6 +3458,101 @@ _DEVICE_GONE_RE = re.compile(
 _ADB_ERROR_RE = re.compile(r"(?:^|[\r\n])(?:adb(?:\.exe)?: )?error: ")
 # a bare device prompt: "$ " or "# " (after mksh's "N|" exit status)
 _BARE_PROMPT = re.compile(r"(?:\d+\|)?[$#] ?")
+# What adb, the device's linker and a shell say on their own while a shell
+# starts: no output of the user's, and nothing to act on.  (An adb that cannot
+# reach the device, or a program that does not link, says so in other words.)
+_START_CHATTER_RE = re.compile(
+    r"\* daemon (?:not running|started successfully)"
+    r"|adb server (?:version \(\d+\) doesn't match this client|is out of date)"
+    r"|WARNING: linker: |linker: warning"
+    r"|Remote PTY will not be allocated"
+    r"|.*(?:No controlling tty|can't find tty fd|won't have full job control"
+    r"|job control turned off|no job control in this shell|without job control"
+    r"|cannot set terminal process group|Inappropriate ioctl for device$)"
+    r"|(?:[\w./-]+: )*(?:(?:stdin|standard input) )?(?:is )?not a (?:tty|typewriter)\.?$",
+    re.IGNORECASE,
+)
+# how the longer ones start, for a read that ends in the middle of one
+_START_CHATTER_HEADS = ("* daemon ", "adb server ", "WARNING: linker: ", "linker: ")
+# A complaint of the shell, or of a tool the setup line runs ("$ " before it:
+# on the line of the prompt, where a line typed ahead leaves it).
+_SHELL_COMPLAINT_RE = re.compile(
+    r"(?P<prompt>.{0,120}?[$#>] )?"
+    r"(?:-?(?:/\S*/)?(?:sh|mksh|ash|bash|dash|ksh|toybox|toolbox|busybox|stty|tty|printf)"
+    r"|<stdin>)(?:\[\d+\])?: "
+)
+
+
+def _sort_start_lines(held: bytes, own, ran: bool = False):
+    """The complete lines of *held*, what a terminal shell printed while it was
+    set up, as ``(kind, after, raw, text)``.
+
+    *kind*: ``own`` for the echo of a setup line (*own*: those sent), also
+    one a line editor broke into rows or scrolled sideways (of which any piece
+    may be left, behind the prompt and between its marks); ``chatter``
+    (:data:`_START_CHATTER_RE`); ``shell``, a complaint of the shell or its
+    tools; ``blank``; ``real``, the rest.  *after*: the shell had its prompt out and was running the setup
+    line (*ran*: from the start).  A terminal echoes input as it arrives, so
+    that echo alone can come first, before the device's login banner."""
+    packed_own = ["".join(line.split()) for line in own]
+    heads = [line.strip()[:12] for line in own]
+    size = 14  # characters in a row that only a setup line has
+
+    def piece_of_own(packed):
+        # (both ends will do: a scrolled echo can be very long)
+        ends = packed if len(packed) <= 800 else packed[:400] + "\n" + packed[-400:]
+        return any(
+            ends[i:i + size] in line for line in packed_own for i in range(len(ends) - size + 1)
+        )
+
+    def after_echo(raw):
+        """What follows an echo cut short: the shell switched the terminal's
+        echo off while the line still came in, and its first output went on
+        in the same row."""
+        line = raw.decode("utf-8", "replace").strip("\r\n ")
+        for sent in own:
+            common = os.path.commonprefix((sent.strip(), line))
+            rest = line[len(common):]
+            if len(common) >= 12 and re.search(r"\w", rest) and not re.search(r"[\r\b]", rest) and (
+                not piece_of_own("".join(rest.split()))
+            ):
+                return rest.encode("utf-8") + b"\r"
+        return b""
+
+    lines = []
+    echoing = False
+    for raw in held.split(b"\n")[:-1]:
+        rest = after_echo(raw)
+        if rest:
+            lines.append(("own", ran, b"", ""))
+            raw = rest
+        text = strip_ansi(raw.decode("utf-8", "replace")).strip()
+        packed = "".join(text.split())
+        complaint = _SHELL_COMPLAINT_RE.match(text)
+        at = min((text.find(head) for head in heads if head in text), default=-1)
+        if at >= 0:
+            kind, echoing = "own", True
+            ran = ran or at > 0  # behind a prompt
+        elif packed and any(packed in line for line in packed_own) and (
+            echoing or len(packed) >= size
+        ):
+            kind = "own"
+        elif piece_of_own(packed):
+            kind, echoing, ran = "own", True, True
+        elif not text:
+            kind = "blank"
+        else:
+            echoing = False
+            kind = "real"
+            if _START_CHATTER_RE.match(text):
+                kind = "chatter"
+            elif complaint:
+                kind = "shell"
+                ran = ran or bool(complaint.group("prompt"))
+        lines.append((kind, ran, raw, text))
+    return lines
+
+
 # what a device terminal echoes for a Ctrl+C by itself ("^C", a line break)
 _CTRL_C_ECHO_RE = re.compile(r"\^C|\s+")
 
@@ -3650,7 +3746,9 @@ class _AndroidShellWidget(_TerminalWidgetBase):
     switches mksh's line editor off (adb gives the terminal no size, so the
     editor scrolled every line longer than 80 columns sideways and garbled
     its echo), gives the terminal this view's size and reports the
-    terminal's name; nothing is shown until it ran.  ``ls`` colours its
+    terminal's name; nothing is shown until it ran, however long that takes,
+    but what the device itself has to say (see ``_release_hold``).  A shell
+    that cannot take that line gets a plainer one.  ``ls`` colours its
     listing as on Linux where the device's ls can (see ``_LS_COLOURS``);
     other output keeps its own colours, and the console colours the words
     that say what happened.
@@ -3666,9 +3764,15 @@ class _AndroidShellWidget(_TerminalWidgetBase):
     over pipes its first prompt shows that, and it is handled as one."""
     disconnected = Signal()
 
-    # printed by the hidden first line, with the terminal's name (``tty``);
-    # the output before it is not shown
-    _INIT_MARK = re.compile(rb"\x1b\]7718;ready(?:;([^\x07\x1b]*))?\x07")
+    # Printed by the hidden setup line ("again": by the plainer one that
+    # follows when a shell could not run the first), with the terminal's name
+    # (``tty``) and what this shell lacks: ``s`` no stty, ``e`` its line editor
+    # stays on.  A shell without printf says it with echo; neither form is in
+    # the line as typed, so the line's echo is never taken for it.
+    _INIT_MARK = re.compile(
+        rb"\x1b\]7718;(ready|again)(?:;([^\x07\x1b;]*))?(?:;([^\x07\x1b]*))?\x07"
+        rb"|(?<!echo )(?<!')7718:(ready|again)(?:;([^\r\n]*))?\r*\n"
+    )
     # ls colours a listing on the device terminal as Linux's does (folders
     # blue, links cyan, programs green, devices yellow, sockets magenta)
     # where the device's ls can: toybox's takes --color=auto; an older
@@ -3682,17 +3786,27 @@ class _AndroidShellWidget(_TerminalWidgetBase):
     # Android 16's toybox ls has --color turned around (never paints): there
     # it paints through the pipe with --color=auto, elsewhere with =always
     _LS_THROUGH_CAT = _android_ls_function("--color=auto")
+    # (A shell without pipefail would end that function with an error.)
     _LS_COLOURS = (
-        "case $(ls --color=never -d / 2>/dev/null) in *\"$(printf '\\033')\"*) "
+        "if (set -o pipefail) 2>/dev/null; then case $(ls --color=never -d / 2>/dev/null) in *\"$(printf '\\033')\"*) "
         + _LS_THROUGH_CAT + ";; "
         "*) if ls --color=always -d / >/dev/null 2>&1; then "
-        + _android_ls_function("--color=always") + "; fi;; esac"
+        + _android_ls_function("--color=always") + "; fi;; esac; fi"
     )
     # how long the view's size must stay put before the device terminal
     # hears it while a program has the screen
     RESIZE_DELAY_MS = 250
-    # how long that output may be held back before all of it is shown
+    # how often what is held back meanwhile is looked through for the
+    # device's own words (see _release_hold)
     INIT_WAIT_MS = 3000
+    # the prompt is back without the mark for this long: the shell could not
+    # run the setup line
+    SETUP_RETRY_MS = 500
+    # how long the first piece of a line that may be adb's chatter waits for
+    # the rest of it, over pipes
+    CHATTER_WAIT_MS = 500
+    # how long the device may take to echo a command with the size in front
+    _SIZED_ECHO_S = 15.0
     # A terminal shell that ends (or adb reports an error) this soon, before
     # its first prompt, got no terminal: the shell falls back to pipes.
     PTY_CHECK_S = 3.0
@@ -3701,7 +3815,8 @@ class _AndroidShellWidget(_TerminalWidgetBase):
     # the longest line a device terminal takes (canonical mode: 4095
     # characters and the line feed); a longer one would be cut and run
     _LINE_MAX = 4095
-    # more output than this before the first line ran: show it after all
+    # more output than this before the setup line ran: the device's own lines
+    # in it are shown meanwhile
     _HOLD_MAX = 64 * 1024
     _PROMPT_TAIL = _LocalShellWidget._DEVICE_PROMPT_TAIL
     _PROMPT_CWD = _LocalShellWidget._DEVICE_PROMPT_CWD
@@ -3743,6 +3858,23 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._hold_timer = QTimer(self)
         self._hold_timer.setSingleShot(True)
         self._hold_timer.timeout.connect(self._release_hold)
+        self._own_lines = []             # what ADB Central typed into this shell
+        self._setup_ran = False          # the shell had its prompt out before the hold
+        self._shown_lines = set()        # the held lines shown already (their index)
+        self._lead = b""                 # the device's own lines, due before its first prompt
+        self._prompt_out = False         # a prompt was shown before the mark came
+        self._late_mark = False          # the hold ended without the mark: it may still come
+        self._setup_lacks = b""          # what the mark said this shell lacks
+        self._setup_cwd = None
+        self._retried = False            # the plainer setup line was sent
+        self._retry_timer = QTimer(self)
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.timeout.connect(self._retry_setup)
+        self._traced = set()             # lines not shown, in the log already
+        self._chatter = None             # over pipes, before the first output: a line's start
+        self._chatter_timer = QTimer(self)
+        self._chatter_timer.setSingleShot(True)
+        self._chatter_timer.timeout.connect(self._release_chatter)
         self._tail = ""                  # the end of the output
         self._tty_size = None            # (columns, rows) the device terminal was told
         self._tty_name = None            # its device (/dev/pts/N), from the first line
@@ -3841,6 +3973,9 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._lines_sent = 0
         self._tty_size = None
         self._tty_name = None
+        self._own_lines = []
+        self._late_mark = False
+        self._chatter = None if pty else b""
         carry = [b""]
 
         def read_fn():
@@ -3866,7 +4001,8 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         if pty:
             self._start_terminal(cwd)
         elif cwd and cwd != "/":
-            self._write(("cd " + shlex.quote(cwd) + "\n").encode("utf-8"))
+            self._own_lines.append("cd " + shlex.quote(cwd))
+            self._write((self._own_lines[-1] + "\n").encode("utf-8"))
         if focus:
             self.term.setFocus(Qt.OtherFocusReason)
 
@@ -3911,24 +4047,48 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         return (cols, rows) if cols >= 20 and rows >= 2 else None
 
     def _start_terminal(self, cwd=None, held=b""):
-        """Send a terminal shell's hidden first line; its output is held back
+        """Send a terminal shell's hidden setup line; its output is held back
         until the line has run (see :meth:`_through_hold`)."""
-        size = self._terminal_size()
-        steps = []
-        if size is not None:
-            steps.append("stty cols {} rows {}".format(*size))
-        self._tty_size = size
-        # mksh's line editor (see the class docstring); ls in colour
-        steps += ["set +o emacs", "set +o vi", self._LS_COLOURS]
-        if cwd and cwd != "/":
-            steps.append("cd " + shlex.quote(cwd))
-        # The leading space keeps it out of a shell history that honours that.
-        line = " " + "; ".join(step + " 2>/dev/null" for step in steps)
-        line += "; printf '\\033]7718;ready;%s\\007' \"$(tty 2>/dev/null)\"\n"
+        self._tty_size = self._terminal_size()
+        self._setup_cwd = cwd
+        self._setup_lacks = b""
+        self._setup_ran = self._prompt_out = self._late_mark = self._retried = False
+        self._shown_lines = set()
+        self._lead = b""
         self._hold = held
         self._hold_marked = False
         self._hold_timer.start(self.INIT_WAIT_MS)
-        self._write(line.encode("utf-8"))
+        self._send_setup(self._setup_line(cwd, self._tty_size))
+
+    def _send_setup(self, line: bytes) -> None:
+        self._own_lines.append(line.decode("utf-8").rstrip("\n"))
+        self._write(line)
+
+    def _setup_line(self, cwd, size, *, plain=False) -> bytes:
+        """The hidden line.  *plain*: without the ``ls`` function, for a shell
+        that could not run the whole line: one that cannot read that function
+        drops the line, and the mark in it (bash does when its ``ls`` is an
+        alias)."""
+        steps = []
+        if size is not None:
+            steps.append("stty cols {} rows {} 2>/dev/null".format(*size))
+        # mksh's line editor (see the class docstring), tried in a subshell
+        # first: an option a shell does not know ends the line
+        steps += [f"(set +o {editor}) 2>/dev/null && set +o {editor} 2>/dev/null"
+                  for editor in ("emacs", "vi")]
+        if not plain:  # ls in colour
+            steps.append(self._LS_COLOURS + " 2>/dev/null")
+        if cwd and cwd != "/":
+            steps.append("cd " + shlex.quote(cwd) + " 2>/dev/null")
+        word = "again" if plain else "ready"
+        lacks = "command -v stty >/dev/null 2>&1 || echo s"
+        lacks += "; (set +o emacs) 2>/dev/null || echo e"
+        steps.append(
+            f"printf '\\033]7718;{word};%s;%s\\007' \"$(tty 2>/dev/null)\" \"$({lacks})\""
+            f" 2>/dev/null || echo \"77\"\"18:{word};$(tty 2>/dev/null)\""
+        )
+        # The leading space keeps it out of a shell history that honours that.
+        return (" " + "; ".join(steps) + "\n").encode("utf-8")
 
     def _show_banner_and_prompt(self):
         self._banner_pending = False
@@ -3941,7 +4101,8 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         if self.term._alive:
             self.term.show_prompt()  # none on a terminal: the device prints its own
         if self._hold is not None and self._hold_marked:
-            self._show(self._take_hold())  # the device's first prompt, below the banner
+            held = self._take_hold()
+            self._show(self._after_lead(held))  # the device's first prompt, below the banner
 
     def _flush_pending_banner(self):
         if self._banner_pending and not self._closing:
@@ -4034,8 +4195,14 @@ class _AndroidShellWidget(_TerminalWidgetBase):
     def _feed_from(self, reader, data):
         if reader is not self.reader:
             return
+        if self._chatter is not None:
+            data = self._without_chatter(data)
+            if not data:
+                return
         if self._hold is not None:
             data = self._through_hold(data)
+        elif self._late_mark and b"7718" in data:
+            data = self._INIT_MARK.sub(b"", data)
         elif not (self._pty or self._lines_sent) and self._is_prompt(
             self._last_line(self._tail + data[-2048:].decode("utf-8", "replace"))
         ):
@@ -4118,45 +4285,215 @@ class _AndroidShellWidget(_TerminalWidgetBase):
             self.term.set_typing_ahead(False)
 
     def _through_hold(self, data: bytes) -> bytes:
-        """Output while a terminal shell's first line runs: b"" while it is held
+        """Output while a terminal shell's setup line runs: b"" while it is held
         back, else what to show now."""
         held = self._hold + data
-        if not self._hold_marked:
-            mark = self._INIT_MARK.search(held)
-            if mark is None:
-                if self._pty_starting() and _ADB_ERROR_RE.search(
-                    held.decode("utf-8", "replace")
-                ):
-                    self._hold = held
-                    self._on_early_error()
-                    return b""
-                if len(held) > self._HOLD_MAX:
-                    self._end_hold()
-                    return held
-                self._hold = held
+        if self._hold_marked:
+            if self._banner_pending:
+                self._hold = held  # the banner goes first
                 return b""
-            self._hold_marked = True
-            self._ready = True
-            self._first_prompt = True  # what follows the mark is the shell's prompt
-            name = (mark.group(1) or b"").decode("utf-8", "replace").strip()
-            self._tty_name = name if re.fullmatch(r"/dev/pts/\d+", name) else None
-            held = held[mark.end():]
-        if self._banner_pending:
-            self._hold = held  # the banner goes first
+            self._end_hold()
+            return self._after_lead(held)
+        mark = self._find_mark(held, b"again" if self._retried else b"ready")
+        if mark is not None:
+            return self._set_up(held, mark)
+        if self._pty_starting() and _ADB_ERROR_RE.search(held.decode("utf-8", "replace")):
+            self._hold = held
+            self._on_early_error()
             return b""
-        self._end_hold()
+        if len(held) > self._HOLD_MAX:
+            lines, last = held[:held.rfind(b"\n") + 1], held[held.rfind(b"\n") + 1:]
+            if not lines:  # one endless line: no setup line's echo
+                self._end_hold()
+                self._late_mark = True
+                return last
+            shown = self._unshown(lines)
+            self._setup_ran = _sort_start_lines(lines, self._own_lines, self._setup_ran)[-1][1]
+            self._shown_lines = set()
+            self._hold = last
+            self._retry_timer.start(self.SETUP_RETRY_MS)
+            return shown
+        self._hold = held
+        self._retry_timer.start(self.SETUP_RETRY_MS)
+        return b""
+
+    def _find_mark(self, held: bytes, word: bytes):
+        for mark in self._INIT_MARK.finditer(held):
+            if word in (mark.group(1), mark.group(4)):
+                return mark
+        return None
+
+    def _set_up(self, held: bytes, mark) -> bytes:
+        """The setup line has run: what to show of *held* now.  What follows
+        the *mark* is the shell's prompt; before it, only the device's own
+        lines from before the shell's first prompt count."""
+        self._lead += self._unshown(held[:mark.start()], marked=True)
+        self._hold_marked = True
+        self._ready = True
+        name = (mark.group(2) or mark.group(5) or b"").decode("utf-8", "replace").strip()
+        self._tty_name = name if re.fullmatch(r"/dev/pts/\d+", name) else None
+        self._setup_lacks = mark.group(3) or b""
+        self._hold = b""
+        self._retry_timer.stop()
+        return self._through_hold(held[mark.end():])
+
+    def _after_lead(self, held: bytes) -> bytes:
+        """Show the device's own lines from before its first prompt; returns
+        *held*, that prompt, which is the output due next."""
+        lead, self._lead = self._lead, b""
+        if lead:
+            self._show(lead)
+        if self._prompt_out:  # one is on screen already: this one takes its place
+            held = b"\r\x1b[K" + held
+            self._prompt_out = False
+        self._first_prompt = not self._prompt_seen
         return held
 
+    def _unshown(self, held: bytes, *, marked=False, ended=False) -> bytes:
+        """The device's own words in *held*, but those shown already.
+
+        Not among them: the echo of the setup line and adb's or the shell's
+        chatter; a complaint about the setup line; and, once the line ran all
+        the same (*marked*), anything the shell said meanwhile.  *ended*:
+        nothing more will come, so the last line counts without a line end.
+        What was dropped goes to the log."""
+        if ended and not held.endswith(b"\n"):
+            last = self._last_line(held.decode("utf-8", "replace"))
+            held = held + b"\n" if not self._is_prompt(last) else held
+        out, dropped, blank = [], [], b""
+        said = set()
+        for index, (kind, after, raw, text) in enumerate(
+            _sort_start_lines(held, self._own_lines, self._setup_ran)
+        ):
+            if kind == "blank":
+                # (one between two of the device's lines belongs to them)
+                blank += raw + b"\n" if out else b""
+                continue
+            if kind == "own" or index in self._shown_lines:
+                continue
+            if kind == "chatter" or (after and (marked or kind == "shell")) or (
+                kind == "shell" and not ended
+            ):
+                dropped.append(text)
+                continue
+            if after and text in said:
+                continue  # its answer to the plainer line too
+            said.add(text)
+            self._shown_lines.add(index)
+            out.append(blank + raw + b"\n")
+            blank = b""
+        self._trace_dropped(dropped)
+        return b"".join(out)
+
+    def _trace_dropped(self, lines) -> None:
+        """Put what a start said and the terminal does not show in the log, once."""
+        fresh = [line for line in dict.fromkeys(lines) if line not in self._traced]
+        if fresh:
+            self._traced.update(fresh)
+            self.trace.emit("[DEBUG] Android shell start, not shown: " + " | ".join(fresh))
+
+    def _waiting_text(self, held: bytes) -> str:
+        """The line *held* ends with, without a line end: a prompt or a
+        question; "" for none, or a piece of the setup line's echo."""
+        last = held.rsplit(b"\n", 1)[-1]
+        if not last:
+            return ""
+        kind = _sort_start_lines(last + b"\n", self._own_lines)[0][0]
+        return "" if kind in ("own", "blank") else self._last_line(last.decode("utf-8", "replace"))
+
+    def _all_unshown(self, held: bytes) -> bytes:
+        """The device's own words in *held*, and the prompt or question it
+        ends with."""
+        shown = self._unshown(held)
+        return shown + (held.rsplit(b"\n", 1)[-1] if self._waiting_text(held) else b"")
+
+    def _retry_setup(self) -> None:
+        """The output has paused.  When the shell is back at its prompt and the
+        setup line's echo is out, but no mark: the shell could not run it."""
+        if self._hold and not self._hold_marked and not self._retried and not self._closing:
+            echoed = any(kind == "own" for kind, *_ in
+                         _sort_start_lines(self._hold, self._own_lines))
+            if echoed and self._is_prompt(self._waiting_text(self._hold)):
+                self._send_plain_setup()
+
+    def _send_plain_setup(self) -> None:
+        self._retried = True
+        self._hold_timer.start(self.INIT_WAIT_MS)
+        self._send_setup(self._setup_line(self._setup_cwd, self._tty_size, plain=True))
+
     def _release_hold(self):
-        """The first line's mark did not come in time: show what the shell
-        printed, which by now ends with its prompt."""
+        """The mark has not come for a while.  A slow device is waited for: the
+        setup line's echo is never shown.  But what the device has to say is
+        (a refusal, its login banner), and so is a question it waits at, or
+        the prompt of a shell that answers neither setup line."""
         if self._hold is None or self._closing:
             return
-        self._first_prompt = True
+        self._hold_timer.start(self.INIT_WAIT_MS)
+        if self._hold_marked:
+            if self._banner_pending:
+                self._show_banner_and_prompt()  # which shows the hold itself
+            return
+        if self._retry_timer.isActive():
+            return  # output is still coming
+        held = self._hold
+        waiting = self._waiting_text(held)
+        if self._is_prompt(waiting) and not self._retried:
+            self._send_plain_setup()
+            return
+        if self._retried:
+            mark = self._find_mark(held, b"ready")  # the first line did run, late
+            if mark is not None and waiting:
+                self._show(self._set_up(held, mark))
+                return
+        shown = self._all_unshown(held)
+        if waiting:
+            # (the rest of this line, if any, is drawn after it)
+            self._setup_ran = self._setup_ran or self._is_prompt(waiting)
+            self._shown_lines = set()
+            self._hold = b""
+        if not shown:
+            return
         if self._banner_pending:
-            self._show_banner_and_prompt()  # which shows a marked hold itself
-        held = self._take_hold()
-        if held:
+            self._show_banner_and_prompt()
+        if waiting:
+            self._prompt_out = True
+            self._first_prompt = not self._prompt_seen
+        self._show(shown)
+
+    def _let_go(self) -> None:
+        """The user answers what is on screen: from here on everything shows."""
+        if self._hold is not None and not self._hold_marked:
+            held = self._take_hold()
+            self._late_mark = True
+            left = self._all_unshown(held)
+            if left:
+                self._show(left)
+
+    def _without_chatter(self, data: bytes) -> bytes:
+        """Output over pipes, until the first line that is the shell's: adb says
+        there that it starts its server, also after a command was typed."""
+        held, self._chatter = self._chatter + data, b""
+        self._chatter_timer.stop()
+        while held:
+            line, end, rest = held.partition(b"\n")
+            text = strip_ansi(line.decode("utf-8", "replace")).strip()
+            if end and _START_CHATTER_RE.match(text):
+                self._trace_dropped([text])
+                held = rest
+                continue
+            if not end and text and any(
+                head.startswith(text) or text.startswith(head) for head in _START_CHATTER_HEADS
+            ):
+                self._chatter = held
+                self._chatter_timer.start(self.CHATTER_WAIT_MS)
+                return b""
+            self._chatter = None
+            break
+        return held
+
+    def _release_chatter(self) -> None:
+        held, self._chatter = self._chatter, None
+        if held and not self._closing:
             self._show(held)
 
     def _take_hold(self) -> bytes:
@@ -4168,6 +4505,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._hold = None
         self._hold_marked = False
         self._hold_timer.stop()
+        self._retry_timer.stop()
 
     def _adopt_terminal(self, data: bytes) -> None:
         """A shell over pipes printed a prompt before any command: the device
@@ -4191,7 +4529,12 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         if error is not None:
             self._open_failed(error)
             return
-        self._shell_ended(self._take_hold())
+        self._chatter_timer.stop()
+        self._release_chatter()
+        lead, self._lead = self._lead, b""
+        if self._hold_marked:
+            self._shown_lines = set()  # (they counted the lines before the mark)
+        self._shell_ended(lead + self._take_hold())
 
     def _open_failed(self, error) -> None:
         """No adb shell opened (adb could not be started): no prompt is left
@@ -4219,8 +4562,12 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._clear_interrupt()
         early = self._starting()
         text = strip_ansi(held.decode("utf-8", "replace") if held else self._tail)
+        reason = text
+        if held:
+            held = self._unshown(held, ended=True)  # without the setup line's echo
+            reason = strip_ansi(held.decode("utf-8", "replace"))
         if early and self._tty_requested and not _DEVICE_GONE_RE.search(text):
-            self._fall_back_to_pipe(text)
+            self._fall_back_to_pipe(reason)
             return
         if early and self._opened_by_fallback:
             self._pty_fallback = False
@@ -4238,6 +4585,13 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._pty_fallback = True
         self._close_stream()
         detail = next((line.strip() for line in reversed(text.splitlines()) if line.strip()), "")
+        if "PTY args" in detail:
+            # no shell_v2 (Android 6 and older): its plain adb shell is a
+            # terminal all the same (see _adopt_terminal)
+            self._trace_dropped([detail])
+            if self._open(focus=False, cwd=cwd, fallback=True):
+                self.term.set_alive(True)
+            return
         self.term.notice(
             "No device terminal" + (f" ({detail[:160]})" if detail else "")
             + " — the Android shell runs over plain pipes: ADB Central draws its prompt,"
@@ -4258,6 +4612,8 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         writer, self._input = self._input, None
         self._early_lines.clear()  # typed for this shell, which never showed its prompt
         self._end_hold()
+        self._chatter = None
+        self._chatter_timer.stop()
         self._clear_interrupt()
         self._break_drawn_at = 0.0
         self._at_device_prompt = False
@@ -4392,6 +4748,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         elif data.endswith(b"\r"):
             data = data[:-1] + b"\n"
         line = data[:-1] if data.endswith(b"\n") else data
+        self._let_go()
         self._clear_interrupt()  # input after a Ctrl+C: the next Stop sends another
         at_prompt, self._at_device_prompt = self._at_device_prompt, False
         # A command runs now, and the terminal echoes a line typed meanwhile
@@ -4431,18 +4788,27 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         At the prompt nothing runs, so the size is in place for this command
         and never typed into a running program; the echo of the whole line
         stays hidden.  A command that reads ``$?`` (or ``$_``, ``PIPESTATUS``)
-        goes as typed and the next one takes the size."""
+        goes as typed and the next one takes the size.  So does one that would
+        not fit on a row of a terminal whose shell keeps its line editor: the
+        editor breaks the echo, and the stty in it showed."""
         size = self._terminal_size()
         if size is None or (self._tty_size is not None and size[0] == self._tty_size[0]):
             return data
+        if b"s" in self._setup_lacks:
+            return data  # the device has no stty
         if self._READS_STATUS.search(text):
             return data
         setting = " stty cols {} rows {} 2>/dev/null; ".format(*size)
         if len(setting.encode("utf-8")) + len(data) - 1 > self._LINE_MAX:
             return data  # no room on this line: the next command takes it
+        row = self._tty_size[0] if self._tty_size is not None else 80
+        if b"e" in self._setup_lacks and len(self._device_prompt + setting + text) + 8 >= row:
+            return data
         self._tty_size = size
         self.term._pending_echo = setting + text
-        self.term._pending_echo_at = time.monotonic()
+        # (the console gives up on an echo after a moment, and a slow device's
+        # would show a stty the user never typed)
+        self.term._pending_echo_at = time.monotonic() + self._SIZED_ECHO_S
         return setting.encode("utf-8") + data
 
     def _send_key(self, data: bytes) -> bool:
@@ -4455,6 +4821,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
             return False
         if not (self.session and self.session.running):
             return False
+        self._let_go()
         return self._write(data)
 
     def _screen_write(self, data: bytes) -> bool:
@@ -4523,7 +4890,8 @@ class _AndroidShellWidget(_TerminalWidgetBase):
             return  # paused: the shell comes back by itself
         self.term._cancel_paste()  # the pasted lines were for the stopped command
         live = self.session is not None and self.session.running
-        if self._pty and live and self._hold is None:
+        if self._pty and live and (self._hold is None or self._prompt_out):
+            self._let_go()
             if self._interrupt_pending:
                 self._hard_reopen(self._reopened("Stopped"))
                 return
@@ -4618,6 +4986,7 @@ class ShellPanel(QWidget):
     """Container holding persistent sub-tabs for Android Shell, PowerShell, and CMD."""
     log = Signal(str)
     adbd_restart_requested = Signal(str)
+    trace = Signal(str)  # details for the log panel only
     access_refused = Signal(str)
     disconnected = Signal()
     adb_reboot_requested = Signal(object)
@@ -4642,6 +5011,7 @@ class ShellPanel(QWidget):
             handler, device_name=device_name, info=info, autostart=False
         )
         self.android_widget.log.connect(self.log)
+        self.android_widget.trace.connect(self.trace)
         self.android_widget.disconnected.connect(self.disconnected)
         self.android_widget.access_refused.connect(self.access_refused)
         self.subtabs.addTab(self.android_widget, "Android shell")
@@ -6206,6 +6576,7 @@ class DeviceTab(QWidget):
         # details continue loading in the background.
         self.shell = ShellPanel(handler, device_name=dev_name, info=quick)
         self.shell.log.connect(self.log)
+        self.shell.trace.connect(self.trace)
         self.shell.disconnected.connect(self._on_shell_lost)
         self.shell.adb_reboot_requested.connect(self._on_local_adb_reboot)
         self.shell.adbd_restart_requested.connect(self._on_local_adbd_restart)
