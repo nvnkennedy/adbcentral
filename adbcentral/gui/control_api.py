@@ -391,7 +391,8 @@ class ControlApi(QObject):
         """What the handshake file holds: how a host reaches this API."""
         return {"api": self.url, "port": self.port, "token": self.token, "pid": os.getpid(),
                 "version": __version__, "api_version": API_VERSION,
-                "window": self._window_handle(), "embedded": embedding.is_embedded()}
+                "window": self._window_handle(), "embedded": embedding.is_embedded(),
+                "hosting": embedding.hosting()}
 
     def authorized(self, header: str) -> bool:
         scheme, _sep, value = str(header or "").partition(" ")
@@ -491,6 +492,7 @@ class ControlApi(QObject):
         return {
             "version": __version__, "api_version": API_VERSION, "pid": os.getpid(),
             "window": self._window_handle(), "embedded": options.embedded,
+            "hosting": embedding.hosting(),
             "parent": options.parent, "pages": sorted(PAGES), "ui_parts": list(embedding.HIDE_PARTS),
             "device_calls": sorted(DEVICE_CALLS), "dialogs": sorted(DIALOGS),
             "settings_schema": settings_api.SCHEMA_VERSION, "events": self.events.last,
@@ -875,8 +877,9 @@ class ControlApi(QObject):
 
     def _focus(self) -> dict:
         window = self.window
+        owned = embedding.hosting() == "owned"
         parent = embedding.active().parent
-        if parent and not embedding.host_answers(parent):
+        if parent and not owned and not embedding.host_answers(parent):
             # Windows takes the keyboard from the host's window first, and
             # waits for that window: one that hangs would hang this one too.
             return {"focused": False, "reason": "the host's window does not answer"}
@@ -889,6 +892,13 @@ class ControlApi(QObject):
                 ctypes.windll.user32.SetFocus(self._window_handle())
             except Exception:
                 pass
+        if owned:
+            # a window of its own: Windows decides whether it may come forward
+            from .owned_window import is_foreground
+
+            if not is_foreground(self._window_handle()):
+                return {"focused": False, "reason": "Windows did not let ADB Central's window "
+                        "come forward (the host was not the active program)"}
         return {"focused": True}
 
     def _quit(self) -> dict:

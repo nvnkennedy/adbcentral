@@ -33,6 +33,19 @@ class _Stubborn(QDialog):
         pass
 
 
+def _run(qapp, limit_ms=8000):
+    """Run the event loop; 99 when nothing ended it in time.  (A timer of its
+    own, stopped again: left over, it ended the loop of a later test.)"""
+    limit = QTimer()
+    limit.setSingleShot(True)
+    limit.timeout.connect(lambda: qapp.exit(99))
+    limit.start(limit_ms)
+    try:
+        return qapp.exec()
+    finally:
+        limit.stop()
+
+
 class _Main(QWidget):
     def __init__(self):
         super().__init__()
@@ -51,10 +64,9 @@ def test_a_vanished_host_ends_it_with_a_modal_dialog_open(qapp):
     window.show()
     dialog = _Stubborn(window)
     QTimer.singleShot(50, lambda: _close_for_host(window))
-    QTimer.singleShot(8000, lambda: qapp.exit(99))
     result = []
     QTimer.singleShot(0, lambda: result.append(dialog.exec()))
-    assert qapp.exec() == 0  # (99: the dialog had called the quit off)
+    assert _run(qapp) == 0  # (99: the dialog had called the quit off)
     assert result and window.closes == 1 and window._close_reason == "host_closed"
     dialog.deleteLater()
     window.deleteLater()
@@ -68,8 +80,7 @@ def test_the_end_waits_for_a_window_that_is_saving(qapp):
     started = time.monotonic()
     embedding.close_window(window, "host_closed")
     QTimer.singleShot(400, lambda: setattr(window, "_tearing_down", False))
-    QTimer.singleShot(8000, lambda: qapp.exit(99))
-    assert qapp.exec() == 0
+    assert _run(qapp) == 0
     assert time.monotonic() - started >= 0.4 and window.closes == 0
     window.deleteLater()
 

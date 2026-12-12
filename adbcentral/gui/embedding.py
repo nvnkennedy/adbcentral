@@ -47,6 +47,7 @@ class EmbedOptions:
     token: Optional[str] = None  # the API's token, when the host chose it
     layout: Optional[str] = None  # View > Layout for this run: "standard" or "compact"
     theme: Optional[str] = None  # the theme for this run (a theme key)
+    hosting: str = "child"  # how it lives there: "child" or "owned" (see owned_window)
 
     @property
     def embedded(self) -> bool:
@@ -63,6 +64,11 @@ _ACTIVE = EmbedOptions()
 
 def active() -> EmbedOptions:
     return _ACTIVE
+
+
+def hosting() -> str:
+    """"child" or "owned" inside another program's window, else ""."""
+    return _ACTIVE.hosting if _ACTIVE.embedded else ""
 
 
 def is_embedded() -> bool:
@@ -100,6 +106,7 @@ def _hide_parts(text: str) -> Tuple[str, ...]:
 
 
 LAYOUTS = ("standard", "compact")
+HOSTINGS = ("child", "owned")
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -107,6 +114,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--embed-into", dest="parent", type=_window_handle, metavar="HWND",
         help="live inside this window of another program (its handle, decimal or 0x hex)")
+    parser.add_argument(
+        "--hosting", choices=HOSTINGS, type=str.lower, default="child", metavar="HOW",
+        help="how to live there: child (a child window, the default) or owned (a window of its "
+             "own laid over that one, so that neither program can freeze the other)")
     parser.add_argument(
         "--api-port", type=_api_port, metavar="PORT",
         help="start the control API on 127.0.0.1 at this port (0: any free one)")
@@ -133,7 +144,7 @@ def parse(argv) -> EmbedOptions:
     known, _rest = parser.parse_known_args([str(a) for a in (argv or [])])
     return EmbedOptions(parent=known.parent, api_port=known.api_port,
                         handshake=known.handshake, hide=tuple(known.hide or ()),
-                        layout=known.layout, theme=known.theme)
+                        layout=known.layout, theme=known.theme, hosting=known.hosting)
 
 
 def take_token(environ=None) -> Optional[str]:
@@ -581,3 +592,61 @@ if Signal is not None:
                 return  # asked for already, and this is what came of it
             window.setGeometry(wanted)
             self._asked = (wanted, window.geometry())
+
+    class OwnedEmbedder(Embedder):
+        """Keeps *window* over the host window *parent*, as a window of its
+        own with an input queue of its own (see :mod:`.owned_window`)."""
+
+        def attach(self) -> bool:
+            from .owned_window import Overlay
+
+            if not host_alive(self._parent):
+                return False
+            window = self._window
+            window.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
+            # shown without taking the keyboard from the host
+            window.setAttribute(Qt.WA_ShowWithoutActivating, True)
+            self._overlay = Overlay(int(window.winId()), self._parent)
+            self._busy = False
+            self._follow()  # its place and its owner before it is first seen
+            window.show()
+            self._follow()
+            self._overlay.listen(self._follow)
+            self._overlay.guard()
+            self._timer.start()  # (what no event tells, and a lost one)
+            return True
+
+        def detach(self) -> None:
+            super().detach()
+            self._overlay.close()
+
+        def _follow(self) -> None:
+            if self._busy:
+                return  # (Qt ran an event inside the one before)
+            self._busy = True
+            try:
+                self._lay_over()
+            finally:
+                self._busy = False
+
+        def _lay_over(self) -> None:
+            from .owned_window import device_minimum, read_area
+
+            area = read_area(self._parent) if host_alive(self._parent) else None
+            if area is None:
+                self.detach()
+                self.host_closed.emit()
+                return
+            window = self._window
+            ratio = float(window.devicePixelRatioF() or 1.0)
+            fit = getattr(window, "fit_host_area", None)
+            if callable(fit):
+                fit(QSize(max(1, round((area.rect[2] - area.rect[0]) / ratio)),
+                          max(1, round((area.rect[3] - area.rect[1]) / ratio))))
+            self._overlay.hwnd = int(window.winId())
+            self._overlay.follow(device_minimum(window.minimumSize(), ratio))
+
+    def embedder(window, options: EmbedOptions) -> Embedder:
+        """What keeps *window* in the host's, as *options* ask."""
+        owned = options.hosting == "owned" and os.name == "nt"
+        return (OwnedEmbedder if owned else Embedder)(window, options.parent)

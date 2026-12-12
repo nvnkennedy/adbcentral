@@ -91,7 +91,8 @@ class ADBCentralWidget(QtWidgets.QWidget):
 
     def __init__(self, parent=None, *, exe=None, hide=(), autostart: bool = True,
                  timeout: float = 90.0, follow_minimum: bool = False,
-                 layout: str | None = None, theme: str | None = None):
+                 layout: str | None = None, theme: str | None = None,
+                 hosting: str = "child"):
         super().__init__(parent)
         # A window of its own (a handle) for ADB Central to go into, without
         # turning the widgets around it into windows as well.
@@ -102,6 +103,7 @@ class ADBCentralWidget(QtWidgets.QWidget):
         self._exe = exe
         self._hide = tuple(hide)
         self._layout, self._theme = layout, theme  # this run's, from the first paint (see embed.launch)
+        self._hosting = hosting  # "child" or "owned" (see embed.launch)
         self._autostart = autostart
         self._timeout = timeout
         self._follow_minimum = bool(follow_minimum)
@@ -135,7 +137,8 @@ class ADBCentralWidget(QtWidgets.QWidget):
             try:
                 self._result.emit(("started", launch(parent, exe=self._exe, hide=self._hide,
                                                      timeout=self._timeout, layout=self._layout,
-                                                     theme=self._theme)))
+                                                     theme=self._theme,
+                                                     hosting=self._hosting)))
             except ADBCentralError as exc:
                 self._result.emit(("failed", str(exc)))
 

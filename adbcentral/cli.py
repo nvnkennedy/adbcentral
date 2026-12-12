@@ -456,6 +456,8 @@ def _gui_arguments(args) -> list:
     out = []
     if getattr(args, "parent", None):
         out += ["--embed-into", str(args.parent)]
+    if getattr(args, "hosting", "child") != "child":
+        out += ["--hosting", args.hosting]
     if getattr(args, "api_port", None) is not None:
         out += ["--api-port", str(args.api_port)]
     if getattr(args, "handshake", None):

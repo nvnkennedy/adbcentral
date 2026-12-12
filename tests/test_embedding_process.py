@@ -189,7 +189,7 @@ def test_the_widget_starts_adbcentral_inside_itself(qapp, monkeypatch):
         assert _pump(qapp, lambda: "finished" in seen)
         assert seen == ["started", "device", "closing", "finished"]
         assert asked == [(int(view.winId()), {"exe": None, "hide": ("menubar",), "timeout": 90.0,
-                                              "layout": None, "theme": None})]
+                                              "layout": None, "theme": None, "hosting": "child"})]
         assert view.client is None  # it has closed
     finally:
         view.deleteLater()

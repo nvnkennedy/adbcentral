@@ -634,7 +634,7 @@ def main(argv=None):
     if options.api and api is None:
         return _end_unused(app, _window, 3)
     if options.embedded:
-        embedder = embedding.Embedder(_window, options.parent)
+        embedder = embedding.embedder(_window, options)
         embedder.host_closed.connect(lambda: _close_for_host(_window))
         if not embedder.attach():
             _handshake_failure(options, f"there is no window {options.parent} to go into")

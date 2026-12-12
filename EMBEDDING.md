@@ -13,6 +13,7 @@ area is destroyed. Your program drives it through a small **control API**: JSON 
 HTTP on `127.0.0.1`, protected by a token.
 
 - [How it works](#how-it-works)
+- [Two ways to hold it](#two-ways-to-hold-it): a child window, or a window of its own over the area
 - [Pick your framework](#pick-your-framework)
 - [Python: PyQt5, PySide6, PyQt6](#python-pyqt5-pyside6-pyqt6)
 - [Python: Tk and wxPython](#python-tk-and-wxpython)
@@ -46,6 +47,7 @@ HTTP on `127.0.0.1`, protected by a token.
    | Option | Meaning |
    |---|---|
    | `--embed-into HWND` | The area to live in: its handle, in decimal or `0x` hex. |
+   | `--hosting HOW` | `child` (the default) or `owned`: see [Two ways to hold it](#two-ways-to-hold-it) (since 1.3.0). |
    | `--api-port PORT` | Start the control API on this port. `0` picks a free one. |
    | `--handshake-file FILE` | Where ADB Central writes how to reach the API, once its window is up. |
    | `--hide PARTS` | Leave out parts of ADB Central's window, comma separated: `menubar`, `ribbon` (the tab row's commands: New, Quick connect and ⛶; also `toolbar`), `sidebar` (the session tree; also `tree`), `statusbar`, `log`, `settings` (ADB Central's own ways to its settings, for a program that shows them on its own page: see [Settings](#settings)). |
@@ -69,6 +71,40 @@ code. It closes when the area's window is destroyed, or on `POST /v1/quit`.
 
 Python programs do steps 2 to 4 with one call, `adbcentral.embed.launch(parent=hwnd)`,
 or with the ready-made Qt widget.
+
+## Two ways to hold it
+
+Since 1.3.0, on Windows. `--hosting` (`launch(hosting=...)`, `ADBCentralWidget(hosting=...)`)
+says how ADB Central lives in your area. The handshake and `GET /v1/info` report it as
+`hosting`.
+
+- **`child`** (the default, and the only way before 1.3.0): ADB Central's window is a child
+  window inside the area. Windows clips and moves it with your window. If ADB Central hangs,
+  your window hangs with it as soon as it is raised, activated or restored, for as long as
+  ADB Central does not answer.
+- **`owned`**: ADB Central's window is a frameless window of its own that belongs to your
+  top-level window and is laid exactly over the area. It stays in front of your window, has
+  no taskbar button, and keeps its keyboard input apart from yours. While it does not
+  answer, it lets go of your window, so that yours never waits for it, and belongs to it
+  again once it answers. Only raising your window within the first half second of such a
+  hang still waits.
+
+Measured on Windows 11 with ADB Central's side not answering for 4 s: raising the host's
+window 1 s into it took 3.0 s with `child` and 0.00 s with `owned`.
+
+| With `owned` | |
+|---|---|
+| Move and resize | Followed as Windows reports them (usually 1 to 3 ms behind in the test), with a look every 120 ms as well. |
+| The area hidden (another tab page), your window minimised | ADB Central's window hides, and shows again. |
+| The area partly scrolled out or cut off by a parent window | Cut at the same edge. Only window handles count: in Qt, a parent widget without a window of its own (a scroll area's viewport) does not cut it. |
+| Your dialogs | Stay in front. Under a modal one, which disables your window, ADB Central takes no clicks either. |
+| Something of yours drawn over the area | Is covered, unless it is a top-level window. |
+| A click in ADB Central | Activates its window, so your title bar looks inactive: the active window is the one that has the keyboard. Your program can keep its title bar drawn as active by answering `WM_NCACTIVATE` itself. |
+| `POST /v1/focus` | Windows lets another program's window come forward only with the active program's leave. `launch(...).focus()` gives it. From another language call `AllowSetForegroundWindow(pid)` first. The answer says `{"focused": false, "reason"}` when it was refused. |
+| Your window closed | ADB Central ends, as with `child`. |
+
+ADB Central hanging in `owned` leaves its last picture over the area, or your empty area
+once your window was raised over it.
 
 ## Pick your framework
 
@@ -330,7 +366,7 @@ busy, for example with a dialog open).
 
 | Request | Body | Result |
 |---|---|---|
-| `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered, and `settings_schema` (the schema version of [Settings](#settings); missing before 1.1.0). Since 1.3.0 also `paused`, `pause_reason`, `screens` (see [Pause, resume and screens](#pause-resume-and-screens)). |
+| `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered, and `settings_schema` (the schema version of [Settings](#settings); missing before 1.1.0). Since 1.3.0 also `hosting` (`child`, `owned`, or `""` when it is in no other program's window), `paused`, `pause_reason`, `screens` (see [Pause, resume and screens](#pause-resume-and-screens)). |
 | `GET /v1/devices` | | Every device adb reports: `serial`, `state`, `online`, `network`, `model`, `open`. |
 | `GET /v1/tabs` | | The open tabs: `tab` (a number), `index`, `title`, `kind`, `serial`, `page`, `connected`, `current`. |
 | `POST /v1/open` | `{"serial"}` or `{"host", "port"}`, optional `"page"` | Opens the device's tab, or brings the open one up, on that page. A page asked for before the device has connected is shown once it has. |
@@ -703,8 +739,9 @@ PySide6 the executable of the Windows wheel is started (see
 - **Dialogs and menus** of ADB Central open in front of your window, and belong to it.
 - **When one of the two hangs.** ADB Central does not wait for your window where it can ask
   first: following the area's size and giving dialogs their owner work while your window
-  hangs, and `/v1/focus` says so instead of waiting. Windows itself still joins the
-  keyboard input of a child window and its host, so a focus change waits for both.
+  hangs, and `/v1/focus` says so instead of waiting. The other way round, Windows makes
+  your window wait for a child window that hangs: `hosting="owned"` avoids that (see
+  [Two ways to hold it](#two-ways-to-hold-it)).
 - **Closing.** A hidden area keeps ADB Central running, so it can sit on a tab page that
   is not showing. Destroying the area closes ADB Central within about a second.
   `/v1/quit` closes it at any time, and `ADBCentralWidget` closes it when your program
