@@ -229,8 +229,10 @@ def test_it_does_not_start_without_a_real_window(qapp, monkeypatch):
     if os.name == "nt":  # Qt's Windows platform, and still no window of ours
         from PySide6.QtGui import QGuiApplication
 
+        on_screen = qapp.platformName() == "windows"  # then the window is a real one
         monkeypatch.setattr(QGuiApplication, "platformName", staticmethod(lambda: "windows"))
-        assert window_ties.start(window) is None
+        if not on_screen:
+            assert window_ties.start(window) is None
         desktop = window_ties._api()
         desktop.GetDesktopWindow.restype = desktop.w.HWND
         hwnd = int(desktop.GetDesktopWindow())

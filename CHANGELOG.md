@@ -70,6 +70,10 @@ All notable changes are recorded here. Versions follow
   ADB Central waited for a hung ADB Central or scrcpy, and ADB Central's own window waited for a
   hung scrcpy. With a 4 s hang it was 3 s and is 0.03 s. EMBEDDING.md names the cases
   that still wait and the switches.
+- **Stop in the PC terminal could run the rest of a PowerShell line**: on a busy PC the Ctrl+C
+  took longer than the 1.5 seconds Stop waited, so Stop ended only the running program and
+  `ping x; del y` went on to `del y`. Nothing is ended before the Ctrl+C has been sent. If it
+  cannot be sent within ten seconds, a fresh shell replaces the old one.
 - **ADB Central's window could vanish without a message**: Python's garbage collector ran on
   worker threads and destroyed Qt timers there, which Windows ends as an access violation. It
   runs on the window's thread only.

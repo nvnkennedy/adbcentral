@@ -1822,6 +1822,8 @@ class _LocalShellWidget(_TerminalWidgetBase):
     # is asked for its prompt (an empty line)
     LOCAL_STOP_WAIT_MS = 1500
     LOCAL_STOP_PROBE_MS = 400
+    # ... and how long raising the Ctrl+C itself may take (a busy PC)
+    LOCAL_CTRL_C_WAIT_S = 10.0
     # Hint shown (once a session) for a filter that holds its output back
     _HINT_COLOR = theme.ANSI_FG[90]
 
@@ -1898,6 +1900,8 @@ class _LocalShellWidget(_TerminalWidgetBase):
         self._stop_pending = False
         self._stop_phase = ""      # "ctrl-c": a console Ctrl+C; "kill": ending processes
         self._ctrl_c_sent = False  # that Ctrl+C reached the shell's console
+        self._stop_at = 0.0        # when Stop was pressed
+        self._stop_again = False   # Stop was pressed again before the Ctrl+C was out
         self._stop_heard = False   # ... and output came after it
         self._stop_output_at = 0.0  # when output last came before the Ctrl+C was reported
         self._stop_marked = False  # a "^C" is on screen for this stop
@@ -3172,7 +3176,7 @@ class _LocalShellWidget(_TerminalWidgetBase):
         of the command line, script or batch file (cmd's "Terminate batch
         job" question is answered yes).  The shell stays with its folder,
         variables and history.  A command that ignores Ctrl+C without a word
-        for :attr:`LOCAL_STOP_WAIT_MS`, or Stop pressed again, has its
+        for :attr:`LOCAL_STOP_WAIT_MS` after it, or Stop pressed again, has its
         processes ended (``kill_command``); if the prompt is still not back
         after another :attr:`LOCAL_STOP_WAIT_MS` (a loop inside PowerShell
         itself), or Stop is pressed once more, a fresh shell replaces it in
@@ -3180,6 +3184,8 @@ class _LocalShellWidget(_TerminalWidgetBase):
         waits for a line itself (``pause``, ``set /p``, ``Read-Host``, a
         ``-Confirm`` question, the rest of a ``>>`` block): it notices Ctrl+C
         only after reading one, and Stop never types an answer for the user.
+        Nothing is ended before the Ctrl+C is out: PowerShell takes a program
+        that only ends for one that is done, and runs the rest of the line.
         At an idle prompt Ctrl+C only starts a new prompt line: it used to
         replace the whole shell, and its background jobs with it."""
         if self._closing or not (self.session and self.session.running):
@@ -3200,10 +3206,14 @@ class _LocalShellWidget(_TerminalWidgetBase):
         take_keyboard(self.term)
         if self._stop_pending:
             # Stop again: don't wait any longer
-            if self._stop_phase == "ctrl-c":
-                self._end_local_command(self.session)
-            else:
+            if self._stop_phase != "ctrl-c":
                 self._restart_local_shell("Stopped")
+            elif self._ctrl_c_sent:
+                self._end_local_command(self.session)
+            elif self._stop_again:
+                self._restart_local_shell("Stopped")
+            else:
+                self._stop_again = True  # as soon as the Ctrl+C is out
             return
         if self._at_idle_prompt():
             # nothing runs: a new prompt line, as Ctrl+C gives in a console
@@ -3215,6 +3225,8 @@ class _LocalShellWidget(_TerminalWidgetBase):
         self._stop_marked = False
         self._batch_answered = False
         self._ctrl_c_sent = False
+        self._stop_at = time.monotonic()
+        self._stop_again = False
         self._stop_heard = False
         self._stop_output_at = 0.0
         # what the command printed and is not drawn yet goes (Save keeps it)
@@ -3268,6 +3280,10 @@ class _LocalShellWidget(_TerminalWidgetBase):
             # milliseconds.  Not counted as its answer, it was ended after
             # the wait as if it had ignored the Ctrl+C.
             self._stop_heard = True
+        if self._stop_again:
+            self._end_local_command(session)
+            return
+        self._stop_timer.start(self.LOCAL_STOP_WAIT_MS)  # from here on: its answer
         if self._own_prompt:
             # the shell waits at its prompt (it was a background job): it
             # prints no new one by itself
@@ -3351,6 +3367,14 @@ class _LocalShellWidget(_TerminalWidgetBase):
             self._restart_local_shell("Stopped")  # the shell waits for a line (see _on_ctrl_c_sent)
             return
         if self._stop_phase == "ctrl-c" and self.session is not None:
+            if not self._ctrl_c_sent:
+                # Still on its way.  Ending the program now would let the
+                # shell run the rest of the line; a fresh shell does not.
+                if time.monotonic() - self._stop_at < self.LOCAL_CTRL_C_WAIT_S:
+                    self._stop_timer.start(self.LOCAL_STOP_WAIT_MS)
+                else:
+                    self._restart_local_shell("Stopped")
+                return
             if not self._stop_heard:
                 self._end_local_command(self.session)  # it ignored the Ctrl+C
             # else it answered and runs on (a REPL's KeyboardInterrupt and its
@@ -3362,6 +3386,7 @@ class _LocalShellWidget(_TerminalWidgetBase):
         self._stop_pending = False
         self._stop_phase = ""
         self._ctrl_c_sent = False
+        self._stop_again = False
         self._stop_heard = False
         self._stop_output_at = 0.0
         self._stop_timer.stop()

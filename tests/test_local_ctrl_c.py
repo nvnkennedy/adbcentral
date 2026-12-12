@@ -304,6 +304,64 @@ def test_output_from_before_the_ctrl_c_was_raised_is_no_answer(make, tmp_path, r
     assert session.kills == 1  # not a word since: it ignored the Ctrl+C
 
 
+def test_nothing_is_ended_before_the_ctrl_c_is_raised(make, tmp_path, reports):
+    """On a busy PC raising the Ctrl+C took longer than the wait for its
+    answer: the ping was ended without one, and PowerShell went on with the
+    rest of the line (``ping x; rm y`` ran ``rm y``)."""
+    from adbcentral.gui.local_terminal import CtrlC
+
+    widget = make("powershell")
+    session = widget.session
+    out(widget, prompt(widget, tmp_path))
+    submit(widget, "ping -n 30 127.0.0.1; rm y")
+    out(widget, "ping -n 30 127.0.0.1; rm y\nReply 1\n")
+    widget.interrupt()
+    assert len(reports) == 1  # the Ctrl+C is on its way
+    widget._on_local_stop_timeout()
+    assert session.kills == 0 and widget._stop_pending and widget._stop_timer.isActive()
+    widget.interrupt()  # Stop again: ended as soon as the Ctrl+C is out
+    assert session.kills == 0 and len(CtrlCSession.instances) == 1
+    reports[0](CtrlC(True, True, time.monotonic()))
+    assert session.kills == 1 and len(CtrlCSession.instances) == 1
+
+
+def test_the_wait_for_an_answer_starts_with_the_ctrl_c(qapp, make, tmp_path, reports, monkeypatch):
+    from adbcentral.gui.device_tab import _LocalShellWidget
+    from adbcentral.gui.local_terminal import CtrlC
+
+    monkeypatch.setattr(_LocalShellWidget, "LOCAL_STOP_WAIT_MS", 400)
+    widget = make("powershell")
+    out(widget, prompt(widget, tmp_path))
+    submit(widget, "ping -n 30 127.0.0.1")
+    out(widget, "ping -n 30 127.0.0.1\nReply 1\n")
+    widget.interrupt()
+    _pump(qapp, lambda: False, 0.7)
+    reports[0](CtrlC(True, True, time.monotonic()))
+    assert widget._stop_timer.remainingTime() > 200  # the whole wait again
+    assert widget.session.kills == 0
+    assert _pump(qapp, lambda: widget.session.kills == 1, 5)
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_ctrl_c_that_never_gets_out_replaces_the_shell(make, tmp_path, reports, monkeypatch, again):
+    """Ending only the running program would run the rest of the line."""
+    from adbcentral.gui.device_tab import _LocalShellWidget
+
+    monkeypatch.setattr(_LocalShellWidget, "LOCAL_CTRL_C_WAIT_S", 60.0 if again else 0.0)
+    widget = make("powershell")
+    session = widget.session
+    out(widget, prompt(widget, tmp_path))
+    submit(widget, "ping -n 30 127.0.0.1; rm y")
+    out(widget, "ping -n 30 127.0.0.1; rm y\nReply 1\n")
+    widget.interrupt()
+    if again:
+        widget.interrupt()
+        widget.interrupt()
+    else:
+        widget._on_local_stop_timeout()
+    assert session.kills == 0 and not session.running and len(CtrlCSession.instances) == 2
+
+
 def test_stop_again_ends_the_processes_before_it_replaces_the_shell(make, tmp_path):
     widget = make("cmd")
     session = widget.session
