@@ -1032,6 +1032,7 @@ def stylesheet(name: str = "dark") -> str:
     QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
     #welcomeCard {{ background: {c["panel"]}; border: 1px solid {c["border"]}; border-radius: 12px; }}
+    #welcomeHints {{ background: transparent; }}
     #welcomeLogo {{ color: {c["accent_text"]}; font-size: 20pt; font-weight: 800;
         letter-spacing: 0.5px; }}
     #welcomeTag {{ color: {c["dim"]}; font-size: 10.5pt; }}
