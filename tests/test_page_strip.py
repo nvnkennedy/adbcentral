@@ -82,7 +82,7 @@ def test_pages_and_actions_are_two_groups_with_captions(qapp, strip):
 
 
 def test_the_shapes_say_page_or_action_at_every_size(qapp, strip):
-    for height in (700, 400, 330, 290):
+    for height in (700, 400, 330, 290, 250):
         _give(qapp, strip, height)
         for button in strip.made[1:]:
             assert button.objectName() == "actionButton"
@@ -103,15 +103,16 @@ def test_every_round_shape_has_its_rule(qapp, strip):
 
 def test_the_captions_go_first_then_the_names_then_it_scrolls(qapp, strip):
     seen = []
-    for shows in (page_bar.FULL, page_bar.NAMES, page_bar.ICONS, page_bar.TIGHT):
+    for shows in (page_bar.FULL, page_bar.NAMES, page_bar.ICONS, page_bar.TIGHT,
+                  page_bar.TINY):
         _give(qapp, strip, strip._height_of(shows))
         seen.append((strip.captions_shown(), strip.icons_only()))
         bar = strip._scroll.verticalScrollBar()
         assert not bar.isVisible(), shows  # it fits whole
         lowest = strip.made[-1]
         assert lowest.mapTo(strip, lowest.rect().bottomLeft()).y() < strip.height()
-    assert seen == [(True, False), (False, False), (False, True), (False, True)]
-    _give(qapp, strip, strip._height_of(page_bar.TIGHT) - 60)
+    assert seen == [(True, False), (False, False), (False, True), (False, True), (False, True)]
+    _give(qapp, strip, strip._height_of(page_bar.TINY) - 60)
     assert strip._scroll.verticalScrollBar().isVisible()
     _give(qapp, strip, 700)
     assert strip.captions_shown() and strip.width() == page_bar.STANDARD_WIDTH

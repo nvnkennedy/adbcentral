@@ -33,7 +33,7 @@ COMPACT_WIDTH = 40
 SIDE = 6  # left and right of a button that shows its name
 
 # What the strip shows, the most first (see PageBar._fitting).
-FULL, NAMES, ICONS, TIGHT = range(4)
+FULL, NAMES, ICONS, TIGHT, TINY = range(5)
 # (a page's height, an action's height, between two pages, between two actions,
 # above and below everything) for each of them
 _SIZES = {
@@ -41,10 +41,11 @@ _SIZES = {
     NAMES: (34, 32, 2, 6, 5),
     ICONS: (32, 30, 2, 5, 6),
     TIGHT: (26, 26, 1, 2, 3),
+    TINY: (22, 22, 1, 2, 2),
 }
 _CAPTION = 24  # a caption's height
 _RULE = 1  # the line between the groups ...
-_AROUND_RULE = {FULL: 6, NAMES: 6, ICONS: 6, TIGHT: 3}  # ... and the room on both sides of it
+_AROUND_RULE = {FULL: 6, NAMES: 6, ICONS: 6, TIGHT: 3, TINY: 2}  # ... and the room on both sides of it
 
 
 def short_name(text: str) -> str:
@@ -302,7 +303,7 @@ class PageBar(QFrame):
         self._apply_width(named)  # (wider, it is judged again once it is)
         if named and (not sized or self.width() >= STANDARD_WIDTH):
             return FULL if room_for(FULL) else NAMES
-        return ICONS if room_for(ICONS) else TIGHT
+        return next((shows for shows in (ICONS, TIGHT) if room_for(shows)), TINY)
 
     def _names_fit(self) -> bool:
         """Whether every name fits a Standard button (a larger font, or the
@@ -366,7 +367,8 @@ class PageBar(QFrame):
         height = page if is_page else action
         if self.icons_only():
             button.setToolButtonStyle(Qt.ToolButtonIconOnly)
-            button.setIconSize(QSize(18, 18))
+            icon = 16 if self._shows == TINY else 18
+            button.setIconSize(QSize(icon, icon))
             width = 32 if is_page else height  # flat and square, or round
         else:
             button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)

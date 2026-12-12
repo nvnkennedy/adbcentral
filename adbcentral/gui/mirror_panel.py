@@ -2835,7 +2835,11 @@ class MirrorPanel(QWidget):
         self.btn_stop.setText("Stop screen")
         # (on one row at 1366 px, beside one column of controls)
         self.btn_zoom.setMinimumWidth(44)
+        for button in (self.btn_zoom_out, self.btn_zoom_in):
+            button.setProperty("flush", "true")
+            button.setMinimumSize(24, 28)
         self._toolbar.setSpacing(4)
+        self._toolbar.setContentsMargins(8, 6, 8, 6)
         self._sync_start_mode()
         self._sync_max_buttons(self.act_max.isChecked())
         self._refresh_buttons()

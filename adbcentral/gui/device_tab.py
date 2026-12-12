@@ -5625,14 +5625,13 @@ class _ControlView(QWidget):
                             self._controls_options(), screen_min=self.screen_card.minimumWidth())
 
                     screen, controls, columns = plan(toolbar)
-                    # Screenshot, Record and Maximize with their names, where
-                    # that costs the controls no column, or none they need to
-                    # show without scrolling
+                    # Screenshot, Record and Maximize with their names, unless
+                    # the controls would have to scroll for it
                     named = self.mirror.toolbar_width(names=True) + frame
                     if screen < named:
                         wider = plan(named)
                         tall = {option[0]: option[3] for option in self._controls_options()}
-                        if wider[0] >= named and (wider[2] == columns
+                        if wider[0] >= named and (tall.get(columns, 0) > height
                                                   or tall.get(wider[2], 0) <= height):
                             screen, controls, columns = wider
                     self.split.setSizes([screen, controls])

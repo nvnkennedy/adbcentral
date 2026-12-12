@@ -1251,6 +1251,7 @@ def stylesheet(name: str = "dark") -> str:
     QToolButton#actionButton[round="16"] {{ border-radius: 16px; }}
     QToolButton#actionButton[round="15"] {{ border-radius: 15px; }}
     QToolButton#actionButton[round="13"] {{ border-radius: 13px; }}
+    QToolButton#actionButton[round="11"] {{ border-radius: 11px; }}
     QToolButton#actionButton:hover, QToolButton#actionButton:focus {{
         background: {c["button_hover"]}; border-color: {c["accent_text"]}; }}
     QToolButton#actionButton:pressed {{ background: {c["sel"]}; color: {c["sel_text"]}; }}
