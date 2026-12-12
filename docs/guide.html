@@ -73,13 +73,13 @@
           switch a USB device with <b>More ▾ → Go wireless (USB → Wi-Fi)</b>.</p></div>
         <div class="mode"><span class="tag cli">CLI</span>
           <div class="code"><pre><code>adbcentral devices
-adbcentral -s 10BE330KG9000AF info
-adbcentral -s 10BE330KG9000AF wireless     # USB -> Wi-Fi adb
+adbcentral -s R5CT30ABCDE info
+adbcentral -s R5CT30ABCDE wireless     # USB -> Wi-Fi adb
 adbcentral discover                         # find wireless-debugging devices
 adbcentral --adb-host lab-pc-01 -s DEVICE info</code></pre></div></div>
         <div class="mode"><span class="tag py">Python</span>
           <div class="code"><pre><code>from adbcentral import ADBHandler, ADBConfig
-dev = ADBHandler(ADBConfig(serial="10BE330KG9000AF"))
+dev = ADBHandler(ADBConfig(serial="R5CT30ABCDE"))
 # remote: ADBConfig(adb_server_host="lab-pc-01", serial="DEVICE")
 dev.connect()</code></pre></div></div>
       </article>

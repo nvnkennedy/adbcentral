@@ -63,7 +63,7 @@
         <div class="code"><pre><code>pip install adbcentral
 adbcentral doctor                                   # are adb and scrcpy available?
 adbcentral devices                                  # what's attached
-adbcentral -s 10BE330KG9000AF info                  # one device by serial
+adbcentral -s R5CT30ABCDE info                  # one device by serial
 adbcentral -s 192.168.1.50:5555 screenshot shot.png # a network device
 adbcentral --adb-host lab-pc-01 -s DEVICE info      # a device on another PC
 adbcentral targets add bench network 192.168.1.50   # save a target once…
@@ -170,7 +170,7 @@ adbcentral self-update --check</code></pre></div>
 adbcentral pair 192.168.1.50:37123 482913
 adbcentral -s SERIAL wireless
 adbcentral discover --connect
-adbcentral targets add lab remote lab-pc-01 10BE330KG9000AF
+adbcentral targets add lab remote lab-pc-01 R5CT30ABCDE
 adbcentral -s @lab screenshot lab.png</code></pre></div>
       </article>
 

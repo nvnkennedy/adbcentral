@@ -301,11 +301,11 @@ def test_session_dialog(qapp):
 
     dlg = SessionDialog()
     dlg.name.setText("My Device")
-    dlg.serial.setEditText("10BE330KG9000AF")
+    dlg.serial.setEditText("R5CT30ABCDE")
     res = dlg.result_session()
     assert res["name"] == "My Device"
     assert res["type"] == "usb"
-    assert res["serial"] == "10BE330KG9000AF"
+    assert res["serial"] == "R5CT30ABCDE"
     dlg.close()
 
 

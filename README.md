@@ -128,7 +128,7 @@ of the tab row finds a saved target as you type, or connects to a host you type.
 
 ```bash
 adbcentral devices                                  # what's attached here
-adbcentral -s 10BE330KG9000AF info                  # a USB serial
+adbcentral -s R5CT30ABCDE info                  # a USB serial
 adbcentral -s 192.168.1.50:5555 info                # a network device
 adbcentral connect 192.168.1.50:5555                # adb connect first if needed
 adbcentral -s SERIAL wireless                       # USB device -> Wi-Fi adb in one step
@@ -143,7 +143,7 @@ adbcentral --adb-host lab-pc-01 -s DEVICE info      # …and drive one of them
 from adbcentral import ADBHandler, ADBConfig
 
 # USB (omit serial if it's the only device)
-dev = ADBHandler(ADBConfig(serial="10BE330KG9000AF"))
+dev = ADBHandler(ADBConfig(serial="R5CT30ABCDE"))
 
 # network device
 dev = ADBHandler(ADBConfig(host="192.168.1.50", port=5555))

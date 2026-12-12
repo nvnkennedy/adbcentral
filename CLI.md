@@ -36,7 +36,7 @@ pip install adbcentral
 adbcentral doctor                                   # are adb and scrcpy available?
 adbcentral tools status                             # which adb / scrcpy run, and are they the newest?
 adbcentral devices                                  # what's attached
-adbcentral -s 10BE330KG9000AF info                  # talk to one device by serial
+adbcentral -s R5CT30ABCDE info                  # talk to one device by serial
 adbcentral -s 192.168.1.50:5555 screenshot shot.png # …or a network device
 adbcentral --adb-host lab-pc-01 -s DEVICE info      # …or a device on another PC
 adbcentral targets add bench network 192.168.1.50   # save a target once…
@@ -541,7 +541,7 @@ Every action takes `--json`: `list` prints the targets, the others
 
 ```bash
 adbcentral targets add bench network 192.168.1.50
-adbcentral targets add lab remote lab-pc-01 10BE330KG9000AF
+adbcentral targets add lab remote lab-pc-01 R5CT30ABCDE
 adbcentral -s @lab screenshot lab.png
 adbcentral targets export targets.json
 ```
