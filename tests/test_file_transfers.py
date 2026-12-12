@@ -170,7 +170,7 @@ def test_pull_sizes_are_measured_on_the_device(qapp, monkeypatch):
     monkeypatch.setattr(fb, "park_thread", lambda t: None)
 
     class Handler:
-        def shell(self, command, timeout=None, safe=None):
+        def shell(self, command, timeout=None, safe=None, **_kw):
             if "@@" not in command:  # the listing the first show would start
                 raise RuntimeError("not needed here")
             return type("R", (), {"stdout": "@@0 F 2048\n@@1 D 10\n"})()
@@ -198,12 +198,12 @@ def test_measuring_pull_sizes_does_not_take_an_adb_slot(qapp, monkeypatch):
     class Gate:
         wrapped = 0
 
-        def wrap(self, fn):
+        def wrap(self, fn, **waiting):
             Gate.wrapped += 1
             return fn
 
     class Handler:
-        def shell(self, command, timeout=None, safe=None):
+        def shell(self, command, timeout=None, safe=None, **_kw):
             if "@@" not in command:
                 raise RuntimeError("not needed here")
             return type("R", (), {"stdout": "@@0 F 5\n"})()

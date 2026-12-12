@@ -73,7 +73,7 @@ def test_file_browser_symlinked_folders_resolve_as_dirs():
     calls = []
 
     class Handler:
-        def shell(self, cmd, timeout=None, safe=None):
+        def shell(self, cmd, timeout=None, safe=None, **_kw):
             calls.append(cmd)
             if cmd.startswith("ls "):
                 return _FakeShellResult(

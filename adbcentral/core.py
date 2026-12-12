@@ -314,13 +314,16 @@ class _TransferWatch:
     LOCAL_EVERY_S = 0.5  # re-measure what a pull has written
     DEVICE_EVERY_S = 2.0  # ask the device what a push has written
 
-    def __init__(self, handler, direction, local, remote, *, window=None, percent=True):
+    def __init__(self, handler, direction, local, remote, *, window=None, percent=True,
+                 cancel=None):
         """*local* is the path on this PC (what a pull writes, what a push
         reads), *remote* the device path as given to adb.  *window* is the
         stall limit: the sizes are looked at several times within it.  Without
         *percent* (nobody shows it) the total is never measured, which spares
-        a pull its device call."""
+        a pull its device call.  *cancel* ends the look at a pushed folder's
+        target, before adb starts, too."""
         self._handler = handler
+        self._cancel = cancel
         self._pull = direction == "pull"
         self._local = local
         self._remote = remote
@@ -376,7 +379,8 @@ class _TransferWatch:
         script = (f"if [ -e {q_remote} ]; then if [ -e {q_inner} ]; then echo @@merge; "
                   f"else echo @@into; fi; else echo @@new; fi")
         try:
-            text = self._handler._run(["shell", script], timeout=15, check=False).text
+            text = self._handler._run(["shell", script], timeout=15, check=False,
+                                      cancel=self._cancel).text
         except ADBError:
             return None, False
         if "@@merge" in text:
@@ -840,9 +844,25 @@ class ADBHandler:
         is passed on (see :meth:`_exec`)."""
         command = " ".join(args) if log_as is None else log_as
         self._emit(logging.DEBUG, f"$ adb {command}")
-        res = self._run(args, timeout=timeout, log_as=log_as, cancel=cancel)
+        try:
+            res = self._run(args, timeout=timeout, log_as=log_as, cancel=cancel)
+        except (ADBTimeoutError, ADBCancelledError) as exc:
+            # ended by us: said too, or the log showed a command with no outcome
+            ended = exc.result
+            took = f" ({ended.duration:.2f}s)" if ended is not None else ""
+            said = " ".join((ended.stderr if ended is not None else "").split())[:240]
+            what = "timed out" if isinstance(exc, ADBTimeoutError) else "cancelled"
+            self._emit(
+                logging.WARNING if what == "timed out" else logging.DEBUG,
+                f"  -> {label}: {what}, exit {TIMEOUT_EXIT_CODE}{took}" + (f": {said}" if said else ""),
+            )
+            raise
         if res.ok:
-            self._emit(logging.DEBUG, f"  -> {label}: ok ({res.duration:.2f}s)")
+            said = " ".join(res.stderr.split())[:240] if isinstance(res.stderr, str) else ""
+            self._emit(
+                logging.DEBUG,
+                f"  -> {label}: ok, exit 0 ({res.duration:.2f}s)" + (f": {said}" if said else ""),
+            )
         else:
             detail = (res.stderr.strip() or res.text or "").splitlines()
             detail = " ".join(detail)[:240] if detail else "no output"
@@ -1752,6 +1772,40 @@ class ADBHandler:
             }
 
         return self._guard("access_status", _do, safe=safe)
+
+    def session_state(self, *, timeout: float = 10.0, cancel=None, safe: Optional[bool] = None):
+        """Which adbd and which boot this device is on, from one shell call.
+
+        Returns a dict: ``root`` (adbd runs as uid 0), ``uid`` (int or None),
+        ``verity`` (``ro.boot.veritymode``: ``enforcing``, ``disabled``, … or
+        ``""``), ``boot_completed`` (``sys.boot_completed`` is 1) and
+        ``boot_id`` (the kernel's, another one after every boot, or ``""``).
+        A changed ``boot_id`` or ``uid`` means that every stream opened
+        before is dead.  *cancel* ends it at once (ADBCancelledError)."""
+
+        def _do():
+            script = (
+                'echo "@@$(id -u)|$(getprop ro.boot.veritymode)|$(getprop sys.boot_completed)'
+                '|$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"'
+            )
+            res = self._logged_run("device state", ["shell", script], timeout=timeout,
+                                   cancel=cancel)
+            line = next(
+                (ln[2:] for ln in reversed(res.text.splitlines()) if ln.startswith("@@")), None
+            )
+            if not res.ok or line is None:
+                raise self._command_error("shell id -u; getprop", res)
+            uid, verity, booted, boot_id = (
+                part.strip() for part in (line.split("|") + [""] * 4)[:4])
+            return {
+                "root": uid == "0",
+                "uid": int(uid) if uid.isdigit() else None,
+                "verity": verity.lower(),
+                "boot_completed": booted == "1",
+                "boot_id": boot_id,
+            }
+
+        return self._guard("session_state", _do, safe=safe)
 
     # The link dropped under the command: adbd was restarting, not refusing.
     _ADBD_RESTARTING = (
@@ -5240,6 +5294,15 @@ class ADBHandler:
     # failed. adb's summary ("1 file pushed, 0 skipped.") comes after them.
     _ADB_ERROR_RE = re.compile(r"(?:\S+: )?error:")
     _TRANSFER_ERRORS_KEPT = 5
+    # A copy that moved nothing for this long has its device looked up in the
+    # adb server's list (which asks the device nothing), and again every
+    # _GONE_EVERY_S; not listed, or offline, _GONE_LOOKS times in a row, its
+    # stream is dead and the copy ends.  One that moves, however slowly, is
+    # never looked at; one that stalls on a device that is there has the
+    # whole transfer_timeout.
+    _GONE_AFTER_S = 20.0
+    _GONE_EVERY_S = 5.0
+    _GONE_LOOKS = 3
 
     # Terminate an adb child promptly, escalating to kill only when necessary
     # (see _stop_child: every engine child stops through it).
@@ -5353,7 +5416,7 @@ class ADBHandler:
         eff_timeout = timeout if timeout is not None else self.config.transfer_timeout
         fresh = direction == "pull" and not os.path.lexists(measure)
         watch = _TransferWatch(self, direction, measure, remote, window=eff_timeout,
-                               percent=on_progress is not None)
+                               percent=on_progress is not None, cancel=cancel)
         cmd = self._base(target=True) + args
         self._emit(logging.DEBUG, f"$ adb {' '.join(args)}")
         self._emit(logging.INFO, f"{direction} {a} -> {b}")
@@ -5400,6 +5463,8 @@ class ADBHandler:
                 " ".join(args), TIMEOUT_EXIT_CODE, tail, "\n".join(errors),
                 time.monotonic() - start, device=self._serial or "", **ended,
             )
+            self._emit(logging.DEBUG, f"  -> {direction}: {what}, exit {TIMEOUT_EXIT_CODE} "
+                                      f"({result.duration:.2f}s)")
             return error(message, result=result)
 
         reader = None
@@ -5408,6 +5473,7 @@ class ADBHandler:
         # bytes, on a fast machine)
         last = 0
         moved = start
+        looked_at, gone = start, 0  # (see _GONE_AFTER_S)
         tail, errors = "", []
         stream_closed = False
         try:
@@ -5423,6 +5489,21 @@ class ADBHandler:
                     raise _give_up(ADBTimeoutError,
                                    f"timed out: nothing was copied for {eff_timeout:g} s",
                                    timed_out=True)
+                now = time.monotonic()
+                if now - moved < self._GONE_AFTER_S:
+                    gone = 0
+                elif now - looked_at >= self._GONE_EVERY_S:
+                    try:
+                        state = self._listed_state(cancel=cancel)
+                    except ADBCancelledError:
+                        continue  # (ended at the top of the loop, as any cancel)
+                    looked_at = time.monotonic()
+                    gone = gone + 1 if state in (None, "offline") else 0
+                    if gone >= self._GONE_LOOKS:
+                        raise _give_up(ADBTimeoutError,
+                                       f"ended: the device is {state or 'not connected'} and "
+                                       f"nothing was copied for {looked_at - moved:.0f} s",
+                                       timed_out=True)
                 try:
                     line = lines.get(timeout=0.2)
                 except queue.Empty:
@@ -5466,7 +5547,10 @@ class ADBHandler:
                 pass
         if rc != 0:
             reason = "; ".join(errors) or tail or "(no output)"
+            self._emit(logging.DEBUG, f"  -> {direction}: exit {rc} "
+                                      f"({time.monotonic() - start:.2f}s): {reason[:240]}")
             raise ADBTransferError(f"adb {direction} failed (exit {rc}): {reason}")
+        self._emit(logging.DEBUG, f"  -> {direction}: ok, exit 0 ({time.monotonic() - start:.2f}s)")
         if on_progress:
             try:
                 on_progress(100)

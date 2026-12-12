@@ -13,8 +13,10 @@ import os
 import posixpath
 import re
 import shlex
+import time
 from typing import List, Optional, Tuple
 
+from .exceptions import ADBCancelledError, ADBTimeoutError
 from .results import human_bytes as _human_size, strip_ansi
 
 
@@ -626,12 +628,39 @@ def _lists(handler, path: str) -> bool:
         return False
 
 
-def _list_remote_dir(handler, path: str):
+class _BoundCalls:
+    """A handler's ``shell`` with one *cancel* (a ``threading.Event``) for all
+    of its calls and one time *limit* (seconds, None: each call's own) for
+    all of them together.  The limit starts with the first call."""
+
+    def __init__(self, handler, cancel=None, limit: Optional[float] = None):
+        self._handler, self._cancel, self._limit = handler, cancel, limit
+        self._deadline = None
+
+    def shell(self, command, *, timeout=None, safe=None):
+        if self._cancel is not None and self._cancel.is_set():
+            raise ADBCancelledError("adb shell was cancelled")
+        if self._limit is not None:
+            if self._deadline is None:
+                self._deadline = time.monotonic() + self._limit
+            left = self._deadline - time.monotonic()
+            if left <= 0:
+                raise ADBTimeoutError(f"adb commands timed out after {self._limit:g}s")
+            timeout = left if timeout is None else min(timeout, left)
+        return self._handler.shell(command, timeout=timeout, cancel=self._cancel, safe=safe)
+
+
+def _list_remote_dir(handler, path: str, *, cancel=None, limit: Optional[float] = None):
     """Worker: list a device folder and resolve which symlinks are folders.
 
     Returns ``(rows, error)``; *error* is '' when everything succeeded.  *rows*
     is a :class:`_Listing`; its ``uncertain`` names must not be acted on.
+    *cancel* ends it at once (ADBCancelledError); *limit* bounds all of its
+    adb calls together (ADBTimeoutError when the folder itself did not list
+    in time; links left unresolved are reported in *error*).
     """
+    if cancel is not None or limit is not None:
+        handler = _BoundCalls(handler, cancel, limit)
     res = handler.shell(_ls_cmd(path), timeout=30, safe=False)
     rows, uncertain, clean = _parse_ls_listing(res.stdout)
     error = "" if res.ok else _result_error(res)

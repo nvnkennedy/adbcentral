@@ -580,9 +580,9 @@ def test_file_browser_and_apps_take_device_slots_but_local_listing_does_not(qapp
     wrapped = []
 
     class Gate(_AdbGate):
-        def wrap(self, fn):
+        def wrap(self, fn, **waiting):
             wrapped.append(fn)
-            return super().wrap(fn)
+            return super().wrap(fn, **waiting)
 
     gate = Gate(2)
     device = _Device()

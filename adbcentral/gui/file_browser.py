@@ -34,7 +34,7 @@ from typing import List, Optional, Tuple
 from PySide6.QtCore import (QEvent, QItemSelection, QItemSelectionModel, QMimeData, QObject,
                             QPersistentModelIndex, QPoint, QRect, QSize, QThread, QTimer, QUrl,
                             Qt, Signal)
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit,
+from PySide6.QtWidgets import (QWidget, QBoxLayout, QFrame, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit,
                                QTableWidget, QTableWidgetItem, QHeaderView, QInputDialog,
                                QMessageBox, QLabel, QLayout, QProgressBar, QSplitter, QMenu,
                                QComboBox, QAbstractItemView, QApplication, QDialog,
@@ -52,11 +52,11 @@ from .qtutil import (
 from .transfer_log import (CANCELLED, DONE, FAILED, TransferLog, _strip_merge, measure_local,
                            measure_remote, transfer_name)
 from .transfer_panel import TransferPanel
-from ..exceptions import ADBError
+from ..exceptions import ADBError, device_problem
 from ..remotefs import (  # device file helpers, shared with the engine and CLI
     # _ls_cmd/_rm_cmd/_parse_ls_listing are re-exported: the tests reach them
     # as file_browser.<name>, so they are not dead.
-    _chunks, _copy_decision, _copy_into_cmd, _human_size, _list_remote_dir,  # noqa: F401
+    _BoundCalls, _chunks, _copy_decision, _copy_into_cmd, _human_size, _list_remote_dir,  # noqa: F401
     _ls_cmd, _mkdir_cmd, _normalize_remote_path, _output_lines,  # noqa: F401
     _parse_ls_line, _parse_ls_listing, _parse_stamp, _probe_remote,  # noqa: F401
     _regular_file_cmd, _rename_check_cmd, _rename_cmd, _result_error, _rm_cmd,  # noqa: F401
@@ -694,6 +694,86 @@ class _PaneCount(QLabel):
         if selection != text and metrics.horizontalAdvance(selection) <= width:
             return selection
         return metrics.elidedText(text, Qt.ElideRight, width)
+
+
+class _PaneNotice(QFrame):
+    """What keeps the device pane from showing its folder, in a card at the
+    foot of its list: the text and what can be done about it (Retry,
+    Reconnect, Cancel).  It lies over the list, which is empty then, so the
+    two panes stay level; over a list with rows it has Close.  Hidden while
+    there is nothing to say."""
+
+    MARGIN = 6  # between the card and the list's edges
+
+    MAX_TEXT = 160  # characters shown of an error; the tooltip has it all
+    BESIDE = 40  # a text this short has the buttons beside it, else under it
+
+    def __init__(self, table):
+        super().__init__(table)
+        self.setObjectName("card")
+        self._table = table
+        table.viewport().installEventFilter(self)
+        self._rows = QBoxLayout(QBoxLayout.LeftToRight, self)
+        self._rows.setContentsMargins(8, 6, 8, 6)
+        self._rows.setSpacing(4)
+        self.text = QLabel()
+        self.text.setTextFormat(Qt.PlainText)
+        self.text.setWordWrap(True)
+        self.text.setMinimumWidth(60)
+        self._rows.addWidget(self.text, 1)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self._rows.addLayout(row)
+        self.retry, self.reconnect, self.cancel, self.close_ = (
+            self._button(name, glyph, tone, tip) for name, glyph, tone, tip in (
+                ("Retry", "refresh", "green", "List the folder again"),
+                ("Reconnect", "plug", "blue", "Connect to the device again"),
+                ("Cancel", "x", "red", "Stop listing this folder"),
+                ("Close", "x", "dim", "Hide this message")))
+        self.close_.clicked.connect(self.hide)
+        for button in (self.retry, self.reconnect, self.cancel, self.close_):
+            row.addWidget(button, 0, Qt.AlignVCenter)
+        row.addStretch(1)
+        self.hide()
+
+    @staticmethod
+    def _button(text, glyph, tone, tip) -> QPushButton:
+        button = QPushButton(text)
+        button.setObjectName("paneOp")
+        button.setIcon(icon(glyph, tone))
+        button.setToolTip(tip)
+        button.setFocusPolicy(Qt.TabFocus)  # a click keeps the pane's focus
+        return button
+
+    def say(self, text: str, *, retry=False, reconnect=False, cancel=False,
+            close=False) -> None:
+        text = " ".join(str(text).split())
+        short = text if len(text) <= self.MAX_TEXT else text[:self.MAX_TEXT - 1] + "…"
+        # (a long path may break after any of its folders: U+200B)
+        self.text.setText(short.replace("/", "/\u200b"))
+        self.text.setToolTip(text)
+        self._rows.setDirection(QBoxLayout.LeftToRight if len(short) <= self.BESIDE
+                                else QBoxLayout.TopToBottom)
+        for button, shown in ((self.retry, retry), (self.reconnect, reconnect),
+                              (self.cancel, cancel), (self.close_, close)):
+            button.setVisible(shown)
+        self.show()
+        self.raise_()
+        self._place()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Resize and not self.isHidden():
+            self._place()
+        return False
+
+    def _place(self) -> None:
+        """Along the foot of the list, as tall as its lines."""
+        room = self._table.viewport().geometry().adjusted(
+            self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        self._rows.activate()
+        height = self._rows.totalHeightForWidth(room.width()) if self._rows.hasHeightForWidth() \
+            else self._rows.totalSizeHint().height()
+        self.setGeometry(room.x(), room.bottom() + 1 - height, room.width(), height)
 
 
 class _PaneRow(QLayout):
@@ -1965,6 +2045,9 @@ def _safe_local_name(name: str, windows: Optional[bool] = None) -> str:
     return safe or "_"
 
 
+# a listing's "ls: /mnt/usb/: No such file or directory"
+_GONE_RE = re.compile(r"no such file or directory|not a directory", re.I)
+
 # How the engine ends a transfer it stopped on request, with a note of what the
 # copy left behind (``ADBHandler._leftover_note``) when it left something.
 _CANCELLED_RE = re.compile(r"\badb (?:push|pull) cancelled(?:; (.+))?$", re.S)
@@ -2249,13 +2332,18 @@ class _TransferThread(QThread):
             if os.path.basename(str(a).rstrip("/\\")) == ".":
                 return a  # already the merge form
             if self.direction == "push":
-                if os.path.isdir(a) and _probe_remote(self.handler, [b])[b][0] == "d":
+                if os.path.isdir(a) and self._is_device_folder(b):
                     return os.path.join(a, ".")
-            elif os.path.isdir(b) and _probe_remote(self.handler, [a])[a][0] == "d":
+            elif os.path.isdir(b) and self._is_device_folder(a):
                 return a.rstrip("/") + "/."
         except Exception:
             pass
         return a
+
+    def _is_device_folder(self, path) -> bool:
+        # (within 15 s and Cancel's reach: this runs before adb push or pull)
+        calls = _BoundCalls(self.handler, self.cancel_event, 15)
+        return _probe_remote(calls, [path])[path][0] == "d"
 
     def run(self):
         try:
@@ -2293,6 +2381,20 @@ class FileBrowser(QWidget):
     write_access_needed = Signal(object)
     # (device folder, PC folder): open another Files tab there (Ctrl+Shift+T)
     new_tab_requested = Signal(str, str)
+    # The device pane listed a folder; Retry or Reconnect pressed in it while
+    # the device is away (see files_recovery.DeviceRecovery).
+    listed = Signal()
+    retry_requested = Signal()
+    reconnect_requested = Signal()
+
+    # How long a device folder may take to list, all of its adb calls together
+    LIST_LIMIT_S = 15.0
+    # A listing that takes longer than this offers Cancel
+    LIST_SLOW_MS = 1500
+    # Storage can be late after a boot: a folder that does not list right
+    # after one is asked for again, this many times, this far apart.
+    RELIST_TIMES = 4
+    RELIST_MS = 2000
 
     COLUMNS = ["Name", "Size", "Type", "Date Modified", "Permissions", "Owner"]
     # the lists' rows (26 px before 1.0.x): about 28 rows at 1366 x 768
@@ -2341,6 +2443,25 @@ class FileBrowser(QWidget):
         self._remote_loading_path = None  # device folder whose listing is on its way
         self._remote_shown = None         # device folder the table last listed successfully
         self._remote_failed = False       # the current device folder could not be listed
+        self._ls_cancel = None            # ends the running device listing
+        # Why the device is asked for nothing ("Waiting for device boot…"), or
+        # "": set while it is away (device_lost), no listing starts and no
+        # queued transfer runs until device_ready or device_failed.
+        self._hold = ""
+        self._relists = 0                 # tries left for a folder after a boot
+        # What is said once the folder shown instead of another one has listed:
+        # (text, that folder, the folder asked for), or (); then Retry opens
+        # the folder asked for.
+        self._listing_note = ()
+        self._retry_path = ""
+        self._device_calls = threading.Event()  # ends the plans of pushes and pulls
+        self._relist_timer = QTimer(self)
+        self._relist_timer.setSingleShot(True)
+        self._relist_timer.timeout.connect(self._relist)
+        self._slow_timer = QTimer(self)
+        self._slow_timer.setSingleShot(True)
+        self._slow_timer.timeout.connect(self._on_slow_listing)
+        self._interrupted = None          # (transfer, why) ended by a device restart
         self._cancelled_transfer = None
         self._refused_transfers = []  # (src, dst, direction, error) the device refused
         # Selection changes arrive in bursts (a rectangle drag, an autoscroll
@@ -2491,7 +2612,14 @@ class FileBrowser(QWidget):
         self._hint_button.setFocusPolicy(Qt.TabFocus)
 
         rtop.add(self.btn_device_folders, 0, "icon")
+        # root and verity, as a shield: its tooltip says both
+        self.device_state = QToolButton()
+        self.device_state.setObjectName("iconButton")
+        self.device_state.setFocusPolicy(Qt.NoFocus)
+        self.device_state.setFixedSize(self.ICON_BUTTON, self.ICON_BUTTON)
+        self.device_state.hide()  # shown once the device has said (set_device_state)
         rtop.add(rtitle, 0)
+        rtop.add(self.device_state, 0, "icon")
         rtop.add(self.remote_status, 0, "count")
         rtop.add(self.remote_path, 1, "path")
         rtop.add(self._icon_button(rup), 1, "icon")
@@ -2509,7 +2637,6 @@ class FileBrowser(QWidget):
         rtop.add(self._icon_button(self.btn_new_tab), 2, "extra")
         rtop.add(self._icon_button(self._hint_button), 2, "extra")
         right_lay.addWidget(rhead)
-
         self.remote_table = self._create_table(is_remote=True)
         icons_in = file_icons().changed
         if icons_in is not None:  # Windows: icons come in after their rows
@@ -2521,6 +2648,10 @@ class FileBrowser(QWidget):
         self.remote_table.customContextMenuRequested.connect(self._context_remote)
         self.remote_table.dropped.connect(self._on_remote_dropped)
         right_lay.addWidget(self.remote_table, 1)
+        self.remote_notice = _PaneNotice(self.remote_table)
+        self.remote_notice.retry.clicked.connect(self._retry_remote)
+        self.remote_notice.reconnect.clicked.connect(self.reconnect_requested)
+        self.remote_notice.cancel.clicked.connect(self.cancel_listing)
 
         split.addWidget(left_w)
         split.addWidget(center_w)
@@ -2793,11 +2924,12 @@ class FileBrowser(QWidget):
             fn(*args)
         return call
 
-    def _job(self, fn, on_done=None, on_fail=None, *, device=False):
+    def _job(self, fn, on_done=None, on_fail=None, *, device=False, **waiting):
         """*device=True*: *fn* runs adb, so it waits for an adb slot (``adb_gate``);
-        PC-side listings never queue behind a slow device."""
+        PC-side listings never queue behind a slow device.  *waiting*: how it
+        waits for the slot (see ``_AdbGate.wrap``)."""
         if device and self._adb_gate is not None:
-            fn = self._adb_gate.wrap(fn)
+            fn = self._adb_gate.wrap(fn, **waiting)
         return run_job(self._jobs, fn, self._guarded(on_done), self._guarded(on_fail))
 
     def _local_job(self, label: str, fn, error_title: str = ""):
@@ -3038,30 +3170,194 @@ class FileBrowser(QWidget):
         if self._closing:
             return
         self._loaded_remote = True
+        self._relist_timer.stop()
         self._remote_loading_path = self.remote_cwd
         self.remote_path.setText(self.remote_cwd)
         self.remote_table.base_dir = self.remote_cwd
+        if self._hold:  # listed when the device is back (device_ready)
+            self._show_hold()
+            return
+        if self._listing_note and self._listing_note[1] != self.remote_cwd:
+            self._listing_note = ()
+        self._retry_path = ""
+        self.remote_notice.hide()
         self._set_loading(self.remote_table)
         if thread_running(self._ls):
             # Coalesce rapid navigation/F5 requests into one refresh for the
-            # newest directory instead of piling up stale ADB ls calls.
+            # newest directory instead of piling up stale ADB ls calls.  A
+            # listing of another folder is of no use any more: it is ended.
             self._remote_refresh_pending = True
+            if self._ls_path != self.remote_cwd:
+                self._ls_cancel.set()
             return
         self._remote_refresh_pending = False
         self._remote_gen += 1
         gen = self._remote_gen
-        path = self.remote_cwd
+        path = self._ls_path = self.remote_cwd
         handler = self.handler
-        self._ls = self._job(lambda: _list_remote_dir(handler, path),
-                             lambda result: self._on_remote_listed(gen, path, result),
-                             lambda msg: self._on_remote_list_failed(gen, path, msg),
-                             device=True)
+        cancel, limit = threading.Event(), self.LIST_LIMIT_S
+        self._ls_cancel = cancel
+        self._slow_timer.start(self.LIST_SLOW_MS)
+        # (the slots may be held by calls to a device that stopped answering:
+        # the folder on screen waits for one only so long)
+        self._ls = self._job(
+            lambda: _list_remote_dir(handler, path, cancel=cancel, limit=limit),
+            lambda result: self._on_remote_listed(gen, path, result),
+            lambda msg: self._on_remote_list_failed(gen, path, msg),
+            device=True, cancel=cancel, patience=limit / 3)
+
+    def _drop_listing(self) -> None:
+        """End the running listing, if any: its adb ends at once, its slot is
+        free again and its answer counts no more."""
+        self._slow_timer.stop()
+        self._relist_timer.stop()
+        self._remote_refresh_pending = False
+        self._remote_loading_path = None
+        if self._ls_cancel is not None:
+            self._ls_cancel.set()
+        self._remote_gen += 1
+        self._ls = None
+
+    def _on_slow_listing(self) -> None:
+        if not self._closing and not self._hold and self._remote_loading_path is not None:
+            self.remote_notice.say(f"Listing {self._remote_loading_path}…", cancel=True)
+
+    def cancel_listing(self) -> None:
+        """Cancel in the pane: stop the listing that runs."""
+        if self._closing or self._hold or self._remote_loading_path is None:
+            return
+        path = self._remote_loading_path
+        self._drop_listing()
+        self._relists = 0
+        self.trace.emit(f"[CANCELLED] ls {path}")
+        self._show_listing_failed(f"Listing {path} was cancelled.", reconnect=False)
+
+    def _show_listing_failed(self, text: str, *, reconnect: bool = True) -> None:
+        """No listing: the reason and the way on stand in the pane itself."""
+        self._remote_failed = True
+        self.remote_table.base_dir = self.remote_cwd
+        self._populate(self.remote_table, [], parent_row=True)
+        self.remote_table.empty_text = "This folder could not be listed"
+        self._say_failed(text, reconnect=reconnect)
+
+    def _say_failed(self, text: str, *, reconnect: bool = True) -> None:
+        self.remote_notice.say(
+            text, retry=True,
+            reconnect=reconnect and receiver_count(self, self.reconnect_requested) > 0)
+
+    def _retry_remote(self) -> None:
+        if self._hold:
+            self.retry_requested.emit()
+            return
+        if self._retry_path:
+            self.remote_cwd = self._retry_path
+        self.refresh_remote()
+
+    # ---- the device went away and came back (files_recovery.DeviceRecovery) ----
+    def _show_hold(self) -> None:
+        self.remote_table.setRowCount(0)
+        self.remote_table.empty_text = ""
+        self._update_pane_status(self.remote_table)
+        self.remote_notice.say(
+            self._hold, retry=True,
+            reconnect=receiver_count(self, self.reconnect_requested) > 0)
+
+    def device_lost(self, text: str) -> None:
+        """The device is away or still booting: nothing is asked of it until
+        it is ready.  What was listed is dropped (it may have changed); the
+        folder stays the pane's.  A running transfer is left to adb, which
+        ends it with the connection; what is still queued waits."""
+        if self._closing:
+            return
+        self._hold = text
+        self._drop_listing()
+        self._device_calls.set()
+        self._device_calls = threading.Event()
+        self._remote_shown, self._listing_note = None, ()
+        self._relists = 0
+        if self._loaded_remote:
+            self._remote_loading_path = self.remote_cwd
+            self._show_hold()
+        if self._transfer is None and self._queue:
+            self._process_queue()
+
+    def device_ready(self, since: float = 0.0, *, relist: bool = True) -> None:
+        """The device answers: list the same folder again and go on with the
+        queue.  *since* (``time.monotonic()``): it restarted, so a transfer
+        started before that moment hangs on a dead stream and is ended, and
+        (*relist*) a folder that does not list yet is asked for again."""
+        if self._closing:
+            return
+        self._hold = ""
+        self._drop_listing()
+        transfer = self._transfer
+        if since and transfer is not None and getattr(transfer, "_started", 0.0) < since:
+            self._interrupt_transfer("the device restarted during the transfer")
+        if self._loaded_remote:
+            self._remote_shown = None
+            self._relists = self.RELIST_TIMES if since and relist else 0
+            self.refresh_remote()
+        if self._transfer is None and self._queue:
+            self._process_queue()
+
+    def device_failed(self, text: str) -> None:
+        """The wait for the device ran out: say so, with Retry.  Transfers
+        that waited for it end as failed (Retry in the transfer details)."""
+        if self._closing:
+            return
+        self._hold = ""
+        self._drop_listing()
+        self._interrupt_transfer(text)
+        waiting, self._queue = self._queue, []
+        for job in waiting:
+            after = self._after_pull.pop(tuple(job), None)
+            if after is not None:
+                after[1](None)
+            self.transfers.finish(self._take_transfer_id(job), FAILED, error=text)
+        if waiting:
+            self.log.emit(f"[ERROR] {len(waiting)} queued transfer(s) did not run: {text}")
+            if self._transfer is None:
+                self._process_queue()
+        if self._loaded_remote:
+            self._drop_listing()  # (the emptied queue lists the folder again)
+            self._show_listing_failed(text)
+
+    def _interrupt_transfer(self, why: str) -> None:
+        """End the running transfer as failed, with *why* (it can be retried)."""
+        transfer = self._transfer
+        if transfer is None or self._cancelled_transfer is transfer:
+            return
+        self._interrupted = (transfer, why)
+        try:
+            transfer.stop()
+        except RuntimeError:
+            pass
+
+    def set_device_state(self, info: dict) -> None:
+        """Show whether adbd runs as root and dm-verity is on (a shield in the
+        pane's header: green while the device is as shipped, amber once
+        either is changed)."""
+        if self._closing or info.get("uid") is None:
+            self.device_state.hide()
+            return
+        root, verity = bool(info.get("root")), info.get("verity") or ""
+        verity_text = {"": "", "enforcing": "verity enabled"}.get(verity, f"verity {verity}")
+        lines = ["adbd runs as root" if root else "adbd does not run as root (shell user)",
+                 f"{verity_text} (ro.boot.veritymode: {verity})" if verity
+                 else "verity: the device does not say"]
+        self.device_state.setIcon(
+            icon("shield", "amber" if root or verity == "disabled" else "green"))
+        self.device_state.setToolTip("\n".join(lines))
+        self.device_state.setAccessibleName(
+            ", ".join(part for part in ("root" if root else "not root", verity_text) if part))
+        self.device_state.show()
 
     def _restart_pending_remote(self, gen: int) -> bool:
         """True when this result must be dropped (stale, or superseded by a pending refresh)."""
         if gen != self._remote_gen:
             return True
         self._ls = None
+        self._slow_timer.stop()
         if self._remote_refresh_pending:
             self._remote_refresh_pending = False
             self.refresh_remote()
@@ -3080,8 +3376,15 @@ class FileBrowser(QWidget):
         self._remote_loading_path = None
         self._remote_shown = path
         self._remote_failed = False
+        self._relists = 0
+        if self._listing_note:
+            self.remote_notice.say(self._listing_note[0], retry=True, close=True)
+            self._retry_path, self._listing_note = self._listing_note[2], ()
+        else:
+            self.remote_notice.hide()
         self.remote_table.base_dir = path
         self._populate(self.remote_table, rows, parent_row=True)
+        self.listed.emit()
         unsafe = sorted(self.remote_table.unsafe_names)
         if unsafe:
             preview = ", ".join(repr(n) for n in unsafe[:4]) + ("…" if len(unsafe) > 4 else "")
@@ -3094,20 +3397,53 @@ class FileBrowser(QWidget):
         self._remote_listing_failed(path, msg)
 
     def _remote_listing_failed(self, path: str, msg: str):
-        """Stay in the last folder that listed: a mistyped path never becomes the cwd."""
-        self.log.emit(f"[ERROR] ls {path}: {msg}")
+        """Stay in the last folder that listed: a mistyped path never becomes
+        the cwd.  The reason stands in the pane, with Retry."""
+        timed_out = msg.startswith("ADBTimeoutError")
+        reason = (f"The device did not answer within {self.LIST_LIMIT_S:g} s." if timed_out
+                  else re.sub(r"^\w*(?:Error|Exception): ", "", msg.strip()))
+        if self._relists > 0:
+            # right after a boot: its storage may still be on its way
+            self._relists = min(self._relists, 2) - 1 if timed_out else self._relists - 1
+            self.trace.emit(f"[WARNING] ls {path}: {msg} (trying again)")
+            if self._relists > 0:
+                self._relist_timer.start(self.RELIST_MS)
+                return
+            parent = self._folder_instead(path) if _GONE_RE.search(msg) else ""
+            if parent:
+                self.log.emit(f"[WARNING] {path} is not on the device any more")
+                self._relists = 1 if parent != "/" else 0
+                self.remote_cwd = parent
+                self._listing_note = (f"{path} is not on the device any more.", parent, path)
+                self.refresh_remote()
+                return
         self._remote_loading_path = None
+        text = f"{path}: {reason}"
+        # the pane says it: the log panel keeps adb's own words
+        self.log.emit(f"[ERROR] ls {path}: {msg}")
         shown = self._remote_shown
-        if shown is not None and shown != path:
+        if shown is not None and shown != path and not timed_out and not device_problem(msg):
             self.remote_cwd = shown
+            self._listing_note = (text, shown, path)
             self.refresh_remote()
             self._offer_write_access(path, msg, "opening the folder",
                                      lambda: self._jump_remote(path))
             return
-        self._remote_failed = True
-        self.remote_table.base_dir = self.remote_cwd
-        self._populate(self.remote_table, [], parent_row=True)
-        self.remote_table.empty_text = "This folder could not be listed"
+        self._listing_note = ()
+        self._show_listing_failed(text)
+
+    @staticmethod
+    def _folder_instead(path: str) -> str:
+        """Where the pane goes when *path* is gone after a restart: its parent,
+        /sdcard rather than the top, and the top itself last ("": nowhere)."""
+        if path == "/":
+            return ""
+        parent = posixpath.dirname(path.rstrip("/")) or "/"
+        return "/sdcard" if parent == "/" and path != "/sdcard" else parent
+
+    def _relist(self) -> None:
+        if not self._closing and not self._hold:
+            self.refresh_remote()
 
     def _on_remote_double_click(self, row: int, _col: int):
         it = self.remote_table.item(row, 0)
@@ -3332,26 +3668,39 @@ class FileBrowser(QWidget):
         sources = [s for s in sources if s]
         if self._closing or not sources:
             return
-        handler = self.handler
+        handler, stopped = self._plan_calls()
         cancels = self._cancels
         self._job(lambda: _plan_push(handler, sources, dst_dir),
                   lambda plan: self._apply_transfer_plan(
                       "Push", "Pushing", dst_dir, plan[0], plan[1], plan[2], (), "on the device",
                       cancels),
-                  lambda msg: self._report_errors("Push", [msg]), device=True)
+                  lambda msg: self._plan_failed("Push", msg, stopped), device=True)
+
+    def _plan_calls(self):
+        """``(handler, stopped)`` for planning a push or pull: its calls end
+        when the device goes away, and *stopped* is set then."""
+        stopped = self._device_calls
+        return (None if self.handler is None else _BoundCalls(self.handler, stopped)), stopped
+
+    def _plan_failed(self, title: str, msg: str, stopped) -> None:
+        if stopped.is_set():
+            self.log.emit(f"[WARNING] {title} was not started: the device went away. "
+                          "Try again when its folder is listed.")
+        else:
+            self._report_errors(title, [msg])
 
     def _start_pull(self, sources, dst_dir: str):
         """Resolve links and check the local side on a worker, ask, then queue."""
         sources = [s for s in sources if s]
         if self._closing or not sources:
             return
-        handler = self.handler
+        handler, stopped = self._plan_calls()
         cancels = self._cancels
         self._job(lambda: _plan_pull(handler, sources, dst_dir),
                   lambda plan: self._apply_transfer_plan(
                       "Pull", "Pulling", dst_dir, plan[0], plan[1], plan[2], plan[3], "on the PC",
                       cancels),
-                  lambda msg: self._report_errors("Pull", [msg]), device=True)
+                  lambda msg: self._plan_failed("Pull", msg, stopped), device=True)
 
     def _apply_transfer_plan(self, title, verb, dst_dir, jobs, collisions, errors, notes, where,
                              cancels=None):
@@ -3454,6 +3803,15 @@ class FileBrowser(QWidget):
     def _process_queue(self):
         if self._closing or self._transfer is not None:
             return
+        if self._queue and self._hold:
+            # device_ready goes on with it, device_failed ends it
+            self.bar.setFormat(f"{len(self._queue)} waiting for the device")
+            self.bar.setValue(0)
+            self.bar.setVisible(True)
+            self.btn_cancel_transfer.setEnabled(True)
+            self.btn_cancel_transfer.setVisible(True)
+            self.transfer_panel.refresh()
+            return
         if not self._queue:
             self.bar.setVisible(False)
             self.btn_cancel_transfer.setVisible(False)
@@ -3496,6 +3854,7 @@ class FileBrowser(QWidget):
         self._transfer = t
         t._transfer_id = self._take_transfer_id((src, dst, direction))
         t._job = (src, dst, direction)  # as queued (the thread may rewrite its source)
+        t._started = time.monotonic()  # (see device_ready)
         self.transfers.start(t._transfer_id)
         t.progress.connect(self.bar.setValue)
         t.progress.connect(lambda pct, t=t: self._on_transfer_progress(t, pct))
@@ -3569,6 +3928,10 @@ class FileBrowser(QWidget):
                 after[1](None)
             return
         item_id = getattr(t, "_transfer_id", None)
+        interrupted, self._interrupted = self._interrupted, None
+        if interrupted is not None and interrupted[0] is t and not ok:
+            left = _cancel_leftover(message)
+            message = interrupted[1] + (f" - {left}" if left else "")
         cancelled = self._cancelled_transfer is t
         if cancelled:
             self._cancelled_transfer = None
@@ -3625,6 +3988,7 @@ class FileBrowser(QWidget):
         if t is None:
             if dropped:
                 self.log.emit(f"[OK] Cleared {dropped} queued transfer(s).")
+                self._process_queue()  # (they waited for the device: the bar goes)
             return
         self._cancelled_transfer = t
         try:
@@ -4643,7 +5007,8 @@ class FileBrowser(QWidget):
         self._queue.clear()
         self._pending_ids.clear()
         self.transfer_panel.close_panel()
-        self._remote_refresh_pending = False
+        self._drop_listing()  # (its adb too, not only its answer)
+        self._device_calls.set()
         transfer, self._transfer = self._transfer, None
         if transfer is not None:
             try:
