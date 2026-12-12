@@ -37,9 +37,11 @@ All notable changes are recorded here. Versions follow
 - The same program learns which screens run (`screens` in `GET /v1/info`, the events
   `screen_started` and `screen_ended` with process id and window) and why ADB Central closes
   (`reason` in the `closing` event).
+- It also learns what would be lost if ADB Central ended at that moment: `busy` in `GET /v1/info`
+  and as an event lists recordings, transfers, installs and saves.
 - **`--hosting owned`**: ADB Central's window lies over the program's area as a window of its
-  own instead of inside it, so a hang in ADB Central or scrcpy does not freeze that program.
-  `child` stays the default. EMBEDDING.md has the differences and limits.
+  own instead of inside it. `child` stays the default. EMBEDDING.md has the differences and
+  limits.
 - **Ctrl+0** in a terminal or the Logcat page goes back to the default text size.
 - Help › About names the developer, with links to PyPI and LinkedIn.
 
@@ -64,6 +66,10 @@ All notable changes are recorded here. Versions follow
 ### Fixed
 
 - Ctrl+N did nothing: two menus had the key.
+- **A hang froze the windows around it**: minimising, restoring or raising a program that holds
+  ADB Central waited for a hung ADB Central or scrcpy, and ADB Central's own window waited for a
+  hung scrcpy. With a 4 s hang it was 3 s and is 0.03 s. EMBEDDING.md names the cases
+  that still wait and the switches.
 - **ADB Central's window could vanish without a message**: Python's garbage collector ran on
   worker threads and destroyed Qt timers there, which Windows ends as an access violation. It
   runs on the window's thread only.
@@ -91,6 +97,12 @@ All notable changes are recorded here. Versions follow
 - Screens use less of the processor: six of them cost ADB Central 5.5 ms a second in sight
   (18 before) and 0.8 ms out of sight (12.5 before), measured with stand-ins for scrcpy.
 - The documentation named the folder of the unpacked app without its backslash.
+
+## 1.2.1
+
+### Changed
+
+- The README names the developer. The program is the same as 1.2.0.
 
 ## 1.2.0
 
