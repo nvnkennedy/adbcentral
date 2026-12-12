@@ -48,7 +48,7 @@ class _Device(ADBHandler):
             return "/storage/emulated/0/" + path[len("/sdcard/"):]
         return path
 
-    def shell(self, cmd, timeout=None, safe=None):
+    def shell(self, cmd, timeout=None, safe=None, **_kw):
         try:
             path = shlex.split(cmd.split("||")[0].split(";")[0])[-1]
         except (ValueError, IndexError):

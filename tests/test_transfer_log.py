@@ -354,7 +354,7 @@ class FakeShell:
         self.reply = reply
         self.commands = []
 
-    def shell(self, command, timeout=None, safe=None):
+    def shell(self, command, timeout=None, safe=None, **_kw):
         self.commands.append(command)
         return type("R", (), {"stdout": self.reply(command) if callable(self.reply)
                               else self.reply})()
@@ -399,7 +399,7 @@ class WindowsAdb:
     def __init__(self):
         self.lengths = []
 
-    def shell(self, command, timeout=None, safe=None):
+    def shell(self, command, timeout=None, safe=None, **_kw):
         line = subprocess.list2cmdline(
             ["C:\\Users\\me\\.adbcentral\\tools\\platform-tools\\adb.exe", "-s", "0123456789ABCDEF",
              "shell", command])
@@ -455,7 +455,7 @@ def test_the_measuring_command_measures_in_a_real_shell(tmp_path):
     (tmp_path / "album" / "sub" / "1.jpg").write_bytes(b"y" * 5000)
 
     class Shell:
-        def shell(self, command, timeout=None, safe=None):
+        def shell(self, command, timeout=None, safe=None, **_kw):
             done = subprocess.run([_SH, "-c", f'cd "{tmp_path.as_posix()}" || exit; ' + command],
                                   capture_output=True, text=True)
             return type("R", (), {"stdout": done.stdout})()

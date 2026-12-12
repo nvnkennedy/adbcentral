@@ -233,7 +233,7 @@ def test_closing_the_tab_stops_a_paste_batch(qapp, monkeypatch):
     release, ran = threading.Event(), []
 
     class Handler:
-        def shell(self, command, timeout=None, safe=None):
+        def shell(self, command, timeout=None, safe=None, **_kw):
             ran.append(command)
             release.wait(5)
             return _Res()
@@ -475,7 +475,7 @@ class _Engine:
             raise ADBError(f"{path}: stat: not found")
         return dict(self.stat_info, path=path)
 
-    def shell(self, command, timeout=None, safe=None):
+    def shell(self, command, timeout=None, safe=None, **_kw):
         self.calls.append(("shell", command))
         return _Res("x\n" if command.startswith("if [ -f") else "")
 
@@ -550,7 +550,7 @@ class _TextDevice:
         return {"path": path, "real_path": self.path, "size": len(self.content), "mode": "644",
                 "type": "regular file"}
 
-    def shell(self, command, timeout=None, safe=None):
+    def shell(self, command, timeout=None, safe=None, **_kw):
         if command == remotefs._stamp_cmd(self.path):
             return _Res(f"{len(self.content)} {self.modified}\r\n")
         return _Res("")
@@ -745,7 +745,7 @@ class _Recorder:
         self.removed.append(list(paths))
         return list(paths)
 
-    def shell(self, command, timeout=None, safe=None):
+    def shell(self, command, timeout=None, safe=None, **_kw):
         self.commands.append(command)
         return _Res("free\n")
 

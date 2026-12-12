@@ -330,6 +330,7 @@ device_tab.py     per-device tab; connects in the background; hosts the sub-pane
   local_terminal.py PowerShell / CMD sessions over pipes: environment, input, Ctrl+C, output transcoding
   logcat_view.py    live logcat with filtering + complete-save
   file_browser.py   device filesystem tree + push/pull; one per Files tab
+  files_recovery.py the Files tabs after a reboot or adb root: one wait for the boot, then they list again
     file_open.py      opening files in their apps; device copies whose saves go back
     transfer_log.py   transfer history model + size measuring (no Qt)
     transfer_panel.py the Transfers panel: summary, table, retry, report

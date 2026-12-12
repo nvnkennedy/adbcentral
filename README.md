@@ -726,6 +726,7 @@ adbcentral -s SERIAL make-writable   # root + remount, rebooting when needed
 dev.root(); dev.unroot()
 dev.remount(); dev.mount_rw()
 dev.disable_verity(); dev.enable_verity()
+dev.session_state()                        # {'root': False, 'verity': 'enforcing', 'boot_id': …}
 dev.access_status()                        # {'root': True, 'verity': 'enforcing', …}
 dev.make_writable(disable_verity=True)     # root, disable-verity, reboot, root, remount
 ```

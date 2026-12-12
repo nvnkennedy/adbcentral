@@ -134,7 +134,7 @@ def test_list_remote_dir_relists_with_escapes_for_unparseable_names():
     calls = []
 
     class Handler:
-        def shell(self, cmd, timeout=None, safe=None):
+        def shell(self, cmd, timeout=None, safe=None, **_kw):
             calls.append(cmd)
             if cmd.startswith("ls -lab "):
                 return _Res(TOYBOX_LS_B)
@@ -153,7 +153,7 @@ def test_list_remote_dir_relists_with_escapes_for_unparseable_names():
 
 def test_newline_name_without_ls_b_support_is_marked_unsafe():
     class Handler:
-        def shell(self, cmd, timeout=None, safe=None):
+        def shell(self, cmd, timeout=None, safe=None, **_kw):
             if cmd.startswith("ls -lab "):
                 return _Res("", ok=False, stderr="ls: invalid option -- b")
             if cmd.startswith("ls -la "):
@@ -407,7 +407,7 @@ class _EditHandler(ADBHandler):
         self.shells, self.pulls, self.pushes = [], [], []
         self.temps = {}  # copies pushed next to a file, before they are written over it
 
-    def shell(self, cmd, timeout=None, safe=None):
+    def shell(self, cmd, timeout=None, safe=None, **_kw):
         self.shells.append(cmd)
         if cmd.startswith("stat -L"):
             return _Res(self.stat_reply)
@@ -543,7 +543,7 @@ def test_failed_remote_listing_restores_previous_folder(app, monkeypatch):
     _quiet_boxes(monkeypatch)
 
     class Handler:
-        def shell(self, cmd, timeout=None, safe=None):
+        def shell(self, cmd, timeout=None, safe=None, **_kw):
             if cmd == "ls -la /sdcard/":
                 return _Res("total 0\n-rw-rw-rw- 1 u g 1 2026-09-14 18:21 a.txt\n")
             if cmd.startswith("ls "):

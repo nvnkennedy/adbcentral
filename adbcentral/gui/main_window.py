@@ -2091,6 +2091,12 @@ class MainWindow(QMainWindow):
         newest device list there is."""
         self._tracker_reports += 1
         self._on_devices(devices)
+        # Every report, not only the ones the list above shows: it lets one
+        # empty report pass, and adbd restarts that fast (adb root).
+        for tab in self._device_tabs():
+            note = getattr(tab, "note_tracked_devices", None)  # (not on a stand-in)
+            if note is not None:
+                note(devices)
 
     def _on_adb_ready(self, ok: bool, msg: str):
         if ok:

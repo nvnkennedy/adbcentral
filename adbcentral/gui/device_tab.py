@@ -29,6 +29,7 @@ from .terminal import ReaderThread
 from .console import AnsiConsole, Completion
 from .logcat_view import LogcatPanel
 from .file_browser import FileBrowser
+from .files_recovery import DeviceRecovery
 from .apps_panel import AppsPanel
 from .controls_panel import ControlsPanel
 from .mirror_panel import MirrorPanel
@@ -200,28 +201,48 @@ class _AdbGate:
         self._free = max(1, int(slots))
         self._closed = False
 
-    def acquire(self) -> None:
+    def acquire(self, *, cancel=None, patience=None) -> bool:
+        """Wait for a slot; True once it is taken.  *cancel* (an Event) ends
+        the wait (_GateClosed).  *patience*: seconds after which it returns
+        False, without a slot."""
+        end = None if patience is None else time.monotonic() + patience
         with self._cond:
             while self._free <= 0 and not self._closed:
-                self._cond.wait()
+                if cancel is not None and cancel.is_set():
+                    break
+                left = None if end is None else end - time.monotonic()
+                if left is not None and left <= 0:
+                    return False
+                step = None if cancel is None else 0.1
+                self._cond.wait(left if step is None else step if left is None
+                                else min(step, left))
             if self._closed:
                 raise _GateClosed("the device tab was closed")
+            if cancel is not None and cancel.is_set():
+                self._cond.notify()  # (a slot freed for this job goes to the next)
+                raise _GateClosed("cancelled while waiting for an adb slot")
             self._free -= 1
+            return True
 
     def release(self) -> None:
         with self._cond:
             self._free += 1
             self._cond.notify()
 
-    def wrap(self, fn):
-        """*fn*, run inside a slot (for ``run_job`` workers)."""
+    def wrap(self, fn, *, cancel=None, patience=None):
+        """*fn*, run inside a slot (for ``run_job`` workers).  *cancel* ends
+        its wait for one.  With *patience* (seconds) it runs without a slot
+        after that long: the slots may be held by calls to a device that
+        stopped answering, and the folder the user looks at would wait for
+        each of them to time out."""
 
         def gated(*args, **kwargs):
-            self.acquire()
+            slot = self.acquire(cancel=cancel, patience=patience)
             try:
                 return fn(*args, **kwargs)
             finally:
-                self.release()
+                if slot:
+                    self.release()
 
         return gated
 
@@ -5654,6 +5675,9 @@ class DeviceTab(QWidget):
         # More Files tabs on this connection: "files-2" -> FileBrowser. The
         # first Files tab stays the lazy page in _lazy_pages["files"].
         self._extra_files = {}
+        self._recovery = None  # a DeviceRecovery, with the first Files page
+        # what the device tracker last said of the device (see note_tracked_devices)
+        self._tracked = None
         self._split_keys = ()
         self._split_panes = {}
         self._split_root = None
@@ -6142,6 +6166,8 @@ class DeviceTab(QWidget):
             # capture that ended with the shell (the adb server went away)
             # waits for this to resume; one still running is left alone.
             self._logcat_recovery("resume_after_reconnect")
+            # (adbd restarted, perhaps: the Files pages ask the device)
+            self._files_recovery("returned")
             return
         self._wait_and_reconnect()
 
@@ -6217,6 +6243,7 @@ class DeviceTab(QWidget):
         self._adb_restart_in_progress = True
         self.status.setText("Restarting local ADB server…")
         self._enable_actions(False)
+        self._files_recovery("lost", "Waiting for the ADB server to restart…", limited=False)
         self._park_reconnect_wait()
         try:
             self.shell.pause_for_adb_restart()
@@ -6257,6 +6284,7 @@ class DeviceTab(QWidget):
             # the wait that would have ended the reboot is not coming back
             self._reboot_in_progress = False
         self.status.setText("ADB restart failed — try Restart ADB again")
+        self._files_recovery("give_up", "The ADB server could not be restarted.")
         self._enable_actions(True)
         # Nothing reconnects by itself now: Reconnect is the way back (after
         # _enable_actions, which hides it), and the paused shell says so.
@@ -6287,8 +6315,10 @@ class DeviceTab(QWidget):
                 self.log.emit(f"[ERROR] shell reconnect: {exc}")
             self._logcat_recovery("resume_after_reconnect")
             self._phone_recovery("resume_after_reconnect")
+            self._files_recovery("returned", reload=True)
         else:
             self.status.setText("Device didn't come back (timed out)")
+            self._files_recovery("give_up", "The device did not come back.")
             self._offer_reconnect()
             self._phone_recovery("resume_after_reconnect", reload=False)
             self.log.emit(
@@ -6376,8 +6406,7 @@ class DeviceTab(QWidget):
         self._logcat_recovery("resume_after_reconnect")
         # (also a reconnect that ended while adbd was held left the page to here)
         self._phone_recovery("resume_after_reconnect")
-        for page in self._files_pages():
-            page.refresh_remote()
+        self._files_recovery("returned", reload=True)
 
     def _adbd_action(self, verb: str, fn) -> None:
         """More → Root and mount → adb root / adb unroot."""
@@ -6693,6 +6722,48 @@ class DeviceTab(QWidget):
         page.trace.connect(self.trace)  # per-file batch lines: log panel only
         page.write_access_needed.connect(lambda request: self.make_files_writable(**request))
         page.new_tab_requested.connect(self.open_files_tab)
+        page.reconnect_requested.connect(self._reconnect_from_files)
+        if self._recovery is None:
+            self._recovery = DeviceRecovery(self.handler, self._files_pages, self.trace.emit, self)
+            if self._tracked is None:
+                self._tracked = self._tracked_state(getattr(self.handler, "config", None))
+        self._recovery.adopt(page)
+
+    def _reconnect_from_files(self) -> None:
+        """Reconnect in a Files page: the tab's own Reconnect."""
+        if self._reconnecting or self._adb_restart_in_progress or self._adbd_busy:
+            self.log.emit("[INFO] Already waiting for the device to come back.")
+            return
+        self.reconnect_device()
+
+    def _files_recovery(self, action, *args, **kwargs) -> None:
+        """Tell the Files pages what happened to the device, if any was built."""
+        if self._recovery is not None and not self._session_closed:
+            getattr(self._recovery, action)(*args, **kwargs)
+
+    def note_tracked_devices(self, devices) -> None:
+        """A report of the main window's device tracker: this tab's device
+        left, or is back.  The tracker sees a restart nobody here asked for
+        (``adb root`` or ``adb reboot`` typed in another window), and one too
+        short for the window's own device list to show."""
+        config = getattr(self.handler, "config", None)
+        serial = getattr(self.handler, "serial", None)
+        if self._session_closed or config is None or not serial:
+            return
+        from ..tools import DEFAULT_ADB_SERVER_PORT
+
+        if config.is_remote_server or config.adb_server_port != DEFAULT_ADB_SERVER_PORT:
+            return  # (the tracker watches this PC's adb server)
+        state = next((device.state for device in devices
+                      if getattr(device, "serial", None) == serial), "")
+        before, self._tracked = self._tracked, state
+        if state == before or self._adb_restart_in_progress:
+            return  # (a restart of the server: finish_adb_restart follows it)
+        if state == "device":
+            if before is not None:
+                self._files_recovery("returned", was_away=True)
+        elif before == "device":
+            self._files_recovery("lost")
 
     # ---- more Files tabs on this connection ------------------------------
     # The first Files tab plus up to seven more: each is a full browser with
@@ -8339,6 +8410,7 @@ class DeviceTab(QWidget):
         except Exception as exc:
             self.log.emit(f"[WARNING] could not pause Android shell cleanly: {exc}")
         self._logcat_recovery("suspend_for_device_loss", reboot=True)
+        self._files_recovery("lost", "The device is rebooting…")
 
         if mode is None:
             # Give adbd time to actually leave before considering the device
@@ -8367,6 +8439,8 @@ class DeviceTab(QWidget):
         # Background jobs still waiting for an adb slot give up now: nothing
         # may start adb for this tab once it is closing.
         self._adb_gate.close()
+        if self._recovery is not None:
+            self._recovery.close()
         self._probe_retry_timer.stop()
         self._close_connect_failure()
 
