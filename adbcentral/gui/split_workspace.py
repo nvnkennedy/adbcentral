@@ -18,7 +18,7 @@ persistent pages, it never starts a second shell, logcat or screen.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                                QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
@@ -274,10 +274,10 @@ class LentPage(QWidget):
 # a session's device actions in a pane header of the split tab
 # --------------------------------------------------------------------------- #
 class _SessionActions(QWidget):
-    """A session's device actions (Screen, Screenshot, Reboot…) as icons, for
-    a pane header of the split tab.  Each one stands in for the session's own
-    button: the same menu, a click clicks it, and it shows, hides and enables
-    with it.  The session's own row stays where it is, in its own tab."""
+    """A session's actions (Screen, Reboot, and Reconnect when there is one to
+    make) as icons, for a pane header of the split tab, where the session's own
+    strip is not on screen.  Each one stands in for the session's own button:
+    the same menu, a click clicks it, and it shows, hides and enables with it."""
 
     _SYNC = (QEvent.ShowToParent, QEvent.HideToParent, QEvent.EnabledChange,
              QEvent.ToolTipChange)
@@ -289,17 +289,10 @@ class _SessionActions(QWidget):
         row.setContentsMargins(0, 2, 4, 2)
         row.setSpacing(6)
         self.pairs = []
-        source = getattr(session, "_device_actions", None)
-        layout = source.layout() if source is not None else None
-        skip = getattr(session, "btn_restore_split", None)  # (the split tab has its own)
-        for index in range(layout.count() if layout is not None else 0):
-            original = layout.itemAt(index).widget()
-            if (not isinstance(original, QToolButton) or original is skip
-                    or original.icon().isNull()):
-                continue
+        for original in session.pane_actions():
             button = QToolButton(self)
             button.setIcon(original.icon())
-            button.setIconSize(original.iconSize())
+            button.setIconSize(QSize(18, 18))
             button.setText(original.text())
             button.setAccessibleName(original.text().replace(" ▾", ""))
             button.setToolButtonStyle(Qt.ToolButtonIconOnly)
@@ -320,7 +313,8 @@ class _SessionActions(QWidget):
     def sync(self) -> None:
         for original, button in self.pairs:
             try:
-                button.setVisible(not original.isHidden())
+                button.setVisible(not (original.isHidden() and original.testAttribute(
+                    Qt.WA_WState_ExplicitShowHide)))
                 button.setEnabled(original.isEnabled())
                 button.setToolTip(original.toolTip() or original.text().replace(" ▾", ""))
             except RuntimeError:  # the session's button is gone (closing)

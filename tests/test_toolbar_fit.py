@@ -92,6 +92,22 @@ def test_whole_groups_wrap_evenly_and_no_button_is_alone(bar, qapp, theme_name):
         assert any(all(n in row for n in group) for row in names)  # a group stays together
 
 
+def test_some_labels_go_before_the_others(bar, qapp):
+    """A button marked so shows its name only in room to spare."""
+    late = [bar.buttons[1], bar.buttons[6]]  # Clear, Save
+    for button in late:
+        bar.row.set_label_first_to_go(button)
+    _fit(bar, _full_width(bar), qapp)
+    assert all(b.text() for b in bar.buttons)
+    everything = sum(b.sizeHint().width() for b in bar.buttons) + 8 * 6 + 2
+    assert len(_fit(bar, everything - 10, qapp)) == 1
+    assert [b.text() for b in bar.buttons] == [
+        "Pause", "", "Level", "Filter", "Reconnect", "Follow", ""]
+    assert late[0].toolTip() == "Clear"
+    _fit(bar, _full_width(bar), qapp)
+    assert all(b.text() for b in bar.buttons)
+
+
 def test_labels_come_back_when_there_is_room(bar, qapp):
     full = _full_width(bar)
     _fit(bar, full - 260, qapp)

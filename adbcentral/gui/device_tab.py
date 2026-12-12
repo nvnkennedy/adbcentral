@@ -1121,6 +1121,7 @@ class _TerminalWidgetBase(QWidget):
             row.addWidget(widget)
         row.addWidget(restart_shell)
         row.addWidget(restart_adb)
+        self._toolbar_row = row
         # The usage hint lives in the tooltip: as a label it wrapped onto a row
         # of its own and took height away from the terminal.
         toolbar.setToolTip(info_text)
@@ -1129,6 +1130,7 @@ class _TerminalWidgetBase(QWidget):
 
     def _attach_terminal(self, layout):
         """Wire the toolbar to ``self.term`` and add the terminal below it."""
+        layout.setSpacing(0)  # (the rows above it end in a line of their own)
         self._sync_font_size()
         # A zoom in any terminal resizes every terminal; keep this label true.
         self.term.font_size_changed.connect(lambda _size: self._sync_font_size())
@@ -3889,6 +3891,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         # the shell that runs (see the class docstring)
         self._input = None               # its input, written off the UI thread (_ShellInput)
         self._prompt_seen = False        # it has shown its prompt
+        self._own_prompt = None          # ... in the device's own way (see _prompt_shape)
         self._early_lines = deque()      # lines typed before that, or behind those: one per prompt
         self._first_prompt = False       # the output due next is that prompt (see _show)
         self._pty = False                # on a device terminal
@@ -3960,9 +3963,109 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self.term.set_prompt_provider_fn(self._completion_prompt)
         self.term.screen_resized.connect(lambda *_size: self._resize_timer.start())
         self.term.screen_changed.connect(lambda on: self._resize_timer.start() if on else None)
+        self._add_quick_commands(lay)
         self._attach_terminal(lay)
         if autostart:
             self.ensure_started()
+
+    # ---- the Quick row (quick_commands.py) ----
+    # the least height the terminal keeps with the row above it
+    QUICK_TERMINAL_MIN = 240
+
+    def _add_quick_commands(self, layout) -> None:
+        """The Quick row under the toolbar, and its button in the toolbar: the
+        same commands in a menu, at any size and while the row is hidden."""
+        from .quick_commands import QuickRow
+
+        self.quick_row = QuickRow()
+        self.quick_row.run.connect(self.run_quick_command)
+        self.quick_row.wanted_changed.connect(self._place_quick_row)
+        self.quick_row.hide()  # until its room is known
+        layout.addWidget(self.quick_row)
+        self.btn_quick = QToolButton()
+        self.btn_quick.setObjectName("iconButton")
+        self.btn_quick.setIcon(icons.icon("zap", "amber"))
+        self.btn_quick.setProperty("flush", "true")
+        self.btn_quick.setIconSize(QSize(18, 18))
+        self.btn_quick.setFixedSize(30, 24)  # (no higher than the row's others)
+        self.btn_quick.setToolTip("Quick commands: run one, edit them, show or hide their row")
+        self.btn_quick.setAccessibleName("Quick commands")
+        self.btn_quick.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(self.btn_quick)
+        menu.setToolTipsVisible(True)
+        menu.aboutToShow.connect(lambda: self._fill_quick_menu(menu))
+        self.btn_quick.setMenu(menu)
+        line = QFrame()
+        line.setObjectName("barSeparator")
+        line.setFrameShape(QFrame.VLine)
+        line.setFixedSize(1, 22)
+        self._toolbar_row.addWidget(line)
+        self._toolbar_row.addWidget(self.btn_quick)
+
+    def _fill_quick_menu(self, menu) -> None:
+        from . import quick_commands
+
+        menu.clear()
+        self.quick_row.fill_menu(menu)
+        if menu.actions():
+            menu.addSeparator()
+        row = menu.addAction("Show as a row above the terminal")
+        row.setCheckable(True)
+        row.setChecked(self.quick_row.wanted())
+        if self.quick_row.wanted() and self.quick_row.isHidden():
+            row.setToolTip("The row shows where the terminal is high enough for it")
+        row.toggled.connect(lambda on: quick_commands.save({quick_commands.SHOWN_KEY: on}))
+        menu.addAction(icons.icon("edit", "blue"), "Edit the quick commands…",
+                       lambda: quick_commands.edit(self))
+
+    def _place_quick_row(self) -> None:
+        """Show the Quick row where the terminal stays high enough under it."""
+        toolbar = self._toolbar_row
+        rest = (self.height() - toolbar.heightForWidth(self.width()) - self.quick_row.HEIGHT)
+        shown = self.quick_row.wanted() and rest >= self.QUICK_TERMINAL_MIN
+        if shown == self.quick_row.isHidden():
+            self.quick_row.setVisible(shown)
+            # at once: the shell that opens next is told the terminal's rows
+            self.layout().activate()
+
+    def _cell_size(self):
+        self._place_quick_row()  # (a terminal not shown yet: the row takes lines of it)
+        return super()._cell_size()
+
+    def resizeEvent(self, event):  # noqa: N802 (Qt's name)
+        super().resizeEvent(event)
+        self._place_quick_row()
+
+    def run_quick_command(self, command: str) -> bool:
+        """Run *command* in the shell, as typed at its prompt; a message says
+        why not while there is none."""
+        from . import fileutil
+
+        live = self.session is not None and self.session.running
+        if live and self.term.run_line(command, self._waits_for_a_command()):
+            return True
+        if self._adb_restart_paused:
+            title, detail = (self._pause_reason or "This terminal is paused",
+                             "This terminal reconnects by itself")
+        elif not self._started or (self.term._alive and not live):
+            title, detail = "Still connecting", "The terminal opens in a moment"
+        elif not self.term._alive:
+            title, detail = "This terminal is closed", "Press Shift+R to reconnect"
+        else:
+            title, detail = ("The terminal is busy",
+                             "Quick commands run at the shell's prompt: stop what runs (Ctrl+C) first")
+        fileutil.activity_toast(self.window(), title, detail=detail, level="warning")
+        return False
+
+    def _waits_for_a_command(self) -> bool:
+        """Whether the shell itself says it waits for a command: the device's
+        prompt ends the output, as mksh draws it or in this device's own way."""
+        if not self._pty:
+            return self.term.drawn_prompt_waits()
+        if self._at_device_prompt:
+            return True
+        own = self._own_prompt
+        return own is not None and bool(own.fullmatch(self._last_line(self._tail)))
 
     def ensure_started(self):
         """Open the interactive shell the first time the terminal is needed."""
@@ -4077,6 +4180,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._pty = pty
         self._at_device_prompt = False
         self._prompt_seen = False
+        self._own_prompt = None
         self._early_lines.clear()
         self._first_prompt = False
         self.term.set_emulate_prompt(not pty)
@@ -4283,9 +4387,21 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         now, all together, since no later prompt will look like one either.
         The device echoes them after this one."""
         self._prompt_seen = True
+        self._own_prompt = self._prompt_shape(self._last_line(self._tail))
         self.term.set_typing_ahead(False)
         while self._early_lines:
             self._write(self._terminal_input(self._early_lines.popleft(), sized=False))
+
+    @staticmethod
+    def _prompt_shape(prompt: str):
+        """What a prompt of the device's own (``[shell@PD2318 /]$ ``) looks like
+        in any folder, or None for one too plain to tell from a program's."""
+        match = re.fullmatch(r"([^/]*)/(?:.*[^\W_])?([^/\w]+)", prompt)
+        if match is None and len(re.findall(r"\w", prompt)) >= 3 and "/" not in prompt:
+            return re.compile(re.escape(prompt))  # (it names no folder)
+        if match is None or len(match.group(1).strip()) < 2:
+            return None
+        return re.compile(re.escape(match.group(1)) + "/.*" + re.escape(match.group(2)))
 
     @staticmethod
     def _last_line(text: str) -> str:
@@ -5252,6 +5368,29 @@ class _DeviceContent(QStackedWidget):
         return self.minimumSizeHint()
 
 
+class _DeviceBody(QWidget):
+    """The strip and the pages beside it.  The strip is as wide as its names
+    need while the pages keep the width they need, else as narrow as its icons."""
+
+    def __init__(self, bar, room_for_pages, parent=None):
+        """*room_for_pages()*: the width the pages need."""
+        super().__init__(parent)
+        self._bar, self._room_for_pages = bar, room_for_pages
+
+    def share(self) -> None:
+        self._bar.give_room(self.width() - self._room_for_pages())
+
+    def resizeEvent(self, event):  # noqa: N802 (Qt's name)
+        super().resizeEvent(event)
+        self.share()
+
+    def event(self, event):
+        handled = super().event(event)
+        if event.type() == QEvent.LayoutRequest:  # (another page, or it needs more)
+            self.share()
+        return handled
+
+
 class _ControlView(QWidget):
     """Device Control: the device screen with its controls beside or below it.
 
@@ -5510,10 +5649,21 @@ class _ControlView(QWidget):
                 if mode == "below":
                     self.split.setSizes([max(1, height - strip - handle), strip])
                 else:
-                    screen, controls, _columns = plan_side_layout(
-                        width - handle, height, aspect, chrome, toolbar, self._controls_options(),
-                        screen_min=self.screen_card.minimumWidth(),
-                    )
+                    def plan(toolbar):
+                        return plan_side_layout(
+                            width - handle, height, aspect, chrome, toolbar,
+                            self._controls_options(), screen_min=self.screen_card.minimumWidth())
+
+                    screen, controls, columns = plan(toolbar)
+                    # Screenshot, Record and Maximize with their names, unless
+                    # the controls would have to scroll for it
+                    named = self.mirror.toolbar_width(names=True) + frame
+                    if screen < named:
+                        wider = plan(named)
+                        tall = {option[0]: option[3] for option in self._controls_options()}
+                        if wider[0] >= named and (tall.get(columns, 0) > height
+                                                  or tall.get(wider[2], 0) <= height):
+                            screen, controls, columns = wider
                     self.split.setSizes([screen, controls])
         finally:
             self._applying = False
@@ -5713,17 +5863,9 @@ class DeviceTab(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        # Device actions sit at the right end of the section tab row, so there
-        # is no separate header row. The identity (name, state, Android, CPU,
-        # serial, device type) is in the terminal's welcome banner and in the
-        # window tab title; these hidden objects keep the state for the code
-        # and the status bar.
-        actions = QWidget()
-        actions.setObjectName("deviceActions")
-        self._device_actions = actions
-        bar = QHBoxLayout(actions)
-        bar.setContentsMargins(0, 2, 8, 2)
-        bar.setSpacing(6)
+        # The identity (name, state, Android, CPU, serial, device type) is in
+        # the terminal's welcome banner and in the window tab title; these
+        # hidden objects keep the state for the code and the status bar.
         self.title_label = QLabel(self.session.get("name") or "Device", self)
         self.title_label.hide()
         self.status = _StatePill("Connecting…", on_state=self._pill_state)
@@ -5736,131 +5878,78 @@ class DeviceTab(QWidget):
         self._set_chips(self._session_chips())
         self.title_changed.connect(self.title_label.setText)
 
-        def header_button(text, tooltip="", role=None, glyph=None, tone=None):
+        # The device's actions, under its pages in the strip at the left edge
+        # (page_bar.py): Reconnect (only when there is something to reconnect),
+        # Screen, Split, Reboot and More.
+        def action_button(glyph, tone, tooltip, menu=None):
             button = QToolButton()
-            button.setText(text)
+            button.setIcon(icons.icon(glyph, tone))
             button.setToolTip(tooltip)
-            if glyph:
-                button.setIcon(icons.icon(glyph, tone))
-                button.setIconSize(QSize(18, 18))
-                button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-            else:
-                button.setToolButtonStyle(Qt.ToolButtonTextOnly)
-            if role:
-                button.setProperty("role", role)
+            if menu is not None:
+                button.setPopupMode(QToolButton.InstantPopup)
+                button.setMenu(menu)
             return button
 
-        self.btn_mirror = header_button(
-            "Screen ▾", "Show the device screen", role="ok", glyph="monitor", tone="on-accent"
-        )
-        self.btn_mirror.setPopupMode(QToolButton.InstantPopup)
-        mmenu = QMenu(self.btn_mirror)
-        # This action must override the remembered embedded-view preference.
-        # Passing ``None`` made it silently honour that preference, so an item
-        # labelled “separate window” could still open inside Device Control.
-        mmenu.addAction("Open screen in a separate window", lambda: self.mirror(embed=False))
-        mmenu.addAction("Show screen in this tab", lambda: self.mirror(embed=True))
-        mmenu.addAction("Choose a device display…", self.mirror_choose_display)
-        self.btn_mirror.setMenu(mmenu)
+        self.btn_mirror = action_button(
+            "monitor", "blue", "Screen: open Remote Control and start the device's screen")
+        self.btn_mirror.clicked.connect(lambda _checked=False: self.show_screen())
 
-        # Less frequent device actions share one overflow menu so the header
-        # stays on a single row at any window width.
-        self.btn_more = header_button(
-            "More ▾", "Split view, device health, build details, root and mount", glyph="more"
-        )
-        self.btn_more.setPopupMode(QToolButton.InstantPopup)
-        more_menu = QMenu(self.btn_more)
-        split_menu = more_menu.addMenu(icons.icon("columns", "purple"), "Split view")
-        split_menu.setToolTip(
-            "Show two or four pages at once, of this session or of other open ones, "
-            "without opening duplicate tools"
-        )
+        split_menu = QMenu(self)
         self._split_menu = split_menu
         split_menu.addAction(
-            "Two panes — side by side…",
+            icons.icon("columns", "blue"), "Two panes, side by side…",
             lambda: self._configure_split(2, Qt.Horizontal),
         )
         split_menu.addAction(
-            "Two panes — top and bottom…",
+            icons.icon("split-view", "blue"), "Two panes, top and bottom…",
             lambda: self._configure_split(2, Qt.Vertical),
         )
-        split_menu.addAction("Four panes — grid…", lambda: self._configure_split(4))
-        split_menu.addAction("Evenly resize active panes", self._even_split_sizes)
+        split_menu.addAction(icons.icon("apps", "blue"), "Four panes, a grid…",
+                             lambda: self._configure_split(4))
         split_menu.addSeparator()
-        split_menu.addAction("Return to tabs", self._leave_split)
-        self.act_phone_page = more_menu.addAction(icons.icon("phone", "green"), "Phone page")
-        self.act_phone_page.setCheckable(True)
-        self.act_phone_page.setToolTip("A head unit opens without its Phone page; this shows it")
-        self.act_phone_page.setVisible(False)
-        self.act_phone_page.toggled.connect(self.set_phone_page)
-        new_files = more_menu.addAction(
-            icons.icon("plus", "blue"), "New Transfer tab", self._new_files_tab_here
+        self._split_only = (  # (nothing to do without a split: not shown)
+            split_menu.actions()[-1],
+            split_menu.addAction("Make the panes the same size", self._even_split_sizes),
+            split_menu.addAction("Return to tabs", self._leave_split),
         )
-        new_files.setToolTip(
-            "Open another Transfer tab on this device - Ctrl+Shift+T inside Transfer does "
-            "the same, starting in that tab's folders"
-        )
-        new_terminal = more_menu.addAction(
-            icons.icon("terminal", "teal"), "New terminal session",
-            self.request_terminal_session,
-        )
-        new_terminal.setToolTip(
-            "Open another terminal tab for this device, with its own Android shell, "
-            "PowerShell and Command Prompt"
-        )
+        split_menu.aboutToShow.connect(self._sync_split_menu)
+        self.btn_split = action_button(
+            "split-view", "blue",
+            "Split: two or four pages at once, of this device or of other open sessions",
+            split_menu)
 
-        self.btn_restore_split = header_button(
-            "Return to tabs", "Leave split view and return to the normal tabs",
-            glyph="columns", tone="purple",
-        )
-        self.btn_restore_split.clicked.connect(self._leave_split)
-        self.btn_restore_split.hide()
-
-        self.btn_shot = header_button(
-            "Screenshot", "Save a screenshot of the device screen", glyph="camera", tone="blue"
-        )
-        self.btn_shot.clicked.connect(self.screenshot)
-
-        more_menu.addSeparator()
-        health = more_menu.addAction(icons.icon("heart", "red"), "Device health…", self.show_health)
-        health.setToolTip("Battery, temperature, memory, CPU and uptime in one snapshot.")
-        build = more_menu.addAction(icons.icon("chip", "blue"), "Build details…", self.show_build)
-        build.setToolTip("Build identity, software version, kernel, and Android properties")
-        more_menu.addSeparator()
-        amenu = more_menu.addMenu(icons.icon("shield", "amber"), "Root and mount")
-        amenu.addAction("adb root", lambda: self._adbd_action("root", lambda h: h.root(safe=True)))
-        amenu.addAction(
-            "adb unroot", lambda: self._adbd_action("unroot", lambda h: h.unroot(safe=True)))
-        writable = amenu.addAction("Make files writable…", lambda: self.make_files_writable())
-        writable.setToolTip("Choose adb root, disable-verity and remount; reboots when needed")
-        amenu.addSeparator()
-        amenu.addAction("adb remount (rw)", lambda: self._op("remount", lambda h: h.remount(safe=True)))
-        amenu.addAction("mount -o remount,rw /", lambda: self._op("mount rw", lambda h: h.mount_rw(safe=True)))
-        amenu.addSeparator()
-        amenu.addAction("adb disable-verity  (sync + reboot)", lambda: self._verity(False))
-        amenu.addAction("adb enable-verity  (sync + reboot)", lambda: self._verity(True))
-        more_menu.addAction(icons.icon("wifi", "teal"), "Go wireless (USB → Wi-Fi)", self.go_wireless)
-        more_menu.addAction(icons.icon("bug", "orange"), "Capture bugreport…", self.capture_bugreport)
-        self.btn_more.setMenu(more_menu)
-
-        self.btn_reboot = header_button("Reboot ▾", "Reboot the device", glyph="refresh", tone="amber")
-        self.btn_reboot.setPopupMode(QToolButton.InstantPopup)
-        menu = QMenu(self.btn_reboot)
+        reboot_menu = QMenu(self)
         for label, mode in (
             ("System", None),
             ("Recovery", "recovery"),
             ("Bootloader", "bootloader"),
             ("Sideload", "sideload"),
         ):
-            menu.addAction(label, lambda *_, m=mode: self.reboot(m))
-        self.btn_reboot.setMenu(menu)
+            reboot_menu.addAction(label, lambda *_, m=mode: self.reboot(m))
+        self.btn_reboot = action_button(
+            "refresh", "red", "Reboot the device: system, recovery, bootloader or sideload",
+            reboot_menu)
+
+        self.btn_more = action_button(
+            "more", "text", "More: pages, the screen, health and build, root and mount, "
+            "go wireless, bugreport", self._build_more_menu())
+
+        # at the right end of a split pane's header
+        self.btn_restore_split = QToolButton(self)
+        self.btn_restore_split.setIcon(icons.icon("columns", "purple"))
+        self.btn_restore_split.setIconSize(QSize(18, 18))
+        self.btn_restore_split.setText("Return to tabs")
+        self.btn_restore_split.setAccessibleName("Return to tabs")
+        self.btn_restore_split.setToolTip("Return to tabs: leave the split view")
+        self.btn_restore_split.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        self.btn_restore_split.clicked.connect(self._leave_split)
+        self.btn_restore_split.hide()
 
         # Shown only when the device is not shell-ready: a failed connect, a
         # reconnect timeout, or a reboot into recovery/bootloader.
-        self.btn_reconnect = header_button(
-            "Reconnect", "Try to connect to this device again (Shift+R)", role="ok",
-            glyph="plug", tone="on-accent",
-        )
+        self.btn_reconnect = action_button(
+            "plug", "on-accent", "Reconnect: try to connect to this device again (Shift+R)")
+        self.btn_reconnect.setProperty("role", "ok")
         self.btn_reconnect.clicked.connect(self.reconnect_device)
         self.btn_reconnect.hide()
         from PySide6.QtGui import QKeySequence, QShortcut
@@ -5870,33 +5959,8 @@ class DeviceTab(QWidget):
         QShortcut(QKeySequence("Shift+R"), self, activated=self.reconnect_key,
                   context=Qt.WidgetWithChildrenShortcut)
 
-        # Screen keeps its label; Screenshot, Reboot and More are icons, so
-        # every page of the row fits beside them (6.8.0 hid Phone behind
-        # scroll arrows on a 1366 px screen).
-        for button, tip in ((self.btn_shot, "Screenshot: save a picture of the device screen"),
-                            (self.btn_reboot, "Reboot ▾ the device (system, recovery, bootloader…)"),
-                            (self.btn_more, "More ▾: split view, health, build details, root and "
-                                            "mount, go wireless, bugreport")):
-            button.setToolButtonStyle(Qt.ToolButtonIconOnly)
-            button.setToolTip(tip)
-        for w in (
-            self.btn_reconnect,
-            self.btn_restore_split,
-            self.btn_mirror,
-            self.btn_shot,
-            self.btn_reboot,
-        ):
-            bar.addWidget(w, 0, Qt.AlignVCenter)
         if self._terminal_only:
             self.status.setText("Connecting terminal session…")
-            for action in (
-                self.btn_mirror,
-                self.btn_restore_split,
-                self.btn_shot,
-                self.btn_reboot,
-                self.btn_more,
-            ):
-                action.hide()
 
         self.inner = AnimatedTabWidget(transition_ms=0)
         self.inner.setObjectName("deviceTabs")
@@ -5912,9 +5976,8 @@ class DeviceTab(QWidget):
             tb.setContextMenuPolicy(Qt.CustomContextMenu)
             tb.customContextMenuRequested.connect(self._tab_context_menu)
             tb.installEventFilter(self)
-        # 1.0.0: the pages are listed down the page bar on the tab's left
-        # edge; the tab row stays hidden.  The device actions (Screen,
-        # Screenshot, Reboot) float at the top right of the page.
+        # The pages are listed down the strip on the tab's left edge; the tab
+        # row stays hidden.
         if tb is not None:
             tb.hide()
         self.inner.currentChanged.connect(self._on_subtab_changed)
@@ -5929,7 +5992,6 @@ class DeviceTab(QWidget):
         self._split_layout.setContentsMargins(8, 8, 8, 8)
         self._split_layout.setSpacing(0)
         self._content_stack.addWidget(self._split_workspace)
-        self._content_stack.installEventFilter(self)
 
         from .page_bar import PageBar
 
@@ -5937,27 +5999,15 @@ class DeviceTab(QWidget):
         self._page_bar.page_clicked.connect(self._open_page_from_bar)
         self._page_bar.page_context_menu.connect(self._page_bar_menu)
         self._page_bar.page_middle_clicked.connect(self._page_bar_middle_click)
-        self.btn_split = QToolButton()
-        self.btn_split.setIcon(icons.icon("split-view", "blue"))
-        self.btn_split.setToolTip(
-            "Split view: two or four pages at once, of this device or of other open sessions")
-        self.btn_split.setPopupMode(QToolButton.InstantPopup)
-        self.btn_split.setMenu(self._split_menu)
-        self._page_bar.add_footer(self.btn_split, "Split")
-        self.btn_more.setIcon(icons.icon("more", "dim"))
-        self._page_bar.add_footer(self.btn_more, "More")
+        for button, label in ((self.btn_reconnect, "Reconnect"), (self.btn_mirror, "Screen"),
+                              (self.btn_split, "Split ▾"), (self.btn_reboot, "Reboot ▾"),
+                              (self.btn_more, "More ▾")):
+            self._page_bar.add_action(button, label)
         if self._terminal_only:
-            self.btn_split.hide()
-            self.btn_more.hide()
-        self._page_bar_kind = "terminal" if self._terminal_only else (
-            "emulator" if str(self.session.get("serial") or "").startswith("emulator-") else "phone")
-        self._page_bar_state = None
+            for button in (self.btn_mirror, self.btn_split, self.btn_reboot, self.btn_more):
+                button.hide()
         self._page_bar_pending = False
-        self.kind_changed.connect(self._on_page_bar_kind)
-        self.state_changed.connect(self._on_page_bar_state)
-        self.title_changed.connect(lambda *_: self._update_page_bar_head())
-        self._update_page_bar_head()
-        body = QWidget()
+        body = _DeviceBody(self._page_bar, self._room_for_pages)
         body.setObjectName("deviceBody")
         body_row = QHBoxLayout(body)
         body_row.setContentsMargins(0, 0, 0, 0)
@@ -5965,14 +6015,84 @@ class DeviceTab(QWidget):
         body_row.addWidget(self._page_bar)
         body_row.addWidget(self._content_stack, 1)
         lay.addWidget(body, 1)
-        actions.setParent(self._content_stack)
-        actions.show()
-        QTimer.singleShot(0, self._place_device_actions)
         self._enable_actions(False)
 
         self._ct = None
         self._new_connect_thread()
         QTimer.singleShot(0, self._auto_start_connect)
+
+    def _build_more_menu(self) -> QMenu:
+        """More: what is needed less often, in groups with a heading each."""
+        from .qtutil import menu_heading, menu_key
+
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+
+        def add(glyph, tone, text, slot, tip=""):
+            action = menu.addAction(icons.icon(glyph, tone), text, slot)
+            action.setToolTip(tip)
+            return action
+
+        menu_heading(menu, "Pages")
+        self.act_phone_page = menu.addAction("Phone page")  # (an icon would hide its check mark)
+        self.act_phone_page.setCheckable(True)
+        self.act_phone_page.setToolTip("A head unit opens without its Phone page; this shows it")
+        self.act_phone_page.setVisible(False)
+        self.act_phone_page.toggled.connect(self.set_phone_page)
+        menu_key(add("plus", "blue", "New Transfer tab", self._new_files_tab_here,
+                     "Another Transfer tab on this device. The key works inside Transfer and "
+                     "starts in that tab's folders"), "Ctrl+Shift+T")
+        add("terminal", "teal", "New terminal session", self.request_terminal_session,
+            "Another terminal tab for this device, with its own Android shell, PowerShell and "
+            "Command Prompt")
+        menu_heading(menu, "Screen")
+        add("camera", "teal", "Screenshot", lambda: self.screenshot(),
+            "Save a picture of the device's screen")
+        if not self._screenless:
+            add("external", "blue", "Open screen in a separate window",
+                lambda: self.mirror(embed=False))
+            add("monitor", "blue", "Show screen in this tab", lambda: self.mirror(embed=True))
+            add("displays", "teal", "Choose a device display…", self.mirror_choose_display)
+        menu_heading(menu, "Device")
+        add("heart", "red", "Device health…", self.show_health,
+            "Battery, temperature, memory, CPU and uptime in one snapshot")
+        add("chip", "blue", "Build details…", self.show_build,
+            "Build identity, software version, kernel, and Android properties")
+        add("wifi", "teal", "Go wireless (USB → Wi-Fi)", self.go_wireless)
+        add("bug", "orange", "Capture bugreport…", self.capture_bugreport)
+        root = menu.addMenu(icons.icon("shield", "amber"), "Root and mount")
+        root.setToolTipsVisible(True)
+        root.addAction("adb root", lambda: self._adbd_action("root", lambda h: h.root(safe=True)))
+        root.addAction(
+            "adb unroot", lambda: self._adbd_action("unroot", lambda h: h.unroot(safe=True)))
+        writable = root.addAction("Make files writable…", lambda: self.make_files_writable())
+        writable.setToolTip("Choose adb root, disable-verity and remount; reboots when needed")
+        root.addSeparator()
+        root.addAction("adb remount (rw)", lambda: self._op("remount", lambda h: h.remount(safe=True)))
+        root.addAction("mount -o remount,rw /", lambda: self._op("mount rw", lambda h: h.mount_rw(safe=True)))
+        root.addSeparator()
+        root.addAction("adb disable-verity  (sync + reboot)", lambda: self._verity(False))
+        root.addAction("adb enable-verity  (sync + reboot)", lambda: self._verity(True))
+        return menu
+
+    def _sync_split_menu(self) -> None:
+        for action in self._split_only:
+            action.setVisible(bool(self._split_keys))
+
+    def pane_actions(self):
+        """The actions a pane of a split tab shows in its header, where this
+        tab's own strip is not on screen (see split_workspace)."""
+        return (self.btn_reconnect, self.btn_mirror, self.btn_reboot)
+
+    def _room_for_pages(self) -> int:
+        """The width the pages beside the strip need: Remote Control's with its
+        controls beside the screen (the strip's names never fold them)."""
+        need = self._content_stack.minimumSizeHint().width()
+        view = getattr(self, "combo_view", None)
+        if (view is not None and view.isVisible() and view._controls_wanted
+                and not self._split_keys):
+            need = max(need, view.needed_width())
+        return need
 
     def _new_connect_thread(self):
         """Create the connect worker, detaching (and parking) a previous one."""
@@ -6103,7 +6223,7 @@ class DeviceTab(QWidget):
             _release_connection(handler)
 
     def _enable_actions(self, on):
-        for w in (self.btn_mirror, self.btn_shot, self.btn_reboot, self.btn_more):
+        for w in (self.btn_mirror, self.btn_reboot, self.btn_more):
             w.setEnabled(on)
         if on:
             self.btn_reconnect.hide()
@@ -7001,18 +7121,20 @@ class DeviceTab(QWidget):
             exec_menu(menu, global_pos)
             menu.deleteLater()
             return
+        from .qtutil import menu_key
+
         extra = self._extra_files_key(widget) is not None
         first = widget is self._lazy_pages.get("files")
         if not (extra or first) or not self.handler or self._terminal_only:
             return
         source = self._files_page_for(widget)
         menu = QMenu(self)
-        menu.addAction(
+        menu_key(menu.addAction(
             icons.icon("plus", "blue"), "New Transfer tab here",
             lambda: self.open_files_tab(
                 getattr(source, "remote_cwd", "") or "", getattr(source, "local_cwd", "") or ""
             ),
-        )
+        ), "Ctrl+Shift+T")
         if extra:
             menu.addAction(icons.icon("x", "dim"), "Close this Transfer tab",
                            lambda: self.close_files_tab(widget))
@@ -7454,28 +7576,9 @@ class DeviceTab(QWidget):
             return None
         return split_workspace.open_split(self, entries, orientation)
 
-    def _device_actions_compact(self, compact: bool) -> None:
-        """The device actions as icons alone (in a split pane's header, their
-        names in their tooltips) or with their names (beside the page tabs)."""
-        actions = getattr(self, "_device_actions", None)
-        if actions is None:
-            return
-        for button in actions.findChildren(QToolButton):
-            if button.icon().isNull():
-                continue
-            if compact:
-                if button.property("splitStyle") is None:
-                    button.setProperty("splitStyle", int(button.toolButtonStyle().value))
-                    if not button.toolTip():
-                        button.setToolTip(button.text().replace(" ▾", ""))
-                button.setToolButtonStyle(Qt.ToolButtonIconOnly)
-            elif button.property("splitStyle") is not None:
-                button.setToolButtonStyle(Qt.ToolButtonStyle(button.property("splitStyle")))
-                button.setProperty("splitStyle", None)
-
     def _make_split_pane(self, key, widget):
-        """One slim header per pane: its title, and in one of them the device
-        actions (see _activate_split), so no row of their own above the panes."""
+        """One slim header per pane: its title, and in one of them Return to
+        tabs (see _activate_split), so it has no row of its own above the panes."""
         from .split_workspace import make_pane
 
         icon, label = self._split_meta(key)
@@ -7551,20 +7654,13 @@ class DeviceTab(QWidget):
             # Explicitly showing after the stack switches also covers pages
             # that were hidden while a different normal tab was active.
             tabs[key].show()
-        self._split_menu.setTitle(f"Split view ({len(keys)} panes)")
-        self.btn_restore_split.show()
-        # The tab row (and its corner actions) is hidden in split view; the
-        # actions, Return to tabs among them, go into the top right pane's
-        # header as icons (a row of their own above the panes took the height
-        # the Terminal and the device screen need).
+        # Return to tabs goes into the top right pane's header.
         if len(keys) == 2 and (orientation or Qt.Horizontal) == Qt.Vertical:
             host = keys[0]
         else:
             host = keys[1]
-        panes[host].header_row.addWidget(self._device_actions)
-        self._device_actions_compact(True)
-        self._device_actions.show()
-        self._give_back_room()  # (nothing floats over the pages now)
+        panes[host].header_row.addWidget(self.btn_restore_split)
+        self.btn_restore_split.show()
         # QSplitter starts from child size hints, which makes a File browser or
         # Terminal consume the workspace.  Equalise after the live layout has
         # dimensions; users can then drag the wider handles as usual.
@@ -7611,9 +7707,8 @@ class DeviceTab(QWidget):
             if widget is not None:
                 widget.setParent(self.inner)
         # out of the pane header before the panes go (it would go with them)
-        self._device_actions.setParent(self._content_stack)
-        self._device_actions.show()
-        self._device_actions_compact(False)
+        self.btn_restore_split.setParent(self)
+        self.btn_restore_split.hide()
         root = self._split_root
         if root is not None:
             self._split_layout.removeWidget(root)
@@ -7624,11 +7719,6 @@ class DeviceTab(QWidget):
         self._split_panes = {}
         self._restore_tab_order()
         self._content_stack.setCurrentWidget(self.inner)
-        self._split_menu.setTitle("Split view")
-        self.btn_restore_split.hide()
-        if self._split_layout.indexOf(self._device_actions) >= 0:
-            self._split_layout.removeWidget(self._device_actions)
-        self._place_device_actions()
         self._apply_phone_page()
         self._refresh_page_bar()
         if show_name:
@@ -7712,32 +7802,7 @@ class DeviceTab(QWidget):
         elif not self._split_keys:
             self._restore_tab_order()
         self._refresh_page_bar()
-        self._give_back_room([page])  # (in the split tab no actions float over it)
         return page
-
-    def _give_back_room(self, pages=None) -> None:
-        """The room made in a page's top row for the actions that float over
-        the page (:meth:`_make_room_for_actions`), given back: in a split
-        pane they sit in the pane's header, and a Files header kept an empty
-        first row (or 236 px short of its width) there.  *pages*: those, else
-        every page of this tab."""
-        if pages is None:
-            pages = list(getattr(self, "_subtabs", {}).values())
-            pages += list(getattr(self, "_extra_files", {}).values())
-        for page in pages:
-            page = getattr(page, "page", None) or page
-            if not isinstance(page, QWidget):
-                continue
-            remote = getattr(page, "remote_path", None)
-            if isinstance(remote, QWidget) and remote.parentWidget() is not None:
-                inset = getattr(remote.parentWidget().layout(), "set_first_row_inset", None)
-                if callable(inset):
-                    inset(0, 0)
-            for toolbar in page.findChildren(QWidget, "pageToolbar"):
-                original, layout = toolbar.property("rightMargin"), toolbar.layout()
-                if original is not None and layout is not None:
-                    m = layout.contentsMargins()
-                    layout.setContentsMargins(m.left(), m.top(), int(original), m.bottom())
 
     def take_back_page(self, key):
         """Page *key* comes back from the split tab it was lent to, to its
@@ -7830,14 +7895,6 @@ class DeviceTab(QWidget):
         m_card.setMinimumWidth(326)
         c_card = card("Device controls", "sidePanel")
         c_card.setMinimumWidth(280)
-        # the device actions float in the controls card's title row (at the
-        # top right when the controls fold): placed again whenever either card
-        # moves, changes size, shows or hides (eventFilter).  Placed only when
-        # the page area changed size, they stayed where the first, unfinished
-        # layout put them, over the screen, until a layout switch moved them.
-        self._action_cards = (m_card, c_card)
-        for watched in self._action_cards:
-            watched.installEventFilter(self)
         view = _ControlView(None, m_card, None, c_card)
         if place is not None:
             place(view)
@@ -7884,6 +7941,7 @@ class DeviceTab(QWidget):
         self._device_controls_card = c_card
         self._device_controls_toggle = btn_tog
         self.mirror_tab.add_toolbar_widget(btn_tog)
+        self.mirror_tab.name_screen_actions()
 
         view.attach(self.mirror_tab, self.controls, toggle=btn_tog)
         self._control_view = view
@@ -8013,7 +8071,6 @@ class DeviceTab(QWidget):
                 entries.append((key, self.inner.tabIcon(index), label, tone))
             current = {self._page_key(self.inner.currentWidget()) or f"#{self.inner.currentIndex()}"}
         bar.set_pages(entries, current)
-        QTimer.singleShot(0, self._place_device_actions)
 
     def _open_page_from_bar(self, key):
         if key.startswith("#"):
@@ -8033,123 +8090,11 @@ class DeviceTab(QWidget):
         if widget is not None and self._extra_files_key(widget) is not None:
             self.close_files_tab(widget)
 
-    def _on_page_bar_kind(self, kind):
-        self._page_bar_kind = kind or self._page_bar_kind
-        self._update_page_bar_head()
-
-    def _on_page_bar_state(self, state):
-        self._page_bar_state = state
-        self._update_page_bar_head()
-
-    def _update_page_bar_head(self):
-        bar = getattr(self, "_page_bar", None)
-        if bar is None:
-            return
-        name = self.title_label.text() if hasattr(self, "title_label") else ""
-        bar.set_device(icons.device_icon(self._page_bar_kind, self._page_bar_state),
-                       name or self.session.get("name") or "Device")
-
     def set_compact(self, compact: bool) -> None:
-        """View › Layout: the page bar with icons only (Compact) or with names."""
+        """View › Layout: the strip with icons only (Compact) or with names."""
         bar = getattr(self, "_page_bar", None)
         if bar is not None:
             bar.set_compact(compact)
-        QTimer.singleShot(0, self._place_device_actions)
-
-    # ---- the device actions, floating at the top right of the page ----
-    def _queue_place_device_actions(self):
-        """Place the actions at the next turn, once for a burst of moves."""
-        if getattr(self, "_actions_queued", False):
-            return
-        self._actions_queued = True
-
-        def place():
-            self._actions_queued = False
-            self._place_device_actions()
-
-        QTimer.singleShot(0, self, place)  # (not after the tab is gone)
-
-    def _place_device_actions(self):
-        actions = getattr(self, "_device_actions", None)
-        stack = getattr(self, "_content_stack", None)
-        if actions is None or stack is None or self._split_keys:
-            return
-        try:
-            if actions.parentWidget() is not stack:
-                actions.setParent(stack)
-            if actions.isHidden():
-                # (a widget given a new parent is hidden: leaving a split put
-                # them back here hidden, Screen and Screenshot gone for good)
-                actions.show()
-            hint = actions.sizeHint()
-            x, y = max(0, stack.width() - hint.width() - 4), 5
-            title = self._controls_title()
-            if title is not None:
-                card = title.parentWidget()
-                corner = card.mapTo(stack, card.rect().topRight())
-                row = title.mapTo(stack, title.rect().topLeft())
-                x = max(0, corner.x() - hint.width() - 6)
-                y = row.y() + max(0, (title.height() - hint.height()) // 2)
-            actions.setGeometry(x, y, hint.width(), hint.height())
-            actions.raise_()
-            self._make_room_for_actions(hint.width())
-        except RuntimeError:
-            pass  # closing
-
-    def _controls_title(self):
-        """Device Control's controls card title (the actions go in its row)."""
-        page = self.inner.currentWidget()
-        if page is None or page is not getattr(self, "combo_view", None):
-            return None
-        for label in page.findChildren(QLabel, "cardTitle"):
-            card = label.parentWidget()
-            if card is not None and card.objectName() == "sidePanel" and label.isVisibleTo(page):
-                return label
-        return None
-
-    def _make_room_for_actions(self, width):
-        """Keep the open page's top toolbar clear of the floating actions."""
-        stack = self._content_stack
-        page = self.inner.currentWidget()
-        page = getattr(page, "page", None) or page
-        if page is None:
-            return
-        room = width + 14
-        rows = list(page.findChildren(QWidget, "pageToolbar"))
-        # Files has no page toolbar (since 1.1.0): its device pane's header row
-        # is the one under the actions
-        remote_path = getattr(page, "remote_path", None)
-        if isinstance(remote_path, QWidget) and remote_path.parentWidget() is not None:
-            rows.append(remote_path.parentWidget())
-        for toolbar in rows:
-            layout = toolbar.layout()
-            if layout is None or not toolbar.isVisibleTo(page):
-                continue
-            top_right = toolbar.mapTo(stack, toolbar.rect().topRight())
-            # (a toolbar no longer under them gets its room back: Remote
-            # Control's screen toolbar once the controls unfold and the actions
-            # move to their card's title; kept, the screen card needed 360 px
-            # where it had 336-351, a window 770-790 px wide at 125 %)
-            under = not (top_right.y() > 40 or top_right.x() < stack.width() - room)
-            inset = getattr(layout, "set_first_row_inset", None)
-            if callable(inset):  # a header that wraps: only its first row is under them
-                if under:
-                    actions = self._device_actions.geometry()
-                    top = toolbar.mapTo(stack, toolbar.rect().topLeft()).y()
-                    inset(room, actions.bottom() + 1 - top)
-                else:
-                    inset(0, 0)
-                continue
-            m = layout.contentsMargins()
-            original = toolbar.property("rightMargin")
-            if original is None:
-                if not under:
-                    continue
-                toolbar.setProperty("rightMargin", m.right())
-                original = m.right()
-            want = max(original, room) if under else original
-            if m.right() != want:
-                layout.setContentsMargins(m.left(), m.top(), want, m.bottom())
 
     # ---- a head unit's Phone page ----
     def _phone_page_shown(self) -> bool:
@@ -8221,11 +8166,6 @@ class DeviceTab(QWidget):
     def eventFilter(self, watched, event):
         """Let any terminal take focus away from an embedded screen immediately;
         a middle-click on an extra Files tab closes it."""
-        if watched is getattr(self, "_content_stack", None) and event.type() == QEvent.Resize:
-            QTimer.singleShot(0, self._place_device_actions)
-        elif (watched in getattr(self, "_action_cards", ())
-              and event.type() in (QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.Hide)):
-            self._queue_place_device_actions()
         inner = getattr(self, "inner", None)
         if (inner is not None and watched is inner.tabBar()
                 and event.type() == QEvent.MouseButtonRelease
@@ -8257,6 +8197,21 @@ class DeviceTab(QWidget):
             self.show_subtab("controls")
         if hasattr(self, "mirror_tab") and self.mirror_tab:
             self.mirror_tab.start(display_id=display_id, embed=embed)
+
+    def show_screen(self):
+        """Screen, in the strip (and in a split tab's pane header): Remote
+        Control opens, and the device's screen starts there if it is not
+        showing already.  This tab comes forward for it, unless the page is
+        lent to a split tab: show_subtab opens that one."""
+        if self.handler and not self._screenless and self._lent_to("controls") is None:
+            from .split_workspace import show_tab
+
+            show_tab(self)
+        panel = getattr(self, "mirror_tab", None)
+        if panel is not None and panel.is_active() and not self._screenless:
+            self.show_subtab("controls")
+            return
+        self.mirror()
 
     def mirror_choose_display(self):
         if not self.handler or getattr(self, "_screenless", False):

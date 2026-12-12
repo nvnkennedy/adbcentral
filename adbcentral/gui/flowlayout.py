@@ -224,6 +224,17 @@ class ToolbarFlowLayout(FlowLayout):
             return True
         return bool(button.property("flowLabel"))
 
+    @staticmethod
+    def set_label_first_to_go(widget, first: bool = True) -> None:
+        """*widget*'s label goes before the others': a nice to have, shown
+        where the row has room for every label."""
+        widget.setProperty("flowFirst", bool(first))
+
+    @staticmethod
+    def _early(item) -> bool:
+        widget = item.widget()
+        return widget is not None and bool(widget.property("flowFirst"))
+
     def _widths(self, entries):
         """``{index: (full width, compact width)}`` of *entries*."""
         out = {}
@@ -253,6 +264,10 @@ class ToolbarFlowLayout(FlowLayout):
         if button is None:
             return max(widget.sizeHint().width(), least)
         return max(self._measure(button, False), least)
+
+    def icon_width(self, button) -> int:
+        """The width *button* takes with its icon alone."""
+        return max(self._measure(button, True), button.minimumWidth())
 
     def _measure(self, button, icon_alone: bool) -> int:
         """The width *button* takes with its label or its icon alone, as its
@@ -291,13 +306,15 @@ class ToolbarFlowLayout(FlowLayout):
         cache[key] = width
         return width
 
-    def _set_labels(self, entries, shown: bool) -> None:
-        """Show every label (*shown*) or every icon alone."""
+    def _set_labels(self, entries, show) -> None:
+        """Show the label of each entry *show(item)* is true for, and the
+        others' icon alone."""
         if getattr(self, "_relabelling", False):
             return
         self._relabelling = True
         try:
             for _index, item, _hint in entries:
+                shown = show(item)
                 button = self._labelled(item)
                 if button is None:
                     continue
@@ -451,15 +468,20 @@ class ToolbarFlowLayout(FlowLayout):
         gap = self._hspace
         sizes = self._widths(entries)
 
-        def total(column):
-            return sum(sizes[e[0]][column] for e in entries) + gap * (len(entries) - 1)
+        # every label, then all but those that go first, then none
+        def total(show):
+            return (sum(sizes[i][0 if show(item) else 1] for i, item, _hint in entries)
+                    + gap * (len(entries) - 1))
 
-        labels = total(0) <= width
+        for show in (lambda _item: True, lambda item: not self._early(item), lambda _item: False):
+            fits = total(show) <= width
+            if fits:
+                break
         if not test_only:
-            self._set_labels(entries, labels)
+            self._set_labels(entries, show)
             entries = [(i, item, item.sizeHint()) for i, item, _hint in entries]
-        widths = {i: sizes[i][0 if labels else 1] for i, _item, _hint in entries}
-        if labels or total(1) <= width:
+        widths = {i: sizes[i][0 if show(item) else 1] for i, item, _hint in entries}
+        if fits:
             rows = [entries]
         else:
             rows = self._rows(entries, widths, width, gap)

@@ -728,16 +728,17 @@ PySide6 the executable of the Windows wheel is started (see
   `tab_opened` does; `set_ui(sidebar=True)` keeps it beside the pages. `GET /v1/ui`
   reports `sidebar` true while it shows.
 - **The pages.** Inside your area each device tab lists its pages down its left edge
-  (68 px with their names, 40 px with icons only in Compact or in a narrow area), with
-  Screen, Screenshot and Reboot at the top right of the page. A head unit's tab opens
+  (124 px with their names, 40 px with icons only in Compact or in a small area), and
+  below them its actions: Screen, Split, Reboot and More. A head unit's tab opens
   without its Phone page; `open(serial, page="phone")` still opens it.
 - **The minimum size** is the page's on screen. At 125 % with a phone's tab open and the
   menu bar hidden, in ADB Central's pixels: Terminal 680 × 245, Logcat 680 × 306, Files
   680 × 318, Remote Control 597 × 368, Apps 597 × 328, Phone 597 × 208 (the menu bar adds
   29; TurboADB 7.1.1 asked 676 × 340 for every page). The height is the one at the width
   ADB Central has: in a narrower area a page's toolbar wraps onto more rows and needs
-  more, and the `min_size` event says so. Below 700 px, or too low for the pages' names,
-  the page list shows icons only (and scrolls where even they do not fit), and Remote
+  more, and the `min_size` event says so. Where the pages need the width, or the area
+  is too low for the names, the list shows icons only (and scrolls where even they do
+  not fit), so the names never make the minimum larger. Below 700 px Remote
   Control folds its controls. F11 (ADB Central's work area) hides its own parts only; any
   `set_ui(...)` leaves the work area first.
 

@@ -43,7 +43,7 @@ from . import settings as settings_mod
 from .adb_path import gui_adb_path
 from .host_pause import PAUSED, PAUSING, HostPause
 from .qtutil import BRANCH_OPEN, INDENT, SECOND_LINE, exec_menu
-from .qtutil import (AnimatedTabWidget, FunctionThread, disconnect_signals,
+from .qtutil import (AnimatedTabWidget, FunctionThread, disconnect_signals, menu_key,
                      park_thread, thread_running)
 
 _log = logging.getLogger("adbcentral.gui")
@@ -1223,11 +1223,12 @@ class MainWindow(QMainWindow):
         self.setMenuBar(mb)
 
         m_file = mb.addMenu("&File")
-        m_file.addAction(ico("➕"), "New target…", self.new_session, "Ctrl+N")
-        m_file.addAction(ico("🔌"), "Connect a device…", self.open_connect)
+        # (the keys are the window's: see _install_shortcuts)
+        menu_key(m_file.addAction(ico("➕"), "New target…", self.new_session), "Ctrl+N")
+        menu_key(m_file.addAction(ico("🔌"), "Connect a device…", self.open_connect), "Ctrl+T")
         m_file.addSeparator()
-        m_file.addAction(ico("💾"), "Save active output…",
-                         self.save_active_output, "Ctrl+S")
+        menu_key(m_file.addAction(ico("💾"), "Save active output…",
+                                  self.save_active_output), "Ctrl+S")
         m_file.addAction(ico("📝"), "Save log…", self.save_log)
         m_file.addSeparator()
         m_file.addAction(ico("🖥"), "Create desktop + Start-menu shortcuts",
@@ -1236,7 +1237,7 @@ class MainWindow(QMainWindow):
         m_file.addAction(ico("📤"), "Export saved targets…", self.export_targets)
         m_file.addAction(ico("📥"), "Import saved targets…", self.import_targets)
         m_file.addSeparator()
-        m_file.addAction(ico("✖", theme.DANGER), "Exit", self.close, "Ctrl+Q")
+        menu_key(m_file.addAction(ico("✖", theme.DANGER), "Exit", self.close), "Ctrl+Q")
 
         m_view = mb.addMenu("&View")
         self._theme_toggle_action = m_view.addAction(ico("🌗"), "Toggle dark / light theme",
@@ -1291,7 +1292,7 @@ class MainWindow(QMainWindow):
         self._settings_action = m_tools.addAction(ico("⚙"), "Settings…", self.show_settings)
 
         m_help = mb.addMenu("&Help")
-        m_help.addAction(ico("❓"), "Documentation", self._open_docs, "F1")
+        menu_key(m_help.addAction(ico("❓"), "Documentation", self._open_docs), "F1")
         m_help.addAction(ico("ℹ"), "About ADB Central", self._about)
 
     def make_shortcuts_now(self):
@@ -1398,9 +1399,11 @@ class MainWindow(QMainWindow):
         new.setToolTip("New session: connect a device (USB, Wi-Fi / IP or a remote PC), "
                        "save a target, discover, pair")
         dmenu = QMenu(new)
-        dmenu.addAction(icons.icon("plug", "green"), "Connect to a device…", self.open_connect)
-        dmenu.addAction(icons.icon("plus-circle", "blue"), "Save a target (without connecting)…",
-                        self.new_session, "Ctrl+N")
+        menu_key(dmenu.addAction(icons.icon("plug", "green"), "Connect to a device…",
+                                 self.open_connect), "Ctrl+T")
+        menu_key(dmenu.addAction(icons.icon("plus-circle", "blue"),
+                                 "Save a target (without connecting)…", self.new_session),
+                 "Ctrl+N")
         dmenu.addAction(icons.icon("displays", "teal"), "Screens", self.open_screens)
         dmenu.addSeparator()
         dmenu.addAction(icons.icon("wifi", "teal"), "Discover Wi-Fi devices (Android 11+)…",
@@ -1464,10 +1467,9 @@ class MainWindow(QMainWindow):
     # View › Layout: (key, menu text, tooltip)
     _LAYOUTS = (
         ("standard", "Standard",
-         "Each page in the page bar with its name under its icon"),
+         "The pages and actions of a device tab with their names"),
         ("compact", "Compact",
-         "Icons only in the page bar (names in the tooltips) and slimmer rows: the most room "
-         "for the pages"),
+         "Icons only (names in the tooltips) and slimmer rows: the most room for the pages"),
     )
 
     def layout_mode(self) -> str:
@@ -2102,12 +2104,27 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, finish_reveal)
 
     def _install_shortcuts(self):
-        # Ctrl+N (New target) and F1 (Docs) live on the menu bar now, so they're
-        # not duplicated here (avoids "ambiguous shortcut" warnings).
+        # Every key is the window's own, never a menu row's: a row's key is dead
+        # while the menu bar is hidden (a host program, F11), and a key with two
+        # owners runs neither.  The menus show the keys as text (menu_key).
+        # (Ctrl+B and F11 are made with the tree and the tab row.)
         for seq, slot in (("Ctrl+T", self.open_connect),
+                          ("Ctrl+N", self.new_session),
+                          ("Ctrl+S", self.save_active_output),
                           ("Ctrl+W", self._close_current_tab),
+                          ("Ctrl+Q", self._exit_key),
+                          ("F1", self._open_docs),
                           ("Ctrl+Return", self.open_selected)):
             QShortcut(QKeySequence(seq), self, activated=slot)
+
+    def _exit_key(self) -> None:
+        """Ctrl+Q.  Not in a program that shows ADB Central without its menus
+        (and so without Exit): what the key closes is that program's business."""
+        saved = getattr(self, "_work_area_saved", None)  # (F11: what showed before)
+        parts = saved["parts"] if saved is not None else self.ui_parts()
+        if embedding.is_embedded() and not parts["menubar"]:
+            return
+        self.close()
 
     # ---- live devices ----
     def _start_poll_timer(self):
@@ -4798,6 +4815,13 @@ class MainWindow(QMainWindow):
                 if callable(set_view):
                     set_view(changes["apps_view"])
             shown.append("apps_view")
+        quick = {k: v for k, v in changes.items()
+                 if k in ("terminal_quick_row", "terminal_quick_commands")}
+        if quick:
+            from . import quick_commands
+
+            quick_commands.show_live(quick)
+            shown.extend(quick)
         if "screen_backend" in changes or "scrcpy_audio" in changes:
             from .mirror_panel import MirrorPanel
 
@@ -5001,6 +5025,7 @@ class MainWindow(QMainWindow):
         n = self.tabs.count()
         menu = QMenu(self)
         act_close = menu.addAction(icons.icon("x"), "Close tab")
+        menu_key(act_close, "Ctrl+W")
         act_others = menu.addAction("Close other tabs")
         act_left = menu.addAction("Close tabs to the left")
         act_right = menu.addAction("Close tabs to the right")

@@ -804,26 +804,7 @@ class _PaneRow(QLayout):
         super().__init__(parent)
         self._entries = []
         self._adding = (0, "")
-        self._first_inset = self._first_height = 0
         self.setContentsMargins(0, 0, 0, 0)
-
-    def set_first_row_inset(self, inset: int, height: int = 0) -> None:
-        """Keep the first row *inset* px short of the right edge: a device
-        tab's Screen, Screenshot and Reboot float over the top right of the
-        page, where the device pane's header starts.  The rows under it get
-        the whole width (a right margin squeezed every row).  Where not even
-        the first group (the folders, the title and the count) fits beside
-        them, the header starts under them: a first row *height* px tall is
-        left to them."""
-        inset, height = max(0, int(inset)), max(0, int(height))
-        if (inset, height) != (self._first_inset, self._first_height):
-            self._first_inset, self._first_height = inset, height
-            self.invalidate()
-            if self.parentWidget() is not None:
-                self.parentWidget().updateGeometry()
-
-    def first_row_inset(self) -> int:
-        return self._first_inset
 
     def add(self, widget, group: int, role: str = "") -> None:
         """Add *widget* to *group* (groups wrap as a whole).  *role*: "icon"
@@ -906,11 +887,9 @@ class _PaneRow(QLayout):
         """The least width *entries* take on one row."""
         return sum(self._widths(e)[0] for e in entries) + self._gaps(entries)
 
-    def _rows(self, entries, width: int, first: Optional[int] = None):
+    def _rows(self, entries, width: int):
         """*entries* on as few rows of *width* as they fit, whole groups kept
-        together; a group too wide for a row is split as evenly as it goes.
-        The first row is *first* wide (see :meth:`set_first_row_inset`)."""
-        first = width if first is None else max(1, min(first, width))
+        together; a group too wide for a row is split as evenly as it goes."""
         groups = []
         for entry in entries:
             if groups and groups[-1][-1].group == entry.group:
@@ -918,20 +897,17 @@ class _PaneRow(QLayout):
             else:
                 groups.append([entry])
         rows, row = [], []
-        if first < width and groups and self._span(groups[0]) > first:
-            rows.append([])  # the first row is left to what floats over it
         for group in groups:
-            room = width if rows else first
-            if row and self._span(row + group) <= room:
+            if row and self._span(row + group) <= width:
                 row += group
                 continue
             if row:
                 rows.append(row)
-                row, room = [], width
-            if self._span(group) <= room:
+                row = []
+            if self._span(group) <= width:
                 row = list(group)
             else:
-                rows.extend(self._split(group, room))
+                rows.extend(self._split(group, width))
         if row:
             rows.append(row)
         return rows
@@ -1003,14 +979,13 @@ class _PaneRow(QLayout):
         if not shown:
             return m.top() + m.bottom()
         full = max(1, area.width())
-        first = max(1, full - self._first_inset)
-        rows = self._rows(shown, full, first)
+        rows = self._rows(shown, full)
         y = area.y()
         for number, row in enumerate(rows):
-            height = self._height(row) if row else self._first_height
+            height = self._height(row)
             if apply:
                 x, before = area.x(), None
-                for entry, width in zip(row, self._fill(row, full if number else first)):
+                for entry, width in zip(row, self._fill(row, full)):
                     if before is not None:
                         x += self._gap(before, entry)
                     tall = min(height, entry.item.sizeHint().height())
