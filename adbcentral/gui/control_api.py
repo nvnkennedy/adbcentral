@@ -61,7 +61,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from .. import __version__
-from . import embedding
+from . import busy, embedding
 from . import settings as settings_mod
 from . import settings_api
 from .host_pause import DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S
@@ -309,6 +309,8 @@ class ControlApi(QObject):
     """The control API of one ADB Central window (see the module's notes)."""
 
     _call = Signal(object)
+    _busy_changed = Signal()
+    BUSY_MS = 250  # the busy event comes this often at most
     UI_TIMEOUT_S = 10.0  # a request that changes the window
     READ_WAIT_S = 0.5  # a request that reads: then the last look answers
     # A pause has limits of its own (gui/host_pause: recordings 25 s, then
@@ -332,6 +334,14 @@ class ControlApi(QObject):
         self._tab_ids = {}  # tab widget -> its number in the API
         self._next_tab = 1
         self._seen = {"devices": {}, "tabs": {}, "current": None, "pages": {}, "min_size": None}
+        self._busy_told = []
+        self._busy_soon = QTimer(self)
+        self._busy_soon.setSingleShot(True)
+        self._busy_soon.setInterval(self.BUSY_MS)
+        self._busy_soon.timeout.connect(self._notice_busy)
+        self._busy_changed.connect(self._look_at_busy, Qt.QueuedConnection)
+        self._tell_busy = self._busy_changed.emit
+        busy.on_change(self._tell_busy)
         self._screens_seen = {}  # (panel id, pid) -> what /v1/events knows of it
         self._closing_told = False
         self._snapshot = {}  # what the window showed at the last look (_notice)
@@ -372,6 +382,8 @@ class ControlApi(QObject):
         self._watch.stop()
         settings_mod.remove_listener(self._settings_saved)
         self.say_closing("quit")  # (said already when the window closed)
+        busy.off_change(self._tell_busy)
+        self._busy_soon.stop()
         self.events.close()
         self.events.drain(1.0)
         try:
@@ -496,7 +508,7 @@ class ControlApi(QObject):
             "parent": options.parent, "pages": sorted(PAGES), "ui_parts": list(embedding.HIDE_PARTS),
             "device_calls": sorted(DEVICE_CALLS), "dialogs": sorted(DIALOGS),
             "settings_schema": settings_api.SCHEMA_VERSION, "events": self.events.last,
-            **self._pause_state(), "screens": [dict(r) for r, _s in self._screen_list()],
+            "busy": busy.current(), **self._pause_state(), "screens": [dict(r) for r, _s in self._screen_list()],
         }
 
     # ---- the pause of a host that replaces adb / scrcpy ----
@@ -982,6 +994,20 @@ class ControlApi(QObject):
         found, last = self.events.after(after, wait)
         return {"events": found, "last": last}
 
+    def _look_at_busy(self) -> None:
+        if not self._busy_soon.isActive():
+            self._notice_busy()
+            self._busy_soon.start()  # (what changes until then is told after)
+
+    def _notice_busy(self) -> None:
+        """Publish what would be lost if this process ended, when that has
+        changed.  A host must know it before anything hangs."""
+        now = busy.current()
+        if now != self._busy_told:
+            self._busy_told = now
+            self._remember()  # (a read while the window is busy has it as well)
+            self.events.publish("busy", busy=now)
+
     def _notice(self) -> None:
         """Publish what changed since the last look (the window's thread)."""
         seen = self._seen
@@ -1030,6 +1056,7 @@ class ControlApi(QObject):
         seen["min_size"] = minimum
         self._notice_screens()
         self._remember()
+        self._notice_busy()
 
     # devices
     def _handler_for(self, serial: str):
@@ -1067,6 +1094,12 @@ class ControlApi(QObject):
             takes_safe = False
         if takes_safe:
             kwargs = dict(kwargs, safe=True)
+        work = {"push": "transfer", "pull": "transfer", "install": "install",
+                "install_multiple": "install"}.get(method)
+        if work is not None:
+            names = args[0] if args and isinstance(args[0], (list, tuple)) else args[:1]
+            name = ", ".join(os.path.basename(str(n).rstrip("/\\")) for n in names)
+            fn = busy.while_running(work, serial, f"{method} {name}".strip(), fn)
         try:
             result = fn(*args, **kwargs)
         except TypeError as exc:  # wrong arguments for the command

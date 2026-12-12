@@ -47,6 +47,7 @@ class EmbedOptions:
     token: Optional[str] = None  # the API's token, when the host chose it
     layout: Optional[str] = None  # View > Layout for this run: "standard" or "compact"
     theme: Optional[str] = None  # the theme for this run (a theme key)
+    window_ties: bool = True  # --window-ties off: gui/window_ties does nothing
     hosting: str = "child"  # how it lives there: "child" or "owned" (see owned_window)
 
     @property
@@ -119,6 +120,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help="how to live there: child (a child window, the default) or owned (a window of its "
              "own laid over that one, so that neither program can freeze the other)")
     parser.add_argument(
+        "--window-ties", dest="window_ties", choices=("on", "off"), type=str.lower,
+        default="on", metavar="ON|OFF",
+        help="off: leave the hidden ties between this program's windows and the host's as "
+             "Windows makes them (one that hangs may then freeze the other)")
+    parser.add_argument(
         "--api-port", type=_api_port, metavar="PORT",
         help="start the control API on 127.0.0.1 at this port (0: any free one)")
     parser.add_argument(
@@ -144,7 +150,8 @@ def parse(argv) -> EmbedOptions:
     known, _rest = parser.parse_known_args([str(a) for a in (argv or [])])
     return EmbedOptions(parent=known.parent, api_port=known.api_port,
                         handshake=known.handshake, hide=tuple(known.hide or ()),
-                        layout=known.layout, theme=known.theme, hosting=known.hosting)
+                        layout=known.layout, theme=known.theme, hosting=known.hosting,
+                        window_ties=known.window_ties != "off")
 
 
 def take_token(environ=None) -> Optional[str]:
@@ -601,20 +608,22 @@ if Signal is not None:
             window.setGeometry(wanted)
             self._asked = (wanted, window.geometry())
 
-    def _end_orphaned() -> None:
-        """The host has gone while ADB Central hangs: nobody sees its window,
-        which has no taskbar button, and nobody could close it.  (On the
-        guard's thread; the adb clients end with the process.)"""
+    def end_orphaned() -> None:
+        """The host has gone while ADB Central hangs: nobody sees a window of
+        it, and nobody could close it.  (On a guard's thread, this one's or
+        window_ties'; the adb clients end with the process.)"""
         import logging
 
         logging.getLogger("adbcentral.gui").error(
             "the host program has gone while ADB Central did not answer: ending it")
         from ..proctree import end_this_process
+        from . import scrcpy_watch
 
         try:
             from ..scrcpy import stop_all
 
-            stop_all(timeout=1.0)
+            # (a recording gets its time to write the MP4's index)
+            stop_all(timeout=15.0 if scrcpy_watch.recording() else 1.0)
         finally:
             end_this_process(1)
 
@@ -637,7 +646,7 @@ if Signal is not None:
             window.show()
             self._follow()
             self._overlay.listen(self._follow)
-            self._overlay.guard(_end_orphaned)
+            self._overlay.guard(end_orphaned)
             self._timer.start()  # (what no event tells, and a lost one)
             return True
 
