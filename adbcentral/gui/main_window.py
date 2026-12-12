@@ -4149,6 +4149,10 @@ class MainWindow(QMainWindow):
         described = _describe_settings(changes)
         self._log(f"[OK] Settings saved — {described}" if described
                   else "[INFO] Settings closed — nothing changed")
+        if "term_font_size" in changes:
+            from .console import show_text_size
+
+            show_text_size(changes["term_font_size"])
         if "screen_backend" in changes:
             from .mirror_panel import MirrorPanel
 
@@ -4178,14 +4182,9 @@ class MainWindow(QMainWindow):
             self._apply_theme(changes["theme"], persist=False, announce=False)
             shown.append("theme")
         if "term_font_size" in changes:
-            from .console import AnsiConsole
+            from .console import show_text_size
 
-            size = int(changes["term_font_size"])
-            for console in list(AnsiConsole._live):
-                try:
-                    console.set_font_size(size)
-                except RuntimeError:  # its C++ widget was already deleted
-                    AnsiConsole._live.discard(console)
+            show_text_size(changes["term_font_size"])
             shown.append("term_font_size")
         if changes.get("layout") in getattr(self, "_layout_actions", {}):
             self.set_layout_mode(changes["layout"], persist=False)

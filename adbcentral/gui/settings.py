@@ -51,14 +51,14 @@ SCREEN_BACKENDS = ("scrcpy", "screencap")
 
 DEFAULTS = {
     # Bumped when a stored value needs a one-time upgrade (see _load_cached).
-    "settings_version": 5,
+    "settings_version": 6,
     "theme": "dark",  # key from adbcentral.gui.theme.THEMES
     # The most recent dark and light theme: the ribbon's dark/light toggle
     # returns to these (Black / White: the only two themes since 1.2.0).
     "theme_last_dark": "dark",
     "theme_last_light": "light",
     "term_font": "Consolas",
-    "term_font_size": 12,
+    "term_font_size": 11,
     # The Android shell runs on a device terminal (`adb shell -t -t`): the
     # device's own prompt and echo, streaming output and a real Ctrl+C.  Off:
     # plain pipes with an ADB Central prompt, where Stop reopens the shell.
@@ -344,9 +344,10 @@ def _load_cached() -> dict:
             if version < DEFAULTS["settings_version"]:
                 # Older files store every default, so these values are the old
                 # defaults rather than choices; move them to the current ones.
-                # 10 pt was the terminal font default until 2.2.2; any other
-                # size is the user's own choice and stays.
-                if version < 4 and data.get("term_font_size") == 10:
+                # The terminal font's default was 10 pt below version 4 and
+                # 12 pt in versions 4 and 5; any other size is the user's own
+                # choice and stays (12 pt too, in a file of the 10 pt time).
+                if data.get("term_font_size") == (10 if version < 4 else 12) and version < 6:
                     data["term_font_size"] = DEFAULTS["term_font_size"]
                 # "Keep device awake" was on by default until the screen
                 # started scrcpy as it is started by hand (scrcpy: off).

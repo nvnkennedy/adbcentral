@@ -117,7 +117,7 @@ def _sections() -> list:
              _field("term_font", "Terminal font", "font",
                     "The font of terminal tabs opened afterwards (a fixed-width font reads best)."),
              _field("term_font_size", "Terminal font size", "int",
-                    "Every terminal at once, as A+ / A- and Ctrl+wheel change it.",
+                    "Every terminal and Logcat page at once, as A+ / A- and Ctrl+wheel change it.",
                     lo=font_size[0], hi=font_size[1], step=1, unit="pt"),
              _field("android_shell_pty", "Run the Android shell on a device terminal (PTY)", "bool",
                     "The device prints its own prompt, output such as ping or logcat | grep shows "

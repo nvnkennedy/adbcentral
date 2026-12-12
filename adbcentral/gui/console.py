@@ -281,6 +281,26 @@ def completion_mark(option) -> str:
     return ""
 
 
+# Every open view in the terminals' text size: the consoles and the Logcat
+# views (weak: a closed one leaves by itself).
+_SIZED_VIEWS = weakref.WeakSet()
+
+
+def follow_text_size(view) -> None:
+    """Have :func:`show_text_size` call *view*'s ``set_font_size``."""
+    _SIZED_VIEWS.add(view)
+
+
+def show_text_size(size: int) -> None:
+    """Show every open terminal and Logcat view at *size* points (no settings
+    write): they share one setting, ``term_font_size``."""
+    for view in list(_SIZED_VIEWS):
+        try:
+            view.set_font_size(int(size))
+        except RuntimeError:  # its C++ widget was already deleted
+            _SIZED_VIEWS.discard(view)
+
+
 class AnsiConsole(QPlainTextEdit):
     # Emitted with the new point size whenever this console's zoom changes.
     font_size_changed = Signal(int)
@@ -288,13 +308,10 @@ class AnsiConsole(QPlainTextEdit):
     screen_changed = Signal(bool)
     # (columns, rows): the screen was resized with the view.
     screen_resized = Signal(int, int)
-    # Every live console: A+/A− or Ctrl+wheel in one terminal resizes them all,
-    # so Android shell, PowerShell and CMD always share one text size.
-    _live = weakref.WeakSet()
 
     def __init__(self, send_fn=None, parent=None):
         super().__init__(parent)
-        AnsiConsole._live.add(self)
+        follow_text_size(self)
         self._send = send_fn                   # send_fn(bytes) -> to shell stdin
         # editable=False would hide the caret; instead we keep it editable for a
         # blinking cursor but intercept ALL keys (keyPressEvent never calls super)
@@ -573,11 +590,7 @@ class AnsiConsole(QPlainTextEdit):
         size = max(settings_mod.FONT_SIZE_MIN, min(settings_mod.FONT_SIZE_MAX, current + step))
         if size == current:
             return
-        for console in list(AnsiConsole._live):
-            try:
-                console.set_font_size(size)
-            except RuntimeError:  # its C++ widget was already deleted
-                AnsiConsole._live.discard(console)
+        show_text_size(size)
         # One debounced, off-thread write however fast the wheel spins.
         settings_mod.set_later("term_font_size", size)
 
