@@ -170,6 +170,7 @@ class SessionCell(QFrame):
         self.setObjectName("gridCell")
         self.session = session
         self.title = title
+        self.setAccessibleName(title)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
@@ -186,13 +187,19 @@ class SessionCell(QFrame):
         menu_key(self.act_close, "Ctrl+W")
         self.show_maximized(False)
         self.head.say(name=title, place=place)
+        self.set_active(False)
 
-        fit = getattr(session, "set_in_grid", None)
+    def take_in(self) -> None:
+        """The session itself, once the cell has its place: every change of
+        parent applies the stylesheet to all of a session's widgets again
+        (about 0.1 s), and moving the filled cell was a second one."""
+        if self.layout().indexOf(self.session) >= 0:
+            return
+        fit = getattr(self.session, "set_in_grid", None)
         if fit is not None:
             fit(True, (self.act_maximize, self.act_back, self.act_close))
-        column.addWidget(session, 1)
-        session.show()  # (out of the tab row, Qt keeps it hidden)
-        self.set_active(False)
+        self.layout().addWidget(self.session, 1)
+        self.session.show()  # (out of the tab row, Qt keeps it hidden)
 
     def _action(self, glyph, tone, text, tip="") -> QAction:
         action = QAction(icons.icon(glyph, tone), text, self)
@@ -224,6 +231,7 @@ class SessionCell(QFrame):
     # ---- what it shows ----
     def set_title(self, title: str) -> None:
         self.title = title
+        self.setAccessibleName(title)
         self.head.say(name=title)
 
     def set_state(self, state: str) -> None:
@@ -401,13 +409,14 @@ class SessionGrid(QWidget):
             self._active = None
 
     def arrange(self, order) -> None:
-        """Each session of *order* in its place; a cell that has it already
-        stays untouched."""
+        """Each session of *order* in its place, the added ones into their
+        cells; a cell that has its place already stays untouched."""
         self._cells.sort(key=lambda cell: order.index(cell.session))
         for line, cells in ((self.top, self._cells[:2]), (self.bottom, self._cells[2:])):
             for at, cell in enumerate(cells):
                 if line.indexOf(cell) != at:
                     line.insertWidget(at, cell)
+                cell.take_in()
         self._show_cells()
         if self._active is None and self._cells:
             self.set_active(self._cells[0].session)
@@ -554,7 +563,7 @@ class GridKeeper(QObject):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(_LOOK_MS)
-        self._timer.timeout.connect(self.settle)
+        self._timer.timeout.connect(lambda: self.settle())
 
     # ---- the setting ----
     def mode(self) -> str:
@@ -710,13 +719,14 @@ class GridKeeper(QObject):
         self.grid.moving = True
         self.grid.release(session, away)
         self.grid.moving = False
-        self.settle()
+        self.settle(gone=True)
         return True
 
     # ---- moving them ----
-    def settle(self, show=None) -> None:
+    def settle(self, show=None, *, gone: bool = False) -> None:
         """Put every chosen session where it belongs.  *show*: the session to
-        have on screen then (else what was)."""
+        have on screen then (else what was); *gone*: a cell was taken out, the
+        others move up."""
         window = self.window
         if self._busy or getattr(window, "_closing", False):
             return
@@ -724,6 +734,9 @@ class GridKeeper(QObject):
         wanted, grid = self._wanted(), self.grid
         if not wanted and grid is None:
             return
+        if (wanted and grid is not None and grid.sessions() == self.sessions
+                and show is None and not gone):
+            return  # (a size that changes nothing)
         tabs = window.tabs
         show = show if show is not None else window.current_page()
         focus, native = QApplication.focusWidget(), self._native_screen()
@@ -813,11 +826,14 @@ class GridKeeper(QObject):
         """The keyboard stays where it was (hidden for the move, the widget
         had lost it)."""
         try:
-            if focus is None or not focus.isVisible() or focus.window() is not self.window:
+            if focus is None or focus.window() is not self.window:
                 return
             grid, active = self.grid, self.window.current_page()
-            if grid is not None and grid.session_of(focus) not in (None, active):
-                grid.give_keyboard(active)  # (another session came to the front)
+            if grid is not None and grid.session_of(active) is not None and (
+                    not focus.isVisible() or grid.session_of(focus) not in (None, active)):
+                grid.give_keyboard(active)  # (its session left, or another one came forward)
+                return
+            if not focus.isVisible():
                 return
             if native is not None and focus is native.container:
                 native._focus_embedded()

@@ -8013,7 +8013,8 @@ class DeviceTab(QWidget):
         m_card.layout().addWidget(self.mirror_tab, 1)
         self.mirror_tab.log.connect(self.log)
         self.mirror_tab.video_active_changed.connect(self.screen_active)
-        self.mirror_tab.max_view_changed.connect(self.screen_maximized)
+        if hasattr(self, "screen_maximized"):  # (not on a stand-in)
+            self.mirror_tab.max_view_changed.connect(self.screen_maximized)
         self.mirror_tab.set_device(sdk=getattr(self, "_sdk", None))
         self.controls = ControlsPanel(
             handler,

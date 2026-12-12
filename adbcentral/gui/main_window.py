@@ -3493,7 +3493,9 @@ class MainWindow(QMainWindow):
             tone(w, icons.DEVICE_KINDS[kind][1])
         self.tabs.setCurrentIndex(idx)
         self._update_center()
-        self.side_by_side.opened(w)  # (one that was side by side goes back there)
+        side = getattr(self, "side_by_side", None)  # (a stand-in window has none)
+        if side is not None:
+            side.opened(w)  # (one that was side by side goes back there)
         for hook in ("_remember_recent", "_fold_tree_for_tab"):
             method = getattr(self, hook, None)
             if method is None:

@@ -1255,7 +1255,7 @@ def stylesheet(name: str = "dark") -> str:
         background: {tint("blue", name, 0.09)}; }}
     /* sessions side by side: the cells, the one with the keyboard framed */
     QWidget#sessionGrid {{ background: {c["win"]}; }}
-    QFrame#gridCell {{ background: {c["panel"]}; border: 1px solid {_mix(c["border"], c["frame"], 0.45)};
+    QFrame#gridCell {{ background: {c["panel"]}; border: 1px solid {_mix(c["border"], c["frame"], 0.2)};
         border-radius: 5px; padding: 1px; }}
     QFrame#gridCell[active="true"] {{ border: 2px solid {c["accent"]}; padding: 0; }}
     QWidget#gridCellHead {{ background: {c["chrome"]}; border: none; border-radius: 3px; }}

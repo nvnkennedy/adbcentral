@@ -5,6 +5,7 @@ in less.  A session moves as it is: nothing in it starts again or is lost.
 The real window and device tabs on made-up devices; headless, no adb, scrcpy,
 device or network."""
 import subprocess
+import sys
 
 import pytest
 
@@ -21,6 +22,8 @@ from adbcentral.gui import settings as settings_mod, split_workspace as sw  # no
 from adbcentral.gui.control_api import ControlApi  # noqa: E402
 
 BIG, SMALL = (1920, 1000), (1366, 700)
+in_windows_fonts = pytest.mark.skipif(sys.platform != "win32",
+                                      reason="what fits is measured in Windows' fonts")
 
 
 def _wait(ms=30):
@@ -157,6 +160,12 @@ def test_one_to_four_cells_and_no_fifth(window):
     assert not window.side_by_side.pin(tabs[4])
     assert "4 sessions are side by side already" in window.statusBar().currentMessage()
     assert window.side_by_side.sessions == tabs[:4] and _row(window)[-1] == "Passenger"
+    window.close_page(tabs[0])  # the others move up
+    _wait()
+    grid = window.side_by_side.grid
+    assert _row(window) == ["Pinned (3)", "Passenger"] and grid.sessions() == tabs[1:4]
+    assert [grid.top.indexOf(grid.cell(tab)) for tab in tabs[1:4]] == [0, 1, -1]
+    assert grid.cell(tabs[3]).width() == wide and all(tab.isVisible() for tab in tabs[1:4])
 
 
 def test_nothing_in_a_session_starts_again_or_is_lost(window, monkeypatch):
@@ -301,6 +310,29 @@ def test_the_cell_with_the_keyboard_is_the_current_session(window, qapp):
     assert _row(window) == ["Pinned (1)"] and window._current_tab() is b
 
 
+def test_back_to_a_tab_the_keyboard_goes_to_a_session_still_in_sight(window, qapp):
+    a, b = _open_some(window, 2)
+    _pin(window, a, b)
+    grid = window.side_by_side.grid
+    grid.give_keyboard(b)
+    moves = []
+    window.tabs.currentChanged.connect(moves.append)
+    _size(window, (1900, 980))
+    assert moves == []  # (nothing to do for a size that changes nothing)
+    grid.cell(b).btn_back.click()
+    _wait()
+    assert window._current_tab() is a and a.isAncestorOf(QApplication.focusWidget())
+    assert _row(window) == ["Pinned (1)", "Pixel 8 Pro"]
+
+
+def test_the_pinned_tab_stays_at_the_left(window):
+    a, b = _open_some(window, 2)
+    _pin(window, b)
+    window.tabs.tabBar().moveTab(1, 0)
+    _wait()
+    assert _row(window) == ["Pinned (1)", "Head unit"]
+
+
 def test_a_shell_that_comes_back_leaves_the_keyboard_where_it_is(window, qapp):
     a, b = _open_some(window, 2)
     _pin(window, a, b)
@@ -425,6 +457,7 @@ def test_work_area_theme_and_layout_switches_keep_the_grid(window):
     assert window.side_by_side.grid is grid and grid.sessions() == [a, b]
 
 
+@in_windows_fonts
 def test_the_minimum_a_host_is_told_does_not_grow(qapp, tmp_path, monkeypatch):
     win = _make_window(tmp_path, monkeypatch, embedded=True)
     try:
@@ -587,6 +620,7 @@ def test_the_control_api_lists_every_session(window):
 
 
 # ---- nothing cut -------------------------------------------------------------------------------------
+@in_windows_fonts
 @pytest.mark.parametrize("size", [(1500, 900), (1920, 1000), (2560, 1400)])
 def test_no_page_is_cut_in_a_cell(window, size):
     tabs = _open_some(window, 4)
