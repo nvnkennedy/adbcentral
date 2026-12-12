@@ -708,7 +708,8 @@ class ScrcpySession:
     def stop(self, timeout: float = 5.0) -> None:
         """Ask scrcpy to quit cleanly, as closing its window does, and wait up to
         *timeout* seconds (a recording's MP4 index is written then) before
-        ending the process and the adb clients it started.
+        ending the process and the adb clients it started.  *timeout* 0 asks
+        nothing and ends it at once (it does not answer, or its device is gone).
 
         scrcpy.exe is not a job object, so killing it alone orphaned its
         ``adb shell ... app_process`` server client and any ``adb push`` /
@@ -719,7 +720,7 @@ class ScrcpySession:
 
         try:
             grace = timeout
-            if self.running and os.name == "nt":
+            if timeout > 0 and self.running and os.name == "nt":
                 # TerminateProcess is no request to quit: close the window, and
                 # Ctrl+Break a windowless session (--no-window), which has none
                 _post_close_to_pid(self._proc.pid)

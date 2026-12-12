@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, Q
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 
+from . import screen_limit
 from . import settings as settings_mod
 from . import theme as theme_mod
 from .icons import icon
@@ -404,6 +405,17 @@ class SettingsDialog(QDialog):
         f.addRow("", _hint("A head unit's sound is forwarded as car playback "
                            "(--audio-source=playback --audio-dup --require-audio); any other "
                            "device's as scrcpy forwards it by default. Needs Android 11+."))
+        self.max_screens = QSpinBox()
+        self.max_screens.setRange(1, screen_limit.MOST)
+        self.max_screens.setValue(screen_limit.limit())
+        f.addRow("Screens at once", self.max_screens)
+        f.addRow("", _hint("In all tabs together. A start beyond it pauses a screen you do not "
+                           "see; it starts again when its page shows."))
+        self.lighter_screens = QCheckBox("Lighter video from the third screen on")
+        self.lighter_screens.setChecked(bool(self.cfg.get("lighter_screens", True)))
+        f.addRow("", self.lighter_screens)
+        f.addRow("", _hint("1280 pixels on the longer side, 30 pictures a second. The first two "
+                           "screens, separate windows and recordings keep scrcpy's own video."))
         return w
 
     def _page_logcat(self):
@@ -559,6 +571,8 @@ class SettingsDialog(QDialog):
                 "scrcpy_stay_awake": self.stay.isChecked(),
                 "scrcpy_turn_screen_off": self.tso.isChecked(),
                 "scrcpy_audio": self.audio_enabled.isChecked(),
+                "max_live_screens": self.max_screens.value(),
+                "lighter_screens": self.lighter_screens.isChecked(),
                 "logcat_format": self.logfmt.currentText(),
                 "make_shortcut_first_run": self.shortcut.isChecked(),
                 "auto_update": self.autoupd.isChecked(),

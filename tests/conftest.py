@@ -190,6 +190,16 @@ def _no_open_message_box(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_screens_of_earlier_tests():
+    """A screen an earlier test left "running" (its panel not collected yet)
+    takes no place among those that may run at once."""
+    limit = sys.modules.get("adbcentral.gui.screen_limit")
+    if limit is not None:
+        limit.forget_all()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_winget(monkeypatch):
     """This PC's winget, and what it installed, stay out of the tests."""
     from adbcentral import tools, toolsdl

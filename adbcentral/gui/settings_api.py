@@ -186,6 +186,17 @@ def _sections() -> list:
                     "--audio-dup --require-audio); any other device's as scrcpy forwards it by "
                     "default. Needs Android 11+. A running screen starts again with it, in "
                     "place."),
+             _field("max_live_screens", "Screens at once", "int",
+                    "How many device screens run at the same time, in all tabs together. A start "
+                    "beyond that pauses a screen you do not see; it starts again when its page "
+                    "shows. A screen that records, has its sound turned on or runs in a separate "
+                    "window is never paused. With none to pause, the start is refused. From the "
+                    "next screen start.", lo=1, hi=12, step=1),
+             _field("lighter_screens", "Lighter video from the third screen on", "bool",
+                    "While two screens run, each further one starts with a smaller picture (1280 "
+                    "pixels on its longer side, 30 pictures a second), so that all of them stay "
+                    "smooth. The first two, separate windows and recordings keep scrcpy's own "
+                    "video. From the next screen start."),
          ]},
         {"key": "logcat", "title": "Logcat", "help": "The Logcat page.",
          "fields": [

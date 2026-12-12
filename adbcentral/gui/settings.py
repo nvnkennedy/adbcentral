@@ -75,6 +75,10 @@ DEFAULTS = {
     # Asked for only when ticked: scrcpy's own default is neither.
     "scrcpy_turn_screen_off": False,
     "scrcpy_stay_awake": False,
+    # How many screens run at once, in all pages together (1 to 12), and
+    # whether the third and later ones get smaller video (gui/screen_limit.py).
+    "max_live_screens": 4,
+    "lighter_screens": True,
     "logcat_format": "threadtime",
     # How the Apps page lays out the packages: "list" (one column) or
     # "columns" (top to bottom, then across the page).

@@ -32,7 +32,7 @@ from . import icons
 from . import screen_registry
 from .device_commands import DeviceCommandDispatcher
 from .display_controls import DisplayControls
-from .display_wall import DisplayTile, TileWall, glyph, tiles_state
+from .display_wall import DisplayTile, TileWall, glyph
 from .qtutil import close_jobs, park_thread, run_job, thread_running
 
 # The keys under a tile's screen, in order (names from ADBHandler.KEYS).
@@ -686,11 +686,11 @@ class ScreensPage(TileWall):
             1 for tile in tiles if not tile.panel.is_active() and tile.runs_elsewhere() is not None
         )
         self.btn_start_all.setEnabled(active + elsewhere < count)
-        self.btn_stop_all.setEnabled(active > 0)
+        self.btn_stop_all.setEnabled(active > 0 or bool(self.waiting_tiles()))
         if not count:
             self.summary.setText("No screens shown")
             return
-        state = tiles_state(count, active, elsewhere, len(self._queue))
+        state = self._state_text(count, active, elsewhere)
         self.summary.setText(f"{count} screen{'s' if count != 1 else ''} — {state}")
 
     def _start_tile(self, tile) -> None:

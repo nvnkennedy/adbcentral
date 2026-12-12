@@ -944,6 +944,28 @@ recording may still be waiting, and another would take its place.
 only once it holds data and is not that old file unchanged; it decides what is
 reported as saved.
 
+At most `max_live_screens` screens run at once, in all pages together
+(`gui/screen_limit.py`). Nothing is counted there: every panel is asked
+(`wants_screen()`), so a launch, a retry and a start that waits hold their
+place too, and a start that replaces the panel's own screen keeps it
+(`_start_due` bridges the turn of the event loop in between). A start without a
+place pauses embedded or screencap screens that are out of sight, the least
+recently seen first (`can_pause()`, `pause_screen()`); a paused screen starts
+again when its page shows and there is room (`screen_limit.room().changed`).
+Start all keeps the rest of its queue until then (`TileWall._held`). From the
+third screen on, an embedded start adds `--max-size` and `--max-fps`
+(`_lighten`, the setting `lighter_screens`).
+
+An embedded scrcpy window shares its input queue with ADB Central's window and
+with a host program's: while its thread hangs, none of them gets input. A
+daemon thread (`gui/scrcpy_watch.py`, only while a screen is embedded) asks
+each such window once a second with a `WM_NULL`; one that stays silent for
+`HUNG_S` has its process ended there, as the UI thread may itself be waiting
+for it, and the panel reads the outcome on its next poll
+(`_on_scrcpy_hung`). When the device goes away, `DeviceTab` calls
+`device_gone()` and the embedded scrcpy is ended on a worker without being asked
+first; a scrcpy that records is closed the normal way, for its file's sake.
+
 `still_closing()` is true while a panel is still needed after
 `close_panel()`: a session starting or closing, the scrcpy of an integrated
 recording, the workers that stop and save a recording, a recorder still

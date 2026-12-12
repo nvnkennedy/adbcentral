@@ -5773,7 +5773,19 @@ class DeviceTab(QWidget):
             # waits for this to resume; one still running is left alone.
             self._logcat_recovery("resume_after_reconnect")
             return
+        self._screens_device_gone()
         self._wait_and_reconnect()
+
+    def _screens_device_gone(self) -> None:
+        """The device rebooted or was unplugged: the screens embedded in this
+        tab end at once (MirrorPanel.device_gone), each on a worker."""
+        for page in (self.__dict__.get("mirror_tab"), self.__dict__.get("display_wall")):
+            if page is None:
+                continue
+            try:
+                page.device_gone()
+            except Exception as exc:
+                self.log.emit(f"[WARNING] screen: {exc}")
 
     def _wait_and_reconnect(self, *, adb_restart=False, manual=False, at_least=None):
         """Wait for the device and bring the tab back when it answers.
@@ -7968,6 +7980,7 @@ class DeviceTab(QWidget):
         except Exception as exc:
             self.log.emit(f"[WARNING] could not pause Android shell cleanly: {exc}")
         self._logcat_recovery("suspend_for_device_loss", reboot=True)
+        self._screens_device_gone()
 
         if mode is None:
             # Give adbd time to actually leave before considering the device
