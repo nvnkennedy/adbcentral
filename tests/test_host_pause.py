@@ -134,8 +134,8 @@ class _Panel(QObject):
     def screencap_view(self):
         return None
 
-    def is_active(self):
-        return self.on
+    def is_active(self):  # (MirrorPanel: while it is closing, too)
+        return self.on or self.busy
 
     def still_closing(self):
         return self.busy
@@ -186,6 +186,7 @@ def world(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "kill_adb_server", kill)
     monkeypatch.setattr(tools, "running_tools", lambda folders: w.others)
     monkeypatch.setattr(scrcpy, "stop_all", lambda **k: w.order.append("scrcpy"))
+    monkeypatch.setattr(host_pause, "_WATCH_S", 0.1)
     w.window = mw.MainWindow()
     w.pause = w.window.host_pause
     w.pause.QUIET_S = 3.0
@@ -256,10 +257,46 @@ def test_a_resume_says_when_the_server_does_not_start(qapp, world):
     tab = _Tab()
     world.tabs = [tab]
     _paused(qapp, world)
+    starts = len(_Init.made)
+    world.window._ADB_RETRY_MS = 20
     _Init.answer = (False, "adb.exe is damaged")
     assert _resumed(qapp, world) == {"paused": False, "server": False,
                                      "error": "adb.exe is damaged"}
+    assert len(_Init.made) == starts + 1 + world.window._ADB_RETRIES  # every try was made
     assert tab.calls[-1] == "go on: False"  # the tab offers Reconnect
+    assert tab.calls.count("go on: False") == 1
+    # from here on nothing starts a server by itself: the poll only listens
+    world.window._poll = None
+    world.window._poll_devices()
+    assert _Poll.made[-1] is True
+
+
+def test_a_first_start_that_fails_keeps_the_tabs_for_the_next_one(qapp, world):
+    """The retry that worked 5 s later found no tab to bring back."""
+    tab = _Tab()
+    world.tabs = [tab]
+    _paused(qapp, world)
+    world.window._ADB_RETRY_MS = 200
+    _Init.answer = (False, "not yet")
+    ticket = world.pause.resume()
+    assert _pump(qapp, lambda: world.window._adb_state == "unavailable")
+    assert not ticket.done and not tab.calls[-1].startswith("go on")
+    _Init.answer = (True, "up")
+    assert _pump(qapp, lambda: ticket.done)
+    assert ticket.result["server"] is True and tab.calls[-1] == "go on: True"
+
+
+def test_a_server_somebody_else_started_releases_the_tabs_too(qapp, world):
+    tab = _Tab()
+    world.tabs = [tab]
+    _paused(qapp, world)
+    world.window._ADB_RETRY_MS = 60_000
+    _Init.answer = (False, "not yet")
+    ticket = world.pause.resume()
+    assert _pump(qapp, lambda: world.window._adb_state == "unavailable")
+    world.window._on_devices([])  # the tracker hears a server
+    assert ticket.done and ticket.result["server"] is True
+    assert tab.calls[-1] == "go on: True"
 
 
 @pytest.mark.parametrize("shared, owned, exe, said", [
@@ -363,6 +400,84 @@ def test_embedded_screens_start_again_once_their_device_is_back(qapp, world):
     _pump(qapp, lambda: False, 0.1)
     assert separate.calls == ["stop"]
     assert not world.pause._screens_timer.isActive()
+
+
+def test_a_screen_still_closing_when_the_pause_ends_starts_again(qapp, world):
+    """It was dropped: active, as MirrorPanel is while its scrcpy closes."""
+    world.pause._screens_timer.setInterval(10)
+    panel = _Panel(world.window)
+    world.panels = [panel]
+    _paused(qapp, world)
+    panel.busy = True  # (a pause given up early: its scrcpy has yet to go)
+    _resumed(qapp, world)
+    world.window._live_devices = [Device(serial="S1", state="device")]
+    _pump(qapp, lambda: False, 0.1)
+    assert panel.calls == ["stop"] and world.pause._screens
+    panel.busy = False
+    assert _pump(qapp, lambda: len(panel.calls) == 2)
+    assert panel.calls[1][0] == "start"
+
+
+def test_it_waits_for_the_hourly_update_but_not_for_ever(qapp, world):
+    leave = threading.Event()
+    worker = mw.FunctionThread(lambda: leave.wait(20))
+    world.window._tools_auto = worker
+    world.pause.QUIET_S = 0.6
+    worker.start()
+    try:
+        ticket = world.pause.pause("x")
+        _pump(qapp, lambda: False, 0.3)
+        assert not ticket.done and world.kills == []
+        assert _pump(qapp, lambda: ticket.done)
+        assert ticket.result["paused"]  # (the shut gate keeps it from replacing a file)
+    finally:
+        leave.set()
+        worker.wait(5000)
+
+
+def test_servers_it_started_on_other_ports_stop_and_come_back(qapp, world, monkeypatch):
+    stopped, started = [], []
+    real_kill = tools.kill_adb_server
+    monkeypatch.setattr(tools, "started_ports", lambda: [5037, 5040, 5041])
+    monkeypatch.setattr("adbcentral.devices.server_is_shared", lambda port=5037, *a: port == 5041)
+    monkeypatch.setattr(tools, "is_adb_server_alive",
+                        lambda *a, port=5037, **k: port not in stopped)
+    monkeypatch.setattr(tools, "kill_adb_server",
+                        lambda adb, port: (stopped.append(port), real_kill(adb, port)))
+    monkeypatch.setattr(tools, "ensure_adb_server",
+                        lambda adb=None, timeout=15, port=5037: started.append(port) or True)
+    assert _paused(qapp, world)["server"] == "stopped"
+    assert stopped == [5037, 5040]  # the shared one is left alone
+    _resumed(qapp, world)
+    assert _pump(qapp, lambda: started == [5040])
+
+
+def test_a_server_another_program_starts_again_is_said(qapp, world, monkeypatch):
+    """An ADB Central before 1.3.0 knows nothing of the pause."""
+    monkeypatch.setattr(host_pause, "_WATCH_S", 3.0)
+    threading.Timer(0.8, lambda: setattr(world, "alive", True)).start()
+    world.others = []
+    ticket = world.pause.pause("x")
+    assert _pump(qapp, lambda: world.kills)
+    world.others = [{"pid": 12, "name": "adb.exe", "path": "C:/t/adb.exe"}]
+    assert _pump(qapp, lambda: ticket.done)
+    assert ticket.result["server"] == "other" and ticket.result["running"] == world.others
+    assert len(world.kills) == 1
+
+
+def test_closing_in_the_middle_of_a_pause_still_stops_the_server(monkeypatch):
+    import logging
+
+    from adbcentral.gui import app
+
+    ran = []
+    monkeypatch.setattr(app, "_stop_owned_adb_server", lambda log: ran.append(adbproc.paused()))
+    adbproc.pause("x", wait=0)
+    try:
+        app._stop_adb_server(logging.getLogger("test"))
+    finally:
+        adbproc.resume()
+    assert ran == [None]  # its kill-server may run
 
 
 # ---- it always ends ----------------------------------------------------------------

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 
 
 import pytest
@@ -74,6 +75,282 @@ def test_launch_passes_it_on_and_leaves_the_default_out(monkeypatch):
     assert started[2][started[2].index("--hosting") + 1] == "owned"
     with pytest.raises(ValueError):
         embed.launch(5, hosting="float")
+
+
+# ---- Windows, pretended ------------------------------------------------------------------
+class _Win:
+    """A window of :class:`_Windows`."""
+
+    def __init__(self, rect, parent=0, thread=1, ex=0):
+        self.rect, self.parent, self.thread, self.ex = rect, parent, thread, ex
+        self.owner, self.visible, self.enabled, self.iconic, self.region = 0, True, True, False, None
+        self.cloaked, self.alive = False, True
+
+
+class _Windows:
+    """The calls owned_window makes, on windows that are only numbers: 1 the
+    host's, 2 its area, 9 ADB Central's.  :attr:`order` is front to back."""
+
+    import ctypes
+    from ctypes import wintypes as w
+
+    def __init__(self):
+        self.win = {1: _Win((0, 0, 1000, 800)), 2: _Win((100, 50, 900, 750), parent=1),
+                    9: _Win((0, 0, 10, 10), thread=2)}
+        self.order, self.hung, self.joined = [9, 1], False, set()
+        self.gdi = types.SimpleNamespace(CreateRectRgn=lambda *r: r, DeleteObject=lambda r: 1)
+        self.dwm = types.SimpleNamespace(DwmSetWindowAttribute=self._cloak)
+
+    def _cloak(self, hwnd, what, value, size):
+        assert (what, size) == (13, 4)
+        self.win[hwnd].cloaked = bool(value._obj.value)
+        return 0
+
+    def _put(self, at, rect):
+        at._obj.left, at._obj.top, at._obj.right, at._obj.bottom = rect
+        return 1
+
+    def IsWindow(self, h):
+        return h in self.win and self.win[h].alive
+
+    def GetAncestor(self, h, how):
+        if not self.IsWindow(h):
+            return 0
+        if how == 1:
+            return self.win[h].parent
+        while self.win[h].parent:
+            h = self.win[h].parent
+        return h
+
+    def GetClientRect(self, h, at):
+        if not self.IsWindow(h):
+            return 0
+        left, top, right, bottom = self.win[h].rect
+        return self._put(at, (0, 0, right - left, bottom - top))
+
+    def ClientToScreen(self, h, at):
+        at._obj.x, at._obj.y = self.win[h].rect[:2]
+        return 1
+
+    def GetWindowRect(self, h, at):
+        return self._put(at, self.win[h].rect)
+
+    def IsWindowVisible(self, h):
+        while h:
+            if not self.win[h].visible:
+                return 0
+            h = self.win[h].parent
+        return 1
+
+    def IsWindowEnabled(self, h):
+        return self.win[h].enabled
+
+    def IsIconic(self, h):
+        return self.win[h].iconic
+
+    def GetWindowThreadProcessId(self, h, _pid):
+        return self.win[h].thread
+
+    def AttachThreadInput(self, *_a):
+        return 0
+
+    def GetWindow(self, h, how):
+        if how == 4:
+            return self.win[h].owner
+        at = self.order.index(h)
+        return self.order[at - 1] if at else 0
+
+    def GetWindowLongPtrW(self, h, index):
+        return self.win[h].ex if index == -20 else 0
+
+    def SetWindowLongPtrW(self, h, index, value):
+        if index == -8:
+            self.win[h].owner = value
+        else:
+            assert index == -20 and not (value ^ self.win[h].ex) & 8, "WS_EX_TOPMOST is SetWindowPos's"
+            self.win[h].ex = value
+
+    def _must_answer(self, h):
+        assert not self.hung or h != 9, "this would wait for the thread that hangs"
+
+    def SetWindowPos(self, h, after, x, y, width, height, flags):
+        self._must_answer(h)
+        if not flags & 0x3:
+            self.win[h].rect = (x, y, x + width, y + height)
+        if flags & 0x4:  # NOZORDER
+            return 1
+        top = after == -1 or (after != -2 and self.win[h].ex & 8)
+        self.win[h].ex = self.win[h].ex | 8 if top else self.win[h].ex & ~8
+        self.order.remove(h)
+        if after in (None, 0, -1, -2):
+            # the front of its band: the windows that are always on top
+            # (those of the host's, its dialog 5 say) lie before the others
+            ahead = 0 if top else sum(bool(self.win[o].ex & 8) for o in self.order)
+            self.order.insert(ahead, h)
+        else:
+            self.order.insert(self.order.index(after) + 1, h)
+        return 1
+
+    def ShowWindow(self, h, how):
+        self._must_answer(h)
+        self.win[h].visible = how != 0
+
+    def EnableWindow(self, h, on):
+        self.win[h].enabled = bool(on)
+
+    def SetWindowRgn(self, h, region, _draw):
+        self.win[h].region = region
+        return 1
+
+    def SendMessageTimeoutW(self, h, *_a):
+        return 0 if self.hung or not self.IsWindow(h) else 1
+
+    def DisableProcessWindowsGhosting(self):
+        pass
+
+    def UnhookWinEvent(self, _hook):
+        pass
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    made = _Windows()
+    monkeypatch.setattr(owned_window, "_api", lambda: made)
+    monkeypatch.setattr(owned_window._Guard, "EVERY_S", 0.01)
+    monkeypatch.setattr(owned_window._Guard, "HUNG_EVERY_S", 0.01)
+    monkeypatch.setattr(owned_window._Guard, "ORPHANED_S", 0.3)
+    return made
+
+
+def _soon(done, timeout=3.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if done():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def test_it_is_laid_hidden_and_shown_with_the_area(windows):
+    ours, over = windows.win[9], owned_window.Overlay(9, 2)
+    ours.visible = False
+    over.follow((1, 1))
+    assert ours.rect == (100, 50, 900, 750) and ours.visible and ours.owner == 1
+    windows.win[2].rect = (100, -50, 900, 650)  # scrolled under its parent's edge
+    over.follow((1, 1))
+    assert ours.rect == (100, -50, 900, 650) and ours.region == (0, 50, 800, 700)
+    windows.win[2].visible = False
+    over.follow((1, 1))
+    assert not ours.visible
+    windows.win[2].visible, windows.win[1].iconic = True, True
+    over.follow((1, 1))
+    assert not ours.visible
+    windows.win[1].iconic = False
+    windows.win[1].enabled = False
+    over.follow((1, 1))
+    assert ours.visible and not ours.enabled
+    windows.win[1].enabled = True
+    over.follow((1, 1))
+    assert ours.enabled
+
+
+def test_a_host_that_is_always_on_top_does_not_cover_it(windows):
+    ours, over = windows.win[9], owned_window.Overlay(9, 2)
+    over.follow((1, 1))
+    assert windows.order == [9, 1] and not ours.ex & 8
+    windows.win[5] = _Win((0, 0, 5, 5), ex=8)  # a dialog of the host
+    windows.win[1].ex |= 8
+    windows.order = [5, 1, 9]
+    over.follow((1, 1))
+    assert ours.ex & 8 and windows.order == [5, 9, 1]  # over the host, under its dialog
+    windows.win[1].ex &= ~8
+    windows.win[5].ex &= ~8
+    over.follow((1, 1))
+    assert not ours.ex & 8 and windows.order == [5, 9, 1]
+
+
+def test_a_dialog_the_host_opens_in_the_background_is_not_behind_it(windows):
+    over = owned_window.Overlay(9, 2)
+    over.follow((1, 1))
+    windows.win[5] = _Win((0, 0, 5, 5))
+    windows.order = [9, 5, 1]  # where Windows puts it
+    over.follow((1, 1))
+    assert windows.order == [5, 9, 1]
+
+
+@pytest.mark.parametrize("what", ["minimised", "another page", "moved", "scrolled"])
+def test_while_it_hangs_it_is_not_left_lying_about(windows, what):
+    ours, host, area = windows.win[9], windows.win[1], windows.win[2]
+    over = owned_window.Overlay(9, 2)
+    over.follow((1, 1))
+    over.guard(lambda: None)
+    try:
+        windows.hung = True
+        assert _soon(lambda: ours.owner == 0)  # the host is free of it
+        time.sleep(0.05)
+        assert not ours.cloaked  # the area is still where it was
+        before = host.rect, area.rect
+        if what == "minimised":
+            host.iconic = True
+        elif what == "another page":
+            area.visible = False
+        elif what == "moved":
+            host.rect, area.rect = (50, 0, 1050, 800), (150, 50, 950, 750)
+        else:
+            host.rect = (0, 0, 1000, 400)
+        assert _soon(lambda: ours.cloaked)
+        # back where it was, still hanging: its last picture may show again
+        host.iconic, area.visible = False, True
+        host.rect, area.rect = before
+        assert _soon(lambda: not ours.cloaked)
+        host.iconic = True
+        assert _soon(lambda: ours.cloaked)
+        # it answers again: laid anew, the host's again, in the picture
+        host.iconic, windows.hung = False, False
+        over.follow((1, 1))
+        assert not ours.cloaked and ours.owner == 1 and ours.visible
+    finally:
+        over.close()
+
+
+def test_hanging_with_its_host_gone_it_ends(windows):
+    over, ended = owned_window.Overlay(9, 2), []
+    over.follow((1, 1))
+    over.guard(lambda: ended.append(1))
+    try:
+        windows.hung = True
+        time.sleep(0.5)
+        assert ended == []  # the host is there: the hang may pass
+        windows.win[1].alive = windows.win[2].alive = False
+        assert _soon(lambda: ended == [1])
+    finally:
+        over.close()
+
+
+def test_a_closed_window_is_not_shown_again(qapp, windows, monkeypatch):
+    """File > Exit: the next look, 120 ms later, found it hidden and showed it."""
+    from PySide6.QtWidgets import QWidget
+
+    monkeypatch.setattr(embedding, "host_alive", lambda hwnd: windows.IsWindow(hwnd))
+    monkeypatch.setattr(owned_window.Overlay, "listen", lambda self, moved: True)
+    window = QWidget()
+    monkeypatch.setattr(window, "winId", lambda: 9, raising=False)
+    holder = embedding.OwnedEmbedder(window, 2)
+    gone = []
+    holder.host_closed.connect(lambda: gone.append(1))
+    assert holder.attach() and windows.win[9].visible
+    try:
+        windows.win[9].visible = False
+        holder.window_closed()
+        holder._follow()
+        assert not windows.win[9].visible
+        assert holder._overlay._guard._end.is_set()
+        windows.win[1].alive = windows.win[2].alive = False
+        holder._follow()
+        assert gone == [1]  # the host's end still ends it
+    finally:
+        holder.detach()
+        window.deleteLater()
 
 
 # ---- real windows ----------------------------------------------------------------------
@@ -284,7 +561,7 @@ def test_a_dialog_of_the_host_stays_in_front(host):
     u.ShowWindow(dialog, 4)
     host.move(host.root, -3980, -3980, 300, 200)
     assert host.until(host.in_place)
-    assert dialog in host.above(host.hwnd)
+    assert host.until(lambda: dialog in host.above(host.hwnd))
 
 
 @real
@@ -343,6 +620,54 @@ def test_an_owned_one_follows_the_area(host):
     box = u.w.RECT()
     assert host.until(lambda: u.GetWindowRgnBox(host.hwnd, u.ctypes.byref(box)) and box.top == 40)
     assert (box.left, box.right, box.bottom) == (0, 150, 100)
+
+
+def _cloaked(host):
+    value = host.u.w.DWORD()
+    host.u.ctypes.WinDLL("dwmapi").DwmGetWindowAttribute(
+        host.u.w.HWND(host.hwnd), 14, host.u.ctypes.byref(value), 4)
+    return bool(value.value)
+
+
+@real
+@pytest.mark.parametrize("how", ["minimised", "page", "moved"])
+def test_hanging_it_leaves_the_picture_with_the_area(host, how):
+    host.start("owned")
+    host.say("hang 3")
+    time.sleep(0.8)
+    assert not _cloaked(host)
+    if how == "minimised":
+        host.u.ShowWindow(host.root, 7)
+    elif how == "page":
+        host.u.ShowWindow(host.frame, 0)
+    else:
+        host.move(host.root, -3900, -3900, 300, 200)
+    started = time.perf_counter()
+    assert host.until(lambda: _cloaked(host), 1.5)
+    print(f"{how}: out of the picture after {(time.perf_counter() - started) * 1000:.0f} ms")
+    if how == "moved":
+        assert host.until(lambda: not _cloaked(host) and host.in_place(), 6)
+
+
+@real
+def test_hanging_without_a_host_it_ends(host):
+    host.start("owned")
+    host.say("hang 60")
+    time.sleep(0.8)
+    host.u.DestroyWindow(host.root)
+    started = time.monotonic()
+    assert host.until(lambda: host.guest.poll() is not None, 12)
+    print(f"ended {time.monotonic() - started:.1f} s after the host")
+
+
+@real
+def test_an_always_on_top_host_is_under_it(host):
+    host.u.SetWindowPos(host.root, -1, 0, 0, 0, 0, 0x0013)
+    host.start("owned")
+    assert host.until(lambda: host.hwnd in host.above(host.root))
+    host.u.SetWindowPos(host.root, -2, 0, 0, 0, 0, 0x0013)
+    assert host.until(lambda: not host.u.GetWindowLongPtrW(host.hwnd, -20) & 8
+                      and host.hwnd in host.above(host.root))
 
 
 @real

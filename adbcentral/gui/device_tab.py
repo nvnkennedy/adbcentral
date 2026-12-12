@@ -537,13 +537,18 @@ class _CompletionThread(QThread):
         self.ready.emit(self.line, newline, options)
 
 
+def _server_runs(port) -> bool:
+    """Whether this PC's adb server answers (its socket only)."""
+    from .. import tools
+
+    return tools.is_adb_server_alive(port=port)
+
+
 def _state_if_served(handler):
     """*handler*'s device state, or None when this PC's adb server has gone:
     ``adb get-state`` would start one, a tab at a time, while the main window
     starts it for all of them."""
-    from .. import tools
-
-    if not tools.is_adb_server_alive(port=handler.config.adb_server_port):
+    if not _server_runs(handler.config.adb_server_port):
         return None
     return handler.get_state()
 
@@ -562,6 +567,9 @@ class _ReconnectThread(QThread):
         self.poll_interval = poll_interval
         self._cancelled = threading.Event()
         self._deadline = None  # set once the polling starts
+        # Says whether the adb server runs, where the main window starts it
+        # again should it die: a poll here would start one of adb's own.
+        self.served = None
 
     def cancel(self):
         """Stop waiting; a closed tab must not keep re-connecting its device.
@@ -592,6 +600,10 @@ class _ReconnectThread(QThread):
         cancelled = self._cancelled.is_set
 
         while time.time() < deadline and not cancelled():
+            if self.served is not None and not self.served():
+                if self._cancelled.wait(self.poll_interval):
+                    return
+                continue
             try:
                 if host:
                     try:
@@ -5836,6 +5848,9 @@ class DeviceTab(QWidget):
             initial_delay=0.1 if quick else 3.0,
             poll_interval=0.5 if quick else 2.0,
         )
+        if self._window_mends_server(self.handler):
+            port = self.handler.config.adb_server_port
+            self._rc.served = lambda: _server_runs(port)
         self._rc.done.connect(self._on_reconnected)
         self._rc.start()
 

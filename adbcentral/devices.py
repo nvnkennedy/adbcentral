@@ -742,6 +742,7 @@ def start_shared_server(
     # takes the port first.
     with tools.adb_server_lock():
         status = _start_shared_server(port, adb, restart)
+    tools._restart_over()
     _remember_shared_port(port)
     return status
 

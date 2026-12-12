@@ -14,6 +14,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 from PySide6.QtCore import Qt, QEvent, QPoint, QSize, QThread, Signal, QTimer
 from PySide6.QtWidgets import QDialog
@@ -396,6 +397,14 @@ class _DeviceTracker(QThread):
         self.adb_path = adb_path
         self._stopped = False
         self._sock = None
+        self._expected = 0.0  # when somebody saw the server answer (expect)
+
+    def expect(self) -> None:
+        """The server has just answered somebody else: gone again before a
+        stream has opened, it is lost all the same.  (One that died within a
+        second or two of each restart was never reported, and was started for
+        ever.)"""
+        self._expected = time.monotonic()
 
     def stop(self):
         self._stopped = True
@@ -408,7 +417,6 @@ class _DeviceTracker(QThread):
 
     def run(self):
         import socket
-        import time
         from ..devices import _parse_line
         from ..tools import adb_reply, adb_request, local_adb_port
 
@@ -430,11 +438,17 @@ class _DeviceTracker(QThread):
                 self._sock = s
                 # (Windows takes 2 s to say that nobody listens on a port)
                 s.settimeout(4.0)
+                asked = time.monotonic()
                 try:
                     s.connect((_LOCAL_ADB_HOST, local_adb_port()))
                 except ConnectionRefusedError:
-                    if served and not self._stopped:
+                    # (expected only from before this attempt: Windows takes
+                    # its time, and the server may have started meanwhile)
+                    expected = 0.0 < self._expected < asked
+                    if (served or expected) and not self._stopped:
                         served = False
+                        if expected:
+                            self._expected = 0.0
                         self.lost.emit()
                     raise
                 s.settimeout(2.0)
@@ -515,11 +529,25 @@ def _adb_restart_worker(adb_path):
     return FunctionThread(work)
 
 
+def _no_longer_shared(port) -> bool:
+    """Whether the server on *port* was shared with the network (on record)
+    and now serves this PC only."""
+    try:
+        from ..devices import recorded_shared_ports, server_is_shared
+        from ..tools import local_adb_port
+
+        return (port in [local_adb_port(p) for p in recorded_shared_ports()]
+                and not server_is_shared(port))
+    except Exception:
+        return False
+
+
 def _revive_worker(adb_path, network):
     """A worker that starts the adb server that died (the one start, shared
     with every other caller) and connects the devices in *network*
     (``host:port``) to it again: the new server knows none of them.  ``done``
-    carries ``(it answers, why not)``."""
+    carries ``(it answers, why not, it was shared with the network and is not
+    any more)``."""
 
     def work():
         from .. import adbproc, tools
@@ -527,7 +555,7 @@ def _revive_worker(adb_path, network):
         adb = tools.find_adb(adb_path)
         if not tools.ensure_adb_server(adb, timeout=20.0,
                                        port=tools.local_adb_port()):
-            return False, tools.last_adb_server_error() or "the adb server did not start"
+            return False, tools.last_adb_server_error() or "the adb server did not start", False
 
         def connect(serial):
             try:
@@ -542,7 +570,7 @@ def _revive_worker(adb_path, network):
             thread.start()
         for thread in threads:
             thread.join(10.0)
-        return True, ""
+        return True, "", _no_longer_shared(tools.local_adb_port())
 
     return FunctionThread(work)
 
@@ -2194,11 +2222,11 @@ class MainWindow(QMainWindow):
         It is started again here, once, with the device tabs on it held
         meanwhile.  Before, whoever ran the next adb command started it: the
         15 s poll, and each tab's shell and logcat at the same time."""
+        if not self._closing:
+            self.host_pause.look()  # (another ADB Central may have paused)
         if (self._closing or self._server_task_running()
                 or thread_running(getattr(self, "_adb_init", None))):
             return  # stopped on purpose, or being started: that task goes on
-        import time
-
         from ..tools import local_adb_port
 
         now = time.monotonic()
@@ -2222,17 +2250,26 @@ class MainWindow(QMainWindow):
         worker.fail.connect(lambda why: self._on_server_revived(held, False, why))
         worker.start()
 
-    def _on_server_revived(self, held, ok: bool, why: str) -> None:
-        import time
-
-        self._revive = None
+    def _server_is_back(self) -> None:
+        """The adb server has started: from here its life counts, and its end
+        is noticed even before the device tracker has a stream."""
         self._adb_server_back = time.monotonic()
+        expect = getattr(self._tracker, "expect", None)
+        if expect is not None:
+            expect()
+
+    def _on_server_revived(self, held, ok: bool, why: str, unshared: bool = False) -> None:
+        self._revive = None
         self._start_poll_timer()
         if ok:
-            self._log("[WARNING] The adb server stopped; it was started again.")
+            self._log("[WARNING] The adb server stopped; it was started again."
+                      + (" It was shared with the network and serves this PC only: Device → "
+                         "Share this PC's devices over the network… shares it again."
+                         if unshared else ""))
             self._set_adb_indicator("ready")
-            self._poll_devices()
             self._start_device_tracker()
+            self._server_is_back()
+            self._poll_devices()
             self._release_tabs(held, True, "the adb server's restart")
             return
         # as a start that failed: the retries, and the tabs offer Reconnect
@@ -2264,8 +2301,9 @@ class MainWindow(QMainWindow):
             self._adb_retries_left = self._ADB_RETRIES
             self._set_adb_indicator("ready")
             self._log(f"[OK] {msg}")
-            self._poll_devices()
             self._start_device_tracker()
+            self._server_is_back()
+            self._poll_devices()
             self._start_poll_timer()
         else:
             # A retry that fails the same way is not a new warning.
@@ -2281,10 +2319,18 @@ class MainWindow(QMainWindow):
             self._start_device_tracker()
             if not self._server_task_running():
                 self._start_poll_timer()
-            self._schedule_adb_retry()
-        # Tabs a tools update paused go on now that this start is known.
+            if self._adb_retries_left > 0 and not self._closing:
+                self._schedule_adb_retry()
+                return  # the tabs stay held: the next try may bring them back
+            # (from here on the poll only listens for a server)
+            self._adb_server_given_up = True
+        self._release_waiting(ok, msg)
+
+    def _release_waiting(self, ok: bool, msg: str = "") -> None:
+        """The tabs that wait for the adb server's start (after a tools
+        update, a pause, its death) go on, or offer Reconnect."""
         waiting, self._tabs_awaiting_adb = self._tabs_awaiting_adb, []
-        self._release_tabs(waiting, ok, "the tools update")
+        self._release_tabs(waiting, ok, "the adb server's start")
         self.host_pause.adb_ready(ok, msg)
 
     def _schedule_adb_retry(self) -> None:
@@ -2310,6 +2356,8 @@ class MainWindow(QMainWindow):
         self._last_adb_failure = self._last_poll_error = ""
         if was_down:
             self._log("[OK] ADB server is answering again")
+            self._server_is_back()
+            self._release_waiting(True)
         self._start_poll_timer()
 
     def _server_task_running(self) -> bool:
@@ -2350,10 +2398,13 @@ class MainWindow(QMainWindow):
         if (getattr(self, "_closing", False) or _paused_by_host(self)
                 or thread_running(self._poll)):
             return
-        if self._server_task_running() or getattr(self, "_adb_server_given_up", False):
+        if (self._server_task_running() or getattr(self, "_adb_server_given_up", False)
+                or (getattr(self, "_adb_state", "") == "ready"
+                    and MainWindow.watches_adb_server(self, None))):
             # `adb devices` would auto-start a daemon in the kill→start gap (or
             # re-lock adb.exe mid-replace), or one that only dies again.  A
-            # socket probe can't start one.
+            # socket probe can't start one.  And while the tracker watches a
+            # server that runs, its death is _on_server_lost's to mend.
             socket_only = True
         self._poll = _DevicesPoll(adb_path=None if socket_only else gui_adb_path(),
                                   socket_only=socket_only)
@@ -3694,6 +3745,8 @@ class MainWindow(QMainWindow):
                     tab.finish_adb_restart(bool(getattr(thread, "server_up", False)))
                 except Exception:
                     pass
+            if getattr(self, "_tabs_awaiting_adb", None):
+                self._release_waiting(bool(getattr(thread, "server_up", False)))
             self._start_poll_timer()
             self._poll_devices()
 
@@ -3896,8 +3949,11 @@ class MainWindow(QMainWindow):
         if success:
             self._poll_devices()
             self._start_device_tracker()
+            self._server_is_back()
         held, self._restart_held = self._restart_held, []
         self._release_tabs(held, success, "the ADB restart")
+        if self._tabs_awaiting_adb:
+            self._release_waiting(success, message)
 
     # ---- tool download (adb / scrcpy, auto on install/upgrade) ----
     @staticmethod
@@ -4865,6 +4921,9 @@ class MainWindow(QMainWindow):
         finally:
             self._tearing_down = False
         super().closeEvent(event)
+        embedder = getattr(self, "_embedder", None)
+        if embedder is not None:
+            embedder.window_closed()
 
     def _tear_down(self) -> None:
         # Every starter below checks this, so a worker finishing during teardown

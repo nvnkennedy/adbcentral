@@ -529,6 +529,12 @@ if Signal is not None:
             self._timer = QTimer(self)
             self._timer.setInterval(self.POLL_MS)
             self._timer.timeout.connect(self._follow)
+            self._closed = False
+
+        def window_closed(self) -> None:
+            """The window has closed (File > Exit): it is not laid or shown
+            again.  Only the host's end is still waited for."""
+            self._closed = True
 
         @property
         def parent_handle(self) -> int:
@@ -570,6 +576,8 @@ if Signal is not None:
                 self._timer.stop()
                 self.host_closed.emit()
                 return
+            if self._closed:
+                return
             window = self._window
             keep_to_itself(int(window.winId()))  # (Qt may set the styles again)
             size = host_client_size(self._parent)
@@ -593,6 +601,21 @@ if Signal is not None:
             window.setGeometry(wanted)
             self._asked = (wanted, window.geometry())
 
+    def _end_orphaned() -> None:
+        """The host has gone while ADB Central hangs: nobody sees its window,
+        which has no taskbar button, and nobody could close it.  (On the
+        guard's thread; the adb clients end with the process.)"""
+        import logging
+
+        logging.getLogger("adbcentral.gui").error(
+            "the host program has gone while ADB Central did not answer: ending it")
+        try:
+            from ..scrcpy import stop_all
+
+            stop_all(timeout=1.0)
+        finally:
+            os._exit(1)
+
     class OwnedEmbedder(Embedder):
         """Keeps *window* over the host window *parent*, as a window of its
         own with an input queue of its own (see :mod:`.owned_window`)."""
@@ -612,13 +635,17 @@ if Signal is not None:
             window.show()
             self._follow()
             self._overlay.listen(self._follow)
-            self._overlay.guard()
+            self._overlay.guard(_end_orphaned)
             self._timer.start()  # (what no event tells, and a lost one)
             return True
 
         def detach(self) -> None:
             super().detach()
             self._overlay.close()
+
+        def window_closed(self) -> None:
+            super().window_closed()
+            self._overlay.close()  # (no event of the host, and no guard)
 
         def _follow(self) -> None:
             if self._busy:
@@ -637,6 +664,8 @@ if Signal is not None:
                 self.detach()
                 self.host_closed.emit()
                 return
+            if self._closed:
+                return  # (following it once more would show it again)
             window = self._window
             ratio = float(window.devicePixelRatioF() or 1.0)
             fit = getattr(window, "fit_host_area", None)

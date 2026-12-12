@@ -1433,9 +1433,12 @@ class ADBHandler:
         calls it on exit (Settings → Startup) so no adb daemon is left behind."""
 
         def _do():
+            from .tools import _restart_over
+
             self._kill_server()
             if self.config.adb_server_host:
                 return True  # a remote server answers only its own machine
+            _restart_over()  # (stopped for good: nobody waits for its start)
             alive = is_adb_server_alive(port=self.config.adb_server_port, timeout=0.2)
             if alive:
                 self._emit(logging.WARNING, "the adb server is still running after kill-server")

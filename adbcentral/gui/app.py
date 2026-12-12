@@ -420,9 +420,12 @@ _EXIT_SERVER_WAIT_S = 4.0
 
 
 def _stop_adb_server(log) -> None:
+    from ..adbproc import allowed_while_paused
     from ..tools import server_lock_patience
 
-    with server_lock_patience(_EXIT_SERVER_WAIT_S):
+    # (closed in the middle of a host program's pause, whose stop of the
+    # server ended with the window: this one is the last to do it)
+    with allowed_while_paused(), server_lock_patience(_EXIT_SERVER_WAIT_S):
         _stop_owned_adb_server(log)
 
 

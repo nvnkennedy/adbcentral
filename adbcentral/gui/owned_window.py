@@ -22,6 +22,13 @@ Central's window a few times a second, and while it does not answer, the
 window has no owner (:class:`_Guard`).  What is left is the first moment of a
 hang: a host raised within about half a second of it waits.
 
+A window that hangs cannot be moved or hidden either, and without its owner it
+stays where it is, over other programs, when the host is minimised, moves or
+shows another page.  The compositor can still leave it out ("cloak" it, from
+any thread of its process): the guard does that while the area is not where
+the window was laid.  With the host gone there is nothing left to hang for:
+the guard ends the process after some seconds.
+
 All calls here read the host's windows (Windows answers those itself) or
 change ADB Central's own: none waits for the host's thread.
 """
@@ -31,6 +38,7 @@ from __future__ import annotations
 import logging
 import math
 import threading
+import time
 from typing import NamedTuple, Optional, Tuple
 
 _log = logging.getLogger("adbcentral.gui")
@@ -40,6 +48,10 @@ Rect = Tuple[int, int, int, int]  # left, top, right, bottom in screen pixels
 _GWL_STYLE, _GWL_EXSTYLE, _GWLP_HWNDPARENT = -16, -20, -8
 _WS_CHILD = 0x40000000
 _WS_EX_TOOLWINDOW, _WS_EX_APPWINDOW = 0x00000080, 0x00040000
+_WS_EX_TOPMOST = 0x00000008
+_HWND_TOPMOST, _HWND_NOTOPMOST = -1, -2
+_SWP_ORDER = 0x0001 | 0x0002 | 0x0010 | 0x0200  # NOSIZE | NOMOVE | NOACTIVATE | NOOWNERZORDER
+_DWMWA_CLOAK = 13
 _SWP_QUIET = 0x0004 | 0x0010 | 0x0200  # NOZORDER | NOACTIVATE | NOOWNERZORDER
 _EVENT_DESTROY, _EVENT_LOCATIONCHANGE = 0x8001, 0x800B
 _EVENT_MINIMIZE_START, _EVENT_MINIMIZE_END = 0x0016, 0x0017
@@ -91,6 +103,7 @@ def _api():
     u = ctypes.WinDLL("user32", use_last_error=True)  # (argument types of its own)
     g = ctypes.WinDLL("gdi32")
     k = ctypes.WinDLL("kernel32")
+    d = ctypes.WinDLL("dwmapi")
     long_ptr = ctypes.c_ssize_t
     hook = ctypes.WINFUNCTYPE(None, w.HANDLE, w.DWORD, w.HWND, w.LONG, w.LONG, w.DWORD, w.DWORD)
     for lib, name, args, result in (
@@ -122,13 +135,14 @@ def _api():
         (g, "CreateRectRgn", (ctypes.c_int,) * 4, w.HANDLE),
         (g, "DeleteObject", (w.HANDLE,), w.BOOL),
         (k, "GetCurrentThreadId", (), w.DWORD),
+        (d, "DwmSetWindowAttribute", (w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD), ctypes.c_long),
     ):
         function = getattr(lib, name, None)
         if function is None and name.endswith("LongPtrW"):  # (32-bit Windows)
             function = getattr(lib, name.replace("Ptr", ""))
             setattr(lib, name, function)
         function.argtypes, function.restype = args, result
-    u.ctypes, u.w, u.hook_type, u.gdi, u.kernel = ctypes, w, hook, g, k
+    u.ctypes, u.w, u.hook_type, u.gdi, u.kernel, u.dwm = ctypes, w, hook, g, k, d
     _API.append(u)
     return u
 
@@ -175,12 +189,17 @@ def own(hwnd: int, root: int) -> None:
     u = _api()
     if int(u.GetWindow(hwnd, 4) or 0) != root:  # GW_OWNER
         u.SetWindowLongPtrW(hwnd, _GWLP_HWNDPARENT, root)
-        # just in front of the host: that may have been raised over it while
-        # it had no owner (behind what lies over the host, as a dialog of it)
-        before = int(u.GetWindow(root, 3) or 0)  # GW_HWNDPREV
-        if before != hwnd:
-            u.SetWindowPos(hwnd, before or None, 0, 0, 0, 0,
-                           0x0001 | 0x0002 | 0x0010 | 0x0200)  # NOSIZE | NOMOVE | quiet
+    # a host that is always on top lies over every window that is not
+    on_top = bool(u.GetWindowLongPtrW(root, _GWL_EXSTYLE) & _WS_EX_TOPMOST)
+    if bool(u.GetWindowLongPtrW(hwnd, _GWL_EXSTYLE) & _WS_EX_TOPMOST) != on_top:
+        u.SetWindowPos(hwnd, _HWND_TOPMOST if on_top else _HWND_NOTOPMOST, 0, 0, 0, 0, _SWP_ORDER)
+    # Directly in front of the host, so behind every dialog of it, as a child
+    # window is.  (Windows opens a dialog of a host that is not the active
+    # program just in front of that host: behind this window.  And the host
+    # may have been raised over it while it had no owner.)
+    before = int(u.GetWindow(root, 3) or 0)  # GW_HWNDPREV
+    if before != hwnd:
+        u.SetWindowPos(hwnd, before or None, 0, 0, 0, 0, _SWP_ORDER)
     extra = u.GetWindowLongPtrW(hwnd, _GWL_EXSTYLE)
     wanted = (extra | _WS_EX_TOOLWINDOW) & ~_WS_EX_APPWINDOW
     if wanted != extra:
@@ -198,13 +217,19 @@ def is_foreground(hwnd: int) -> bool:
 class _Guard:
     """Takes the owner from ADB Central's window while its thread hangs, so
     that the host never waits for it (see the module's notes).  The window's
-    next look (:meth:`Overlay.follow`) gives it back."""
+    next look (:meth:`Overlay.follow`) gives it back.  Meanwhile it leaves the
+    window out of the picture where the area has gone from under it, and calls
+    *orphaned* once the host is gone and the hang has lasted
+    :data:`ORPHANED_S`."""
 
     EVERY_S = 0.2
+    HUNG_EVERY_S = 0.05
     ANSWER_MS = 250
+    ORPHANED_S = 5.0
 
-    def __init__(self, overlay):
+    def __init__(self, overlay, orphaned):
         self._overlay = overlay
+        self._orphaned = orphaned
         self._end = threading.Event()
         self._thread = threading.Thread(target=self._run, name="adbcentral-host-guard",
                                         daemon=True)
@@ -213,13 +238,28 @@ class _Guard:
     def _run(self) -> None:
         u = _api()
         answer = u.ctypes.c_size_t()
-        while not self._end.wait(self.EVERY_S):
+        since = None  # when the hang began
+        while not self._end.wait(self.EVERY_S if since is None else self.HUNG_EVERY_S):
             hwnd = self._overlay.hwnd
-            if u.SendMessageTimeoutW(hwnd, 0, 0, 0, 0x0002, self.ANSWER_MS,  # ABORTIFHUNG
+            if u.SendMessageTimeoutW(hwnd, 0, 0, 0, 0x0002,  # WM_NULL, ABORTIFHUNG
+                                     self.ANSWER_MS if since is None else 20,
                                      u.ctypes.byref(answer)):
+                since = None
                 continue
-            if not self._end.is_set() and u.IsWindow(hwnd) and u.GetWindow(hwnd, 4):
-                u.SetWindowLongPtrW(hwnd, _GWLP_HWNDPARENT, 0)
+            if self._end.is_set():
+                return
+            if since is None:
+                since = time.monotonic()
+            # (its owner may have ended, and the window with it: then only
+            # the thread is left hanging)
+            if u.IsWindow(hwnd):
+                if u.GetWindow(hwnd, 4):
+                    u.SetWindowLongPtrW(hwnd, _GWLP_HWNDPARENT, 0)
+                self._overlay.cloak_if_left()
+            if not u.IsWindow(self._overlay.area) and (
+                    time.monotonic() - since >= self.ORPHANED_S):
+                self._orphaned()
+                return
 
     def close(self) -> None:
         self._end.set()
@@ -236,13 +276,33 @@ class Overlay:
         self._disabled = False  # by us, for the host's modal dialog
         self._hooks, self._callback = [], None
         self._guard = None
+        self._laid = None  # the area's rectangles the window was laid over
+        self._cloaked = False
+        self._cloak_lock = threading.Lock()  # (the guard's thread cloaks, too)
 
-    def guard(self) -> None:
+    def cloak(self, on: bool) -> None:
+        """Leave the window out of the picture, or show it again, as it is.
+        Works on a window that hangs, from any thread."""
+        with self._cloak_lock:
+            if on == self._cloaked:
+                return
+            u = _api()
+            value = u.w.BOOL(on)
+            if u.dwm.DwmSetWindowAttribute(self.hwnd, _DWMWA_CLOAK, u.ctypes.byref(value), 4) == 0:
+                self._cloaked = on
+
+    def cloak_if_left(self) -> None:
+        """The window hangs where it is: shown only while the area is still
+        there, as it was."""
+        area = read_area(self.area)
+        self.cloak(area is None or not area.shown or (area.rect, area.seen) != self._laid)
+
+    def guard(self, orphaned) -> None:
         """Keep the host free of this window while it hangs.  Windows'
         "(Not responding)" stand-in, a framed window of its own, would jump up
         over the host's area: none is made."""
         _api().DisableProcessWindowsGhosting()
-        self._guard = _Guard(self)
+        self._guard = _Guard(self, orphaned)
 
     def follow(self, minimum: Tuple[int, int]) -> Optional[Area]:
         """Lay the window over the area as it is now; None when that is gone."""
@@ -254,8 +314,10 @@ class Overlay:
         own(self.hwnd, area.root)
         self._follow_enabled(u, area.enabled)
         if not area.shown or empty(area.seen):
+            self._laid = None
             if u.IsWindowVisible(self.hwnd):
                 u.ShowWindow(self.hwnd, 0)  # SW_HIDE
+            self.cloak(False)
             return area
         place, clip = layout(area, minimum)
         now = u.w.RECT()
@@ -274,6 +336,8 @@ class Overlay:
                 u.gdi.DeleteObject(region)
         if not u.IsWindowVisible(self.hwnd):
             u.ShowWindow(self.hwnd, 8)  # SW_SHOWNA: the host keeps the keyboard
+        self._laid = (area.rect, area.seen)
+        self.cloak(False)  # (the guard may have, while this thread hung)
         return area
 
     def _follow_enabled(self, u, enabled: bool) -> None:

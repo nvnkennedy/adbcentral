@@ -103,8 +103,11 @@ window 1 s into it took 3.0 s with `child` and 0.00 s with `owned`.
 | `POST /v1/focus` | Windows lets another program's window come forward only with the active program's leave. `launch(...).focus()` gives it. From another language call `AllowSetForegroundWindow(pid)` first. The answer says `{"focused": false, "reason"}` when it was refused. |
 | Your window closed | ADB Central ends, as with `child`. |
 
-ADB Central hanging in `owned` leaves its last picture over the area, or your empty area
-once your window was raised over it.
+While ADB Central hangs in `owned`, its last picture stays over the area for as long as the
+area is where it was. Once your window is minimised, moved or shows another page, the
+picture goes within a tenth of a second and comes back when ADB Central answers. If your
+program ends while ADB Central hangs, ADB Central is ended after about 5 s. A host that is
+always on top (`WS_EX_TOPMOST`) keeps ADB Central over it.
 
 ## Pick your framework
 
@@ -419,7 +422,7 @@ POST /v1/device
 | `log` | `text`: a line of ADB Central's log |
 | `settings_changed` | `keys`: settings whose values changed, wherever they were changed (see [Settings](#settings)) |
 | `paused` | Since 1.3.0. `reason`, `timeout_s`, `server`, `running`: what `POST /v1/pause` answered |
-| `resumed` | Since 1.3.0. `why`: `request`, `timeout` (nobody ended the pause) or `failed` (the pause could not be completed; `error` says why) |
+| `resumed` | Since 1.3.0. `why`: `request`, `timeout` (nobody ended the pause), `other` (another ADB Central of this account had paused, and goes on) or `failed` (the pause could not be completed; `error` says why) |
 | `screen_started`, `screen_ended` | Since 1.3.0. `serial`, `display`, `pid`, `window`, `embedded`, `page`; `screen_ended` also `exit_code` and `reason` |
 | `closing` | `reason` (since 1.3.0): `quit` (`POST /v1/quit`, its own File > Exit), `host_closed` (the area has gone) or `update` (it starts again as the new version). Said before anything is torn down: a recording may still be saved after it |
 
@@ -461,9 +464,19 @@ Central starts neither adb nor scrcpy. It answers once that is so:
   **Replace the files only when the list is empty.**
 - `server` says what became of this PC's adb server: `stopped`, `none` (none ran),
   `shared` (it serves other PCs, so it was left running), `other` (another program's, left
-  running) or `running` (it did not stop). ADB Central stops a server it started, and
-  one that runs from its own tools folder.
-- It takes a second or two, and up to about a minute while a recording is saved or a
+  running, or one that another program started again at once) or `running` (it did not
+  stop). ADB Central stops a server it started, on another port too, and any server that
+  runs from its own tools folder (`%USERPROFILE%\.adbcentral\tools`), also when an earlier
+  ADB Central or another window of it started that one: it would keep adb.exe in use.
+- **Every ADB Central of the same Windows account pauses along** (since 1.3.0): the user's
+  own window, one in another program, and `adbcentral` commands in a terminal, which are
+  refused with the reason. Windows finish their recordings first, say the pause, and go on
+  with it. Only `adbcentral update` works meanwhile, so it can be the way your program
+  brings the new files. An ADB Central before 1.3.0, or of another account, knows nothing of
+  it: the server is watched for 3 s after it stopped, and one that comes back is in
+  `server` (`other`) and `running`. To be sure, ask again (`POST /v1/pause`) just before you
+  replace the files.
+- It takes about five seconds, and up to about a minute while a recording is saved or a
   restart of the adb server is under way. Give the request 120 s. When something does
   not stop in time the answer is 409 with the reason, and everything goes on as before:
   ADB Central is never left half paused.
@@ -480,8 +493,10 @@ is not open) answer 409. `GET /v1/devices` still lists the devices from before t
 goes on with the logcats and starts the screens that ran inside ADB Central (a separate
 scrcpy window and cancelled transfers do not come back). It answers when the server has
 started: `{"paused": false, "server": true, "error": ""}`, or `"server": false` with the
-reason. The devices and screens follow a moment later, as USB is read again. Without a
-pause it changes nothing.
+reason once its retries have failed too (504 when that takes over 40 s; it goes on
+trying). The devices and screens follow a moment later, as USB is read again. Without a
+pause it changes nothing. While another ADB Central of this account is paused it answers
+409, and goes on with that one.
 
 **The screens scrcpy shows.** `GET /v1/info` has them in `screens`, and the events
 `screen_started` and `screen_ended` say when that changes:
@@ -500,7 +515,8 @@ is not in the list: it belongs to no display.
 
 **When the adb server dies** (adb.exe crashed, or another program stopped it) ADB Central
 starts it again, connects the network devices with an open tab again, and its shells and
-logcats go on. A server that dies within a minute of each restart is started four times
+logcats go on. A server that was shared with the network comes back for this PC only; the
+log says so, and how to share it again. A server that dies within a minute of each restart is started four times
 in a row, then no more: the log (event `log`) says so and what to do.
 
 ## Settings

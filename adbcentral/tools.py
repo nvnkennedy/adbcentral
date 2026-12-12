@@ -1237,6 +1237,7 @@ def _await_launch(launch: _Launch, port: int, timeout: float) -> bool:
         # follow-up USB work.
         if is_adb_server_alive(port=port, timeout=0.075):
             _LAST_ADB_SERVER_ERROR = ""
+            _restart_over()
             with _server_locked():
                 _settle(port, alive=True)
             return True
@@ -1314,6 +1315,7 @@ def ensure_adb_server(
     probe_timeout = min(0.10, max(0.02, timeout))
     if is_adb_server_alive(port=port, timeout=probe_timeout):
         _LAST_ADB_SERVER_ERROR = ""
+        _restart_over()
         # Credit a launcher whose server is up, but never wait for the lock on
         # this fast path (owned_adb_server settles it later otherwise).
         if _INFLIGHT and _SERVER_LOCK.acquire(blocking=False):
@@ -1322,9 +1324,12 @@ def ensure_adb_server(
             finally:
                 _SERVER_LOCK.release()
         return True
+    # (another ADB Central that has just stopped it starts it again)
+    adbproc.await_neighbours(timeout)
     with _server_locked():
         if is_adb_server_alive(port=port, timeout=probe_timeout):
             _LAST_ADB_SERVER_ERROR = ""
+            _restart_over()
             _settle(port, alive=True)
             return True
         launch = _INFLIGHT.get(port)
@@ -1390,6 +1395,26 @@ def adb_server_lock():
     return _SERVER_LOCK
 
 
+# How long the other ADB Centrals leave the start to the one that stopped the
+# server, should it not say sooner that it runs again.
+_RESTART_NOTE_S = 20.0
+
+
+def _restart_over() -> None:
+    """The adb server this process stopped answers again, or stays stopped."""
+    from . import neighbours
+
+    if os.path.exists(neighbours._path("restart")):
+        neighbours.unsay("restart")
+
+
+def started_ports() -> list:
+    """The ports whose adb server this process started (see
+    :func:`owned_adb_server`, which says whether it still is that one)."""
+    with _server_locked():
+        return sorted(set(_STARTED_HERE) | set(_INFLIGHT))
+
+
 def kill_adb_server(
     adb_path: str | None = None,
     port: int = DEFAULT_ADB_SERVER_PORT,
@@ -1411,6 +1436,11 @@ def kill_adb_server(
     :func:`server_lock_patience` both waits are cut to the patience left
     (``kill-server`` still gets a second)."""
     port = local_adb_port(port)
+    if port == local_adb_port() and adbproc._Gate.reason is None:
+        # said before it stops, so that no other ADB Central starts one first
+        from . import neighbours
+
+        neighbours.say("restart", "on", "", _RESTART_NOTE_S)
     with _server_locked():
         launch = _INFLIGHT.get(port)
         if launch is not None:

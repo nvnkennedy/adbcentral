@@ -275,11 +275,19 @@ def _pause_text(reason: str) -> str:
 
 def paused() -> Optional[str]:
     """Why nothing starts for the calling thread ("ADB Central is paused:
-    ..."), or None while it may start adb and scrcpy."""
+    ..."), or None while it may start adb and scrcpy.  Another ADB Central of
+    this account that is paused counts too (see :mod:`adbcentral.neighbours`)."""
     if getattr(_Gate.exempt, "on", False):
         return None
     reason = _Gate.reason
-    return None if reason is None else _pause_text(reason)
+    if reason is not None:
+        return _pause_text(reason)
+    from . import neighbours
+
+    for note in neighbours.others("pause"):
+        if note.state == "paused":
+            return _pause_text(note.reason)
+    return None
 
 
 def check_paused() -> None:
@@ -331,17 +339,44 @@ def allowed_while_paused():
         _Gate.exempt.on = outer
 
 
+# A neighbour that restarts the adb server is waited for this long at most.
+_NEIGHBOUR_S = 10.0
+
+
+def await_neighbours(wait: float = _NEIGHBOUR_S) -> None:
+    """Wait while another ADB Central of this account has stopped the adb
+    server to start it again: any adb command would start one in between."""
+    from . import neighbours
+
+    if getattr(_Gate.exempt, "on", False):
+        return
+    deadline = time.monotonic() + max(0.0, wait)
+    while neighbours.others("restart") and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+
 @contextmanager
 def starting():
     """Around every start of adb or scrcpy: raises :class:`AdbPaused` while
     paused.  A pause waits for the block to end, so a process it starts is
-    either on record (:func:`track`) when the pause looks, or never started."""
+    either on record (:func:`track`) when the pause looks, or never started.
+
+    Inside a block of the same thread it is part of that one: what has begun
+    (an update that swaps a folder, then copies from it) is finished."""
+    inside = getattr(_Gate.exempt, "depth", 0)
+    if not inside:
+        check_paused()  # (the neighbours' notes are read outside the lock)
+        await_neighbours()
     with _Gate.cond:
-        check_paused()
+        if (not inside and _Gate.reason is not None
+                and not getattr(_Gate.exempt, "on", False)):
+            raise AdbPaused(_pause_text(_Gate.reason))
         _Gate.starting += 1
+    _Gate.exempt.depth = inside + 1
     try:
         yield
     finally:
+        _Gate.exempt.depth = inside
         with _Gate.cond:
             _Gate.starting -= 1
             _Gate.cond.notify_all()

@@ -113,6 +113,49 @@ def test_the_real_process_pauses_resumes_and_quits_while_paused(tmp_path, monkey
     assert tadb.process.wait(timeout=60) == 0
 
 
+def test_two_real_ones_pause_and_go_on_together(tmp_path, monkeypatch):
+    """The user's own window beside the one in a host program."""
+    for key, value in _env(tmp_path).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(embed, "command",
+                        lambda exe=None: [sys.executable, "-m", "adbcentral.gui.app"])
+    monkeypatch.setenv("ANDROID_ADB_SERVER_PORT", "59372")  # never this PC's adb server
+    monkeypatch.setenv("PATH", "")
+    made = []
+
+    def reason(central):
+        info = central.info()
+        return info["pause_reason"] if info["paused"] else None
+
+    def becomes(central, wanted):
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            if reason(central) == wanted:
+                return True
+            time.sleep(0.1)
+        return False
+
+    try:
+        for _ in range(2):
+            made.append(embed.launch(None, timeout=120))
+        one, two = made
+        assert one.pause("replacing adb")["paused"] is True
+        assert becomes(two, "replacing adb")
+        with pytest.raises(embed.ADBCentralError, match="another ADB Central") as caught:
+            two.resume()
+        assert caught.value.status == 409 and reason(two) == "replacing adb"
+        one.resume()
+        assert becomes(two, None) and reason(one) is None
+        # the one that paused crashes: the other one goes on all the same
+        one.pause("again")
+        assert becomes(two, "again")
+        os.kill(one.pid, 9 if os.name != "nt" else 15)
+        assert becomes(two, None)
+    finally:
+        for central in made:
+            central.close(timeout=60)
+
+
 # ---- a host that hangs ---------------------------------------------------------------
 class _Hidden:
     """A window that is never shown, on a thread that takes no messages."""

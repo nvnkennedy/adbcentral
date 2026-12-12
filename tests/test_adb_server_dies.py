@@ -28,17 +28,20 @@ class Server:
         self.sock.bind(("127.0.0.1", port))
         self.sock.listen(5)
         self.port = self.sock.getsockname()[1]
-        self.conns = []
+        self.conns, self.dead = [], False
         threading.Thread(target=self._serve, daemon=True).start()
 
     def _serve(self):
         while True:
             try:
                 conn, _ = self.sock.accept()
+                self.conns.append(conn)
+                if self.dead:  # (accepted as it died: a process takes it along)
+                    conn.close()
+                    return
                 conn.recv(int(conn.recv(4), 16))
                 payload = b"R58M1\tdevice model:Pixel\n"
                 conn.sendall(b"OKAY" + b"%04x" % len(payload) + payload)
-                self.conns.append(conn)
             except (OSError, ValueError):
                 return
 
@@ -48,6 +51,7 @@ class Server:
             conn.close()
 
     def die(self):
+        self.dead = True
         try:  # (wakes the accept, so the port really closes)
             self.sock.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -207,6 +211,71 @@ def test_a_server_that_keeps_dying_is_not_started_for_ever(qapp, world):
     assert polls == [True]
 
 
+@pytest.mark.parametrize("lives", [0.1, 1.0])
+def test_the_limit_holds_for_a_server_that_dies_at_once(qapp, world, lives):
+    """Through the tracker itself: a server that died before a stream had
+    opened was never reported, and the polls started it for ever."""
+    window, real = world.window, tools.ensure_adb_server
+
+    def ensure(*args, **kw):
+        ok = real(*args, **kw)
+        threading.Timer(lives, world.server.die).start()
+        return ok
+
+    tools.ensure_adb_server = ensure  # (the fixture's patch is undone later)
+    try:
+        world.server.die()
+        assert _pump(qapp, lambda: window._adb_server_given_up, 60), (
+            f"started {len(world.starts)} times, deaths seen {window._adb_server_deaths}")
+        _pump(qapp, lambda: False, 3.0)
+    finally:
+        tools.ensure_adb_server = real
+    assert len(world.starts) == window._SERVER_RESTARTS
+
+
+def test_the_poll_starts_no_server_while_the_tracker_watches(qapp, world, monkeypatch):
+    polls = []
+
+    class Seen(_Inert):
+        def __init__(self, adb_path=None, *, socket_only=False, parent=None):
+            polls.append(socket_only)
+            super().__init__(adb_path, socket_only=socket_only, parent=parent)
+
+    monkeypatch.setattr(mw, "_DevicesPoll", Seen)
+    world.window._poll = None
+    world.window._adb_state = "ready"
+    world.window._poll_devices()
+    assert polls == [True]
+
+
+def test_a_tab_waiting_for_its_device_asks_only_a_server_that_runs(qapp):
+    from adbcentral.gui.device_tab import _ReconnectThread
+
+    asked, runs = [], [False]
+    handler = types.SimpleNamespace(config=types.SimpleNamespace(host=None),
+                                    get_state=lambda: asked.append(1) or "offline")
+    wait = _ReconnectThread(handler, timeout=20, initial_delay=0, poll_interval=0.02)
+    wait.served = lambda: runs[0]
+    wait.start()
+    try:
+        _pump(qapp, lambda: False, 0.3)
+        assert asked == []
+        runs[0] = True
+        assert _pump(qapp, lambda: asked)
+    finally:
+        wait.cancel()
+        assert wait.wait(5000)
+
+
+def test_a_shared_server_that_comes_back_for_this_pc_only_is_said(qapp, world, monkeypatch):
+    monkeypatch.setattr("adbcentral.devices.recorded_shared_ports", lambda: [world.server.port])
+    monkeypatch.setattr("adbcentral.devices.server_is_shared", lambda *a, **k: False)
+    monkeypatch.setattr(tools, "local_adb_port", lambda port=None: port or world.server.port)
+    world.window._on_server_lost()
+    assert _pump(qapp, lambda: _lines(world))
+    assert "serves this PC only" in _lines(world)[0] and "shares it again" in _lines(world)[0]
+
+
 def test_deaths_far_apart_do_not_add_up(qapp, world):
     window = world.window
     for n in range(window._SERVER_RESTARTS + 2):
@@ -219,6 +288,7 @@ def test_deaths_far_apart_do_not_add_up(qapp, world):
 def test_a_server_that_does_not_come_back_is_said(qapp, world):
     tab = _Tab("R58M1")
     world.tabs, world.works = [tab], False
+    world.window._ADB_RETRIES = 0
     world.window._on_server_lost()
     assert _pump(qapp, lambda: tab.calls == ["hold", False])
     assert any("did not start again: adb.exe crashed" in line for line in world.logged)

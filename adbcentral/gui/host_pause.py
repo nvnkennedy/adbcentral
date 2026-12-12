@@ -19,6 +19,10 @@ It goes one way, in this order:
    to stop;
 5. the answer says what runs of adb and scrcpy all the same.
 
+Another ADB Central of this account shares the adb server and the tools
+folder: its window pauses along and goes on with this one (``_follow``; see
+:mod:`adbcentral.neighbours`), and this one waits for its recordings too.
+
 A step that fails or does not end in time fails the pause: the request says
 so and everything comes back.  The window is never left half paused, and a
 pause nobody ends (the host crashed) ends by itself.
@@ -34,7 +38,7 @@ import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .. import adbproc
+from .. import adbproc, neighbours
 from .fileutil import _alive
 from .qtutil import FunctionThread, disconnect_signals, park_thread, thread_running
 
@@ -83,6 +87,9 @@ _STARTS_S = 8.0
 _SERVER_S = 10.0
 # An ended process leaves the process table a moment later.
 _GONE_S = 2.0
+# A stopped server is watched this long: a program that does not know of the
+# pause (an ADB Central before 1.3.0, another tool) starts it again at once.
+_WATCH_S = 3.0
 
 
 def _await_clients(cancelled) -> None:
@@ -119,8 +126,27 @@ def _below(path: str, folder: str) -> bool:
     return norm(path).startswith(norm(folder).rstrip(os.sep) + os.sep)
 
 
-def stop_server() -> tuple:
-    """Stop this PC's adb server where it is ADB Central's to stop: one it
+def stop_servers() -> tuple:
+    """:func:`stop_server` for this PC's adb server, and for those this ADB
+    Central started on other ports.  ``(what, executables, other ports
+    stopped)``: *what* is the first one's."""
+    from .. import tools
+
+    local = tools.local_adb_port()
+    what, executable = stop_server(local)
+    executables, stopped = [executable], []
+    for port in tools.started_ports():
+        if port == local:
+            continue
+        ended, executable = stop_server(port)
+        executables.append(executable)
+        if ended == "stopped":
+            stopped.append(port)
+    return what, [path for path in executables if path], stopped
+
+
+def stop_server(port: int) -> tuple:
+    """Stop the adb server on *port* where it is ADB Central's to stop: one it
     started, or one that runs from ADB Central's own tools folder (left
     running by an earlier ADB Central, see Settings › Startup).  A server
     shared on the network and another program's are left alone.  Returns
@@ -129,7 +155,6 @@ def stop_server() -> tuple:
     from .. import tools
     from ..devices import server_is_shared
 
-    port = tools.local_adb_port()
     if not tools.is_adb_server_alive(port=port, timeout=0.5):
         return "none", ""
     executable = (tools.adb_server_status(port) or {}).get("executable") or ""
@@ -163,6 +188,32 @@ def _still_running(folders, expect_none: bool) -> list:
         time.sleep(0.1)
 
 
+def _started_by_another(cancelled) -> str:
+    """Watch the server's port for :data:`_WATCH_S`; the executable of a
+    server somebody else has started there ("?" when it does not say), or ""."""
+    from .. import tools
+
+    port = tools.local_adb_port()
+    deadline = time.monotonic() + _WATCH_S
+    while time.monotonic() < deadline and not cancelled.is_set():
+        if tools.is_adb_server_alive(port=port, timeout=0.2):
+            return (tools.adb_server_status(port) or {}).get("executable") or "?"
+        time.sleep(0.1)
+    return ""
+
+
+def _stop_along(folders, cancelled) -> dict:
+    """Step 4 for a window that pauses because another ADB Central does: the
+    adb server is that one's business."""
+    from .. import scrcpy
+
+    if not adbproc.wait_started(_STARTS_S):
+        raise RuntimeError("an update of adb or scrcpy is still under way")
+    scrcpy.stop_all()
+    adbproc.end_clients()
+    return {"server": "other", "folders": folders, "ports": [], "running": []}
+
+
 def _stop_all(folders, cancelled) -> dict:
     """Step 4 and 5, with the gate shut."""
     from .. import scrcpy, tools
@@ -178,11 +229,25 @@ def _stop_all(folders, cancelled) -> dict:
     adbproc.end_clients()
     if cancelled.is_set():
         return {}
-    server, executable = stop_server()
-    if executable:
-        folders = list(folders) + [os.path.dirname(executable)]
-    return {"server": server, "folders": folders,
+    server, executables, ports = stop_servers()
+    if server == "stopped":
+        again = _started_by_another(cancelled)
+        if again:
+            server = "other"
+            executables.append(again if again != "?" else "")
+    folders = list(folders) + [os.path.dirname(path) for path in executables if path]
+    return {"server": server, "folders": folders, "ports": ports,
             "running": _still_running(folders, server in ("none", "stopped"))}
+
+
+def _start_ports(ports) -> None:
+    """Start the servers on other ports again that the pause stopped: the
+    tabs on them would have adb start one that nobody owns."""
+    from .. import tools
+    from .adb_path import gui_adb_path
+
+    for port in ports:
+        tools.ensure_adb_server(gui_adb_path(), port=port)
 
 
 # --------------------------------------------------------------------------- #
@@ -193,7 +258,9 @@ class HostPause(QObject):
     is called on the window's thread and returns at once."""
 
     paused = Signal(object)  # the answer of the pause that has begun
-    resumed = Signal(object)  # {"why": "request" | "timeout" | "failed", "error"}
+    # {"why": "request" | "timeout" | "failed" | "other", "error"}; "other":
+    # the other ADB Central it paused along with goes on
+    resumed = Signal(object)
 
     POLL_MS = 100
     # Recordings being saved, screens closing, a restart or a share ending.
@@ -204,6 +271,10 @@ class HostPause(QObject):
     # Screens that ran start again once their device is back, if it is so soon.
     SCREENS_S = 60.0
     SCREENS_POLL_MS = 500
+    # How often the other ADB Centrals' notes are read, and how long one that
+    # does not answer (it hangs) is waited for.
+    NEIGHBOURS_MS = 1000
+    NEIGHBOUR_ANSWER_S = 3.0
 
     def __init__(self, window):
         super().__init__(window)
@@ -230,6 +301,13 @@ class HostPause(QObject):
         self._watchdog = self._timer(int(self.WORKER_S * 1000), self._worker_lost, once=True)
         self._expiry = self._timer(0, lambda: self.resume("timeout"), once=True)
         self._screens_timer = self._timer(self.SCREENS_POLL_MS, self._start_screens)
+        self._own = False  # a host of this window asked for the pause
+        self._began = 0.0
+        self._ports = []  # adb servers on other ports it stopped
+        self._say("idle")
+        self._neighbours_timer = self._timer(self.NEIGHBOURS_MS, self.look)
+        self._neighbours_timer.start()
+        QTimer.singleShot(0, self.look)
 
     def _timer(self, interval, slot, once=False):
         timer = QTimer(self)
@@ -248,6 +326,30 @@ class HostPause(QObject):
         """Why something is refused now, as a sentence."""
         return "ADB Central is paused" + (f": {self.reason}" if self.reason else "")
 
+    # ---- the other ADB Centrals of this account ----
+    def _say(self, state: str, seconds: float = 1e9) -> None:
+        neighbours.say("pause", state, self.reason, seconds)
+
+    @staticmethod
+    def _leader():
+        """The note of another ADB Central that is paused, or about to be."""
+        return next((note for note in neighbours.others("pause")
+                     if note.state in ("pausing", "paused")), None)
+
+    def look(self) -> None:
+        """Pause along with another ADB Central, and go on when it does."""
+        if self._closed or self._own:
+            return
+        leader = self._leader()
+        if leader is not None and self.state == RUNNING:
+            self._follow(leader)
+        elif leader is None and self.state != RUNNING and self._abort is None:
+            self._end("other", "", None)
+
+    def _follow(self, leader) -> None:
+        self.reason = leader.reason
+        self._begin()
+
     # ---- requests ----
     def pause(self, reason: str = "", timeout_s: float = DEFAULT_TIMEOUT_S) -> Ticket:
         """Pause for at most *timeout_s*; the ticket's result is ``{"paused":
@@ -259,7 +361,14 @@ class HostPause(QObject):
             return ticket
         self.reason, self._timeout_s = str(reason or ""), float(timeout_s)
         self._tickets.append(ticket)
-        if self.state == PAUSED:
+        along, self._own = self.state != RUNNING and not self._own, True
+        if along and self.state == PAUSED and self._job is None:
+            # paused along with another one so far: now for a host of its own
+            self.state = PAUSING
+            self._show()
+            self._shut(self._folders)
+        elif self.state == PAUSED:
+            self._say("paused", self._timeout_s + 5)
             adbproc.pause(self.reason, wait=0)  # (the reason a refusal gives)
             self._expiry.start(int(self._timeout_s * 1000))
             self._show()
@@ -284,6 +393,19 @@ class HostPause(QObject):
         if self._closed:
             ticket.fail("ADB Central is closing")
             return ticket
+        leader = self._leader() if self.state == PAUSED else None
+        if leader is not None:
+            # it stays paused along with the other one
+            self._own = False
+            self.reason = leader.reason
+            self._expiry.stop()
+            self._say("followed")
+            adbproc.pause(self.reason, wait=0)
+            self._show()
+            ticket.fail("another ADB Central on this PC is paused"
+                        + (f" ({leader.reason})" if leader.reason else "")
+                        + "; this one goes on when that one does")
+            return ticket
         if self.state == RUNNING:
             if self._resuming:
                 self._resuming.append(ticket)  # the server is still starting
@@ -291,13 +413,17 @@ class HostPause(QObject):
                 ready = getattr(self._window, "_adb_state", "") == "ready"
                 ticket.complete({"paused": False, "server": ready, "error": ""})
             return ticket
-        self._resuming.append(ticket)
+        self._end(why, error, ticket)
+        return ticket
+
+    def _end(self, why, error, ticket) -> None:
+        if ticket is not None:
+            self._resuming.append(ticket)
         if self.state == PAUSING and self._job is not None:
             self._abort = (why, error)  # (_reopen once the worker is back)
             self._cancelled.set()
         else:
             self._reopen(why, error)
-        return ticket
 
     def give_up(self, ticket: Ticket) -> None:
         """Nobody waits for *ticket* any more (its request ran out of time
@@ -314,8 +440,10 @@ class HostPause(QObject):
         it is, so the way out starts no adb either."""
         self._closed = True
         self._cancelled.set()
-        for timer in (self._quiet_timer, self._watchdog, self._expiry, self._screens_timer):
+        for timer in (self._quiet_timer, self._watchdog, self._expiry, self._screens_timer,
+                      self._neighbours_timer):
             timer.stop()
+        neighbours.unsay("pause")
         job, self._job = self._job, None
         if job is not None:
             disconnect_signals(job, ("done", "fail"))
@@ -378,7 +506,10 @@ class HostPause(QObject):
         self.state = PAUSING
         self._abort = None
         self._cancelled = threading.Event()
-        self._deadline = time.monotonic() + self.QUIET_S
+        self._began = time.monotonic()
+        self._deadline = self._began + self.QUIET_S
+        self._say("pausing" if self._own else "following",
+                  self.QUIET_S + 2 * self.WORKER_S)
         self._screens_timer.stop()
         waiting, self._resuming = self._resuming, []
         for ticket in waiting:
@@ -440,8 +571,10 @@ class HostPause(QObject):
     def _look_for_quiet(self) -> None:
         """Wait for what must end by itself: cutting it would lose a
         recording, or leave the adb server half restarted."""
-        waiting = ""
-        if self._window._server_worker_running():
+        waiting, updating = self._neighbours_busy(), False
+        if waiting:
+            pass
+        elif self._window._server_worker_running():
             waiting = "a restart, a share or an update of adb is still running"
         else:
             for panel in self._panels():
@@ -453,12 +586,29 @@ class HostPause(QObject):
                     panel.stop()  # (started again meanwhile)
                 if panel.still_closing():
                     waiting = "a screen or a recording is still being closed"
-        if not waiting:
+            # The hourly update of adb and scrcpy.  Not longer than anything
+            # else: once the gate is shut it replaces no file any more.
+            updating = thread_running(getattr(self._window, "_tools_auto", None))
+        late = time.monotonic() >= self._deadline
+        if not waiting and (late or not updating):
             self._quiet_timer.stop()
             self._hold()
-        elif time.monotonic() >= self._deadline:
+        elif late:
             self._quiet_timer.stop()
             self._reopen("failed", waiting)
+
+    def _neighbours_busy(self) -> str:
+        """What another ADB Central still has to finish before the adb server
+        stops under it ("" when nothing)."""
+        if not self._own:
+            return ""
+        for note in neighbours.others("pause"):
+            if note.state == "following":
+                return "another ADB Central on this PC is still closing its screens"
+            if (note.state == "idle"
+                    and time.monotonic() - self._began < self.NEIGHBOUR_ANSWER_S):
+                return "another ADB Central on this PC has not answered"
+        return ""
 
     # ---- 2: the tabs and the window's own adb threads ----
     def _hold(self) -> None:
@@ -501,15 +651,28 @@ class HostPause(QObject):
     def _shut(self, folders) -> None:
         self._folders = folders
         adbproc.pause(self.reason, wait=0)
-        cancelled = self._cancelled
-        self._work(lambda: _stop_all(folders, cancelled), self._stopped)
+        own, cancelled = self._own, self._cancelled
+        if own:
+            # (before the server stops: no other ADB Central starts one then)
+            self._say("paused", self._timeout_s + self.WORKER_S)
+        stop = _stop_all if own else _stop_along
+        self._work(lambda: stop(folders, cancelled),
+                   lambda found: self._stopped(found, own))
 
-    def _stopped(self, found) -> None:
+    def _stopped(self, found, own: bool) -> None:
         self._folders = found.pop("folders")
+        if self._own and not own:
+            self._shut(self._folders)  # a host of this window asked meanwhile
+            return
+        self._ports += [port for port in found.pop("ports") if port not in self._ports]
         self.state = PAUSED
         adbproc.pause(self.reason, wait=0)  # (a later request's reason)
         self._answer = dict(found)
-        self._expiry.start(int(self._timeout_s * 1000))
+        if own:
+            self._say("paused", self._timeout_s + 5)
+            self._expiry.start(int(self._timeout_s * 1000))
+        else:
+            self._say("followed")
         self._show()
         answer = self._reply()
         left = ", ".join(f"{p['name']} ({p['pid']})" for p in answer["running"])
@@ -549,11 +712,17 @@ class HostPause(QObject):
             self._begin()
             self._tickets = tickets + self._tickets
             return
+        self._own = False
+        self._say("idle")
         tickets, self._tickets, self._answered = self._tickets, [], []
         said = f"ADB Central could not pause: {error}" if why == "failed" else (
             "resumed before the pause was complete")
         for ticket in tickets:
             ticket.fail(said)
+        leader = self._leader()
+        if leader is not None:
+            self._follow(leader)  # (the tabs it holds stay held)
+            return
         from ..tools import clear_tools_cache
 
         clear_tools_cache()  # the host may have put other releases there
@@ -565,6 +734,10 @@ class HostPause(QObject):
             window._log("[INFO] The pause ended"
                         + (f" by itself after {self._timeout_s:g} s" if why == "timeout" else "")
                         + ": the adb server starts and the devices come back…")
+        ports, self._ports = self._ports, []
+        if ports:
+            threading.Thread(target=_start_ports, args=(ports,), name="adbcentral-ports",
+                             daemon=True).start()
         starting = window._back_from_pause()
         self.resumed.emit({"why": why, "error": error})
         if not starting:
@@ -573,7 +746,8 @@ class HostPause(QObject):
             self.adb_ready(True, "")
 
     def adb_ready(self, ok: bool, message: str) -> None:
-        """The adb server's start has reported (MainWindow._on_adb_ready)."""
+        """The adb server has started, or no try to start it is left
+        (MainWindow._release_waiting)."""
         if self.active or self._closed:
             return
         waiting, self._resuming = self._resuming, []
@@ -598,9 +772,10 @@ class HostPause(QObject):
         """Start the screens that ran, each once its tab has its device back."""
         waiting = []
         for panel, spec in self._screens:
-            if not _alive(panel) or getattr(panel, "_closing", False) or panel.is_active():
+            if not _alive(panel) or getattr(panel, "_closing", False) or panel._screen_wanted():
                 continue  # its tab closed, or somebody started it
-            if not self._device_back(panel):
+            # (active but not wanted: it is still closing the one that ran)
+            if panel.is_active() or not self._device_back(panel):
                 waiting.append((panel, spec))
                 continue
             try:
