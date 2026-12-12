@@ -33,6 +33,7 @@ from ..scrcpy import TUNNEL_PORT_FIREWALL_RANGE
 from . import embedding, icons, theme
 from .connect_dialog import firewall_warning
 from .log_panel import LogPanel, classify as classify_log_line
+from .session_grid import MOST as GRID_MOST, PIN_TIP, UNPIN_TIP, GridKeeper
 from .sessions import SessionStore, session_identity
 from .session_cards import (
     PINNED, SEARCH, STATE, SecondPress, SessionCards, WrappingButton, state_words)
@@ -960,6 +961,7 @@ class _AppUpgradeThread(QThread):
 # What the Settings dialog calls each setting, for the line it logs on OK.
 _SETTING_LABELS = {
     "theme": "theme",
+    "sessions_layout": "sessions side by side",
     "term_font": "terminal font",
     "term_font_size": "terminal font size",
     "adb_path": "adb path",
@@ -1104,6 +1106,8 @@ class MainWindow(QMainWindow):
         self._close_reason = "quit"
         # A host program may pause ADB Central while it replaces adb / scrcpy.
         self.host_pause = HostPause(self)
+        # The sessions that show side by side, in one tab (session_grid.py).
+        self.side_by_side = GridKeeper(self)
         self._build_menubar()
         self._build_ribbon()
         self._build_sidebar()
@@ -1256,6 +1260,23 @@ class MainWindow(QMainWindow):
             group.addAction(action)
             action.triggered.connect(lambda _checked=False, k=key: self.set_layout_mode(k))
             self._layout_actions[key] = action
+        self._layout_menu.addSeparator()
+        sessions = self._layout_menu.addMenu(icons.icon("pin", "blue"), "Sessions side by side")
+        sessions.setToolTipsVisible(True)
+        group = QActionGroup(self)
+        group.setExclusive(True)
+        self._sessions_layout_actions = {}
+        for key, text, tip in self._SESSIONS_LAYOUTS:
+            action = sessions.addAction(text)
+            action.setCheckable(True)
+            action.setToolTip(tip)
+            group.addAction(action)
+            action.triggered.connect(
+                lambda _checked=False, k=key: self.side_by_side.set_mode(k))
+            self._sessions_layout_actions[key] = action
+        sessions.aboutToShow.connect(lambda: self._sessions_layout_actions[
+            self.side_by_side.mode()].setChecked(True))
+        self._sessions_layout_menu = sessions
 
         m_theme = mb.addMenu("&Themes")
         self._theme_menu = m_theme
@@ -1264,7 +1285,7 @@ class MainWindow(QMainWindow):
         m_dev = mb.addMenu("&Device")
         m_dev.addAction(ico("📱"), "Mirror (scrcpy)", self._mirror_current)
         m_dev.addAction(ico("📸"), "Screenshot", self._shot_current)
-        m_split = m_dev.addMenu(icons.icon("split-view", "blue"), "Split view")
+        m_split = m_dev.addMenu(icons.icon("split-view", "blue"), "Split pages")
         m_split.aboutToShow.connect(lambda: self._fill_split_menu(m_split))
         self._split_menu_bar = m_split
         m_dev.addSeparator()
@@ -1472,6 +1493,16 @@ class MainWindow(QMainWindow):
          "Icons only (names in the tooltips) and slimmer rows: the most room for the pages"),
     )
 
+    # View › Layout › Sessions side by side: the same three as in Settings
+    _SESSIONS_LAYOUTS = (
+        ("auto", "Automatic (by window size)",
+         "Pinned sessions share one tab, side by side, while ADB Central has the room (1500 x "
+         "820); in less they are tabs"),
+        ("compact", "Never (tabs)", "One session at a time, each in its own tab"),
+        ("pinned", "Always",
+         "Side by side at any size that shows every session's page whole"),
+    )
+
     def layout_mode(self) -> str:
         """``standard`` or ``compact`` (View › Layout)."""
         return getattr(self, "_layout_mode", "standard")
@@ -1489,6 +1520,8 @@ class MainWindow(QMainWindow):
                 widget.setProperty("compact", "true" if compact else "false")
         for tab in self._device_tabs():
             tab.set_compact(compact)
+        if self.side_by_side.grid is not None:
+            self.side_by_side.grid.set_compact(compact)
         for rows in (self.pinned_list, self.session_list, self.live_list, self.recent_list):
             rows.set_compact(compact)
         self._fit_sessions_width(self.width())
@@ -1518,6 +1551,10 @@ class MainWindow(QMainWindow):
             self._device_pages_queued = True
             # a moment after the window first paints (see _device_tab_class)
             QTimer.singleShot(250, self._load_device_pages)
+            handle = self.windowHandle()
+            if handle is not None:  # (another monitor: another size in logical px)
+                handle.screenChanged.connect(lambda _screen: self.side_by_side.look_again())
+        self.side_by_side.look_again()
 
     def _load_device_pages(self) -> None:
         """Load the device tab and its pages now that the window is on screen,
@@ -1532,12 +1569,13 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):  # noqa: N802 (Qt's name)
         self._fit_sessions_width(event.size().width())
         super().resizeEvent(event)
+        self.side_by_side.look_again()
         if getattr(self, "_sessions_popup", None) is not None:
             QTimer.singleShot(0, self._place_sessions_popup)
 
     def _fill_split_menu(self, menu) -> None:
         """The toolbar's Split menu, for the device tab on screen (its own
-        More ▸ Split view does the same)."""
+        Split ▾ does the same)."""
         menu.clear()
         tab = self._current_tab()
         if tab is None and getattr(self.tabs.currentWidget(), "is_split_tab", False):
@@ -1885,6 +1923,7 @@ class MainWindow(QMainWindow):
         tb.installEventFilter(self)
         tb.setContextMenuPolicy(Qt.CustomContextMenu)
         tb.customContextMenuRequested.connect(self._tab_context_menu)
+        tb.tabMoved.connect(lambda *_: self.side_by_side.keep_left())
         self.tabs.setCornerWidget(self._sessions_btn, Qt.TopLeftCorner)
         self.tabs.setCornerWidget(self._ribbon, Qt.TopRightCorner)
         self._ribbon.attach(self.tabs)
@@ -1925,6 +1964,7 @@ class MainWindow(QMainWindow):
                 # one (the card off to one side), for as long as anything
                 # else kept the loop busy
                 self._place_welcome()
+                self.side_by_side.look_again()  # (the log or the tree took room, or gave it)
             elif watched is tabs and kind == QEvent.LayoutRequest:
                 QTimer.singleShot(0, self._place_welcome)
         return super().eventFilter(watched, event)
@@ -1984,13 +2024,23 @@ class MainWindow(QMainWindow):
     def _on_main_tab_changed(self, index):
         """Max view belongs to the device tab on screen: restore the docks for
         every other tab first, then let the current one re-apply its own."""
-        current = self.tabs.widget(index)
-        for tab in self._device_tabs():
-            if tab is not current:
-                tab.set_workspace_active(False)
-        if _is_device_tab(current):
-            current.set_workspace_active(True)
+        self._sync_workspaces()
         self._update_status()
+
+    def _sync_workspaces(self) -> None:
+        """Tell each device tab whether it is on screen: the open tab, or with
+        the Pinned tab open every session in a cell that shows."""
+        current, grid = self.tabs.currentWidget(), self.side_by_side.grid
+        sessions = self._device_tabs()
+        if current is not None and current is grid:
+            active = [tab for tab in sessions if grid.in_sight(tab)]
+        else:
+            active = [tab for tab in sessions if tab is current]
+        for tab in sessions:
+            if tab not in active:
+                tab.set_workspace_active(False)
+        for tab in active:
+            tab.set_workspace_active(True)
 
     def _update_center(self):
         """Show the welcome landing page while no device tab is open, and the tab
@@ -2116,6 +2166,11 @@ class MainWindow(QMainWindow):
                           ("F1", self._open_docs),
                           ("Ctrl+Return", self.open_selected)):
             QShortcut(QKeySequence(seq), self, activated=slot)
+        # the sessions side by side, in reading order (a device's screen and a
+        # program that has a terminal's screen keep these keys, as they do others)
+        for number in range(1, GRID_MOST + 1):
+            QShortcut(QKeySequence(f"Ctrl+{number}"), self,
+                      activated=lambda n=number: self.side_by_side.focus_cell(n))
 
     def _exit_key(self) -> None:
         """Ctrl+Q.  Not in a program that shows ADB Central without its menus
@@ -2763,7 +2818,7 @@ class MainWindow(QMainWindow):
             # one: its open tab knows which it is
             index = self._open_tab_of(s)
             if index >= 0:
-                identity = self._tab_identity(self.tabs.widget(index))
+                identity = self._tab_identity(self.all_pages()[index])
         device = devices.get(identity)
         if device is None:
             if identity == ("usb", "") and devices:
@@ -3249,7 +3304,7 @@ class MainWindow(QMainWindow):
         if index >= 0:
             # A pinned session is a way to its tab, whatever Settings says of
             # opening a device again (its context menu opens another session).
-            self.tabs.setCurrentIndex(index)
+            self.show_page(self.all_pages()[index])
             self._fold_tree_for_tab()
             return
         self._open_session(s, name)
@@ -3310,7 +3365,8 @@ class MainWindow(QMainWindow):
         self._add_device_tab(s, name)
 
     def _open_tab_of(self, s) -> int:
-        """The index of the tab that is the workspace of *s*'s device, or -1."""
+        """The session that is the workspace of *s*'s device, by its index in
+        :meth:`all_pages`, or -1."""
         own = self._session_identity(s)
         if own is None:
             return -1
@@ -3319,8 +3375,7 @@ class MainWindow(QMainWindow):
         # the user from opening Device Control later.  Another session without
         # the screen is not the device's workspace either: with it alone open,
         # the device opens in full.
-        tabs = [(index, tab) for index, tab in
-                ((i, self.tabs.widget(i)) for i in range(self.tabs.count()))
+        tabs = [(index, tab) for index, tab in enumerate(self.all_pages())
                 if not getattr(tab, "_terminal_only", False)
                 and not getattr(tab, "_screenless", False)
                 and getattr(tab, "session", None) is not None]
@@ -3367,7 +3422,7 @@ class MainWindow(QMainWindow):
         if action == "terminal":
             self._add_device_tab(session, name, terminal_only=True)
             return
-        self.tabs.setCurrentIndex(existing_index)
+        self.show_page(self.all_pages()[existing_index])
         self._update_center()
         self._log(f"[INFO] '{name}' is already open; focused its Remote Control page.")
 
@@ -3382,11 +3437,11 @@ class MainWindow(QMainWindow):
             identity = self._resolve_identity(self._session_identity(session))
             # the lowest number free (closing "(2)" of three and opening
             # again gave a second "(3)"); the device's first tab is 1
-            used = {getattr(self.tabs.widget(i), "_session_number", 1)
-                    for i in range(self.tabs.count())
-                    if not getattr(self.tabs.widget(i), "_terminal_only", False)
-                    and getattr(self.tabs.widget(i), "session", None) is not None
-                    and self._tab_identity(self.tabs.widget(i)) == identity}
+            used = {getattr(tab, "_session_number", 1)
+                    for tab in self.all_pages()
+                    if not getattr(tab, "_terminal_only", False)
+                    and getattr(tab, "session", None) is not None
+                    and self._tab_identity(tab) == identity}
             number = 2
             while number in used:
                 number += 1
@@ -3438,6 +3493,7 @@ class MainWindow(QMainWindow):
             tone(w, icons.DEVICE_KINDS[kind][1])
         self.tabs.setCurrentIndex(idx)
         self._update_center()
+        self.side_by_side.opened(w)  # (one that was side by side goes back there)
         for hook in ("_remember_recent", "_fold_tree_for_tab"):
             method = getattr(self, hook, None)
             if method is None:
@@ -3606,15 +3662,64 @@ class MainWindow(QMainWindow):
 
     def _set_tab_title(self, widget, title):
         idx = self.tabs.indexOf(widget)
-        if idx >= 0:
+        if self.side_by_side.holds(widget):
+            self.side_by_side.grid.cell(widget).set_title(title)
+            self.side_by_side.renamed()
+        elif idx >= 0:
             # the icon (kind and state) + plain text, so the label never truncates
             self.tabs.setTabText(idx, title)
             self._refresh_tab_icon(widget)
         self._update_status()
 
+    # ---- the open pages, in the tab row and side by side ----
+    def all_pages(self) -> list:
+        """Every page that has, or could have, a tab of its own, in the order
+        of the tab row: the sessions side by side one by one in the place of
+        their Pinned tab.  (``tabs.widget(i)`` knows only the tab row.)"""
+        pages = []
+        for index in range(self.tabs.count()):
+            widget = self.tabs.widget(index)
+            if getattr(widget, "is_session_grid", False):
+                pages.extend(widget.sessions())
+            else:
+                pages.append(widget)
+        return pages
+
+    def current_page(self):
+        """The page the shortcuts, the menus and a host program mean: the
+        open tab's, or the session whose cell is the active one."""
+        widget = self.tabs.currentWidget()
+        return widget.active() if getattr(widget, "is_session_grid", False) else widget
+
+    def page_title(self, page) -> str:
+        """The name *page* goes by: its tab's, or its cell's."""
+        if self.side_by_side.holds(page):
+            return self.side_by_side.grid.cell(page).title
+        return self.tabs.tabText(self.tabs.indexOf(page))
+
+    def show_page(self, page) -> None:
+        """Open *page*: its tab, or the Pinned tab with its cell active."""
+        if self.side_by_side.holds(page):
+            grid = self.side_by_side.grid
+            self.tabs.setCurrentWidget(grid)
+            grid.reveal(page)
+        else:
+            self.tabs.setCurrentWidget(page)
+
+    @staticmethod
+    def session_place(tab) -> str:
+        """Where *tab*'s device is, for its cell: "USB", or its address
+        (without the port every device has)."""
+        place = _target_place(getattr(tab, "session", None) or {})
+        return place[:-5] if place.endswith(":5555") else place
+
     def _refresh_tab_icon(self, widget) -> None:
         """The tab's icon: its device's kind with a dot for its state, and its
-        stripe in that kind's colour."""
+        stripe in that kind's colour.  In a cell: the dot of its head."""
+        if self.side_by_side.holds(widget):
+            self.side_by_side.grid.cell(widget).set_state(
+                getattr(widget, "_tab_state", None) or "warn")
+            return
         idx = self.tabs.indexOf(widget)
         if idx < 0:
             return
@@ -3671,23 +3776,23 @@ class MainWindow(QMainWindow):
                                 label="No device connected")
             return
         name = ""
-        cur = self.tabs.currentWidget()
+        cur = self.current_page()
         if _is_device_tab(cur) and getattr(cur, "handler", None):
-            i = self.tabs.indexOf(cur)
-            name = self.tabs.tabText(i).replace("📱", "").strip()
+            name = self.page_title(cur).replace("📱", "").strip()
         msg = name or f"{len(online)} devices"
-        if name and len(online) > 1:
+        if name and self.side_by_side.holds(cur) and len(self.side_by_side.sessions) > 1:
+            msg += f"  ·  {len(self.side_by_side.sessions)} sessions side by side"
+        elif name and len(online) > 1:
             msg += f"  ·  {len(online)} devices open"
         bar.set_summary(msg, "ok", "smartphone", label="Connected")
 
     # ---- ribbon helpers acting on the open device(s) ----
     def _device_tabs(self):
-        """All currently open device tabs."""
-        return [self.tabs.widget(i) for i in range(self.tabs.count())
-                if _is_device_tab(self.tabs.widget(i))]
+        """All currently open device tabs, those side by side too."""
+        return [page for page in self.all_pages() if _is_device_tab(page)]
 
     def _current_tab(self):
-        w = self.tabs.currentWidget()
+        w = self.current_page()
         return w if _is_device_tab(w) else None
 
     def _subtab(self, name):
@@ -3707,10 +3812,10 @@ class MainWindow(QMainWindow):
                          and not getattr(w, "_terminal_only", False)
                          and self._tab_identity(w) == identity), None)
             if full is None:
-                self._log(f"[INFO] {self.tabs.tabText(self.tabs.indexOf(t))} is a session "
+                self._log(f"[INFO] {self.page_title(t)} is a session "
                           "without the screen; open the device again for it")
                 return
-            self.tabs.setCurrentWidget(full)
+            self.show_page(full)
             t = full
         if t:
             t.mirror()
@@ -4755,6 +4860,8 @@ class MainWindow(QMainWindow):
             from .console import show_text_size
 
             show_text_size(changes["term_font_size"])
+        if "sessions_layout" in changes:
+            self.side_by_side.show_mode(changes["sessions_layout"])
         if "screen_backend" in changes:
             from .mirror_panel import MirrorPanel
 
@@ -4791,6 +4898,9 @@ class MainWindow(QMainWindow):
         if changes.get("layout") in getattr(self, "_layout_actions", {}):
             self.set_layout_mode(changes["layout"], persist=False)
             shown.append("layout")
+        if "sessions_layout" in changes:
+            self.side_by_side.show_mode(changes["sessions_layout"])
+            shown.append("sessions_layout")
         if "tree_pinned" in changes:
             pin = getattr(self, "_tree_pin", None)
             if pin is not None:
@@ -4989,21 +5099,31 @@ class MainWindow(QMainWindow):
         self._apply_theme(theme.toggle_target())
 
     def _close_tab(self, index):
+        """Close the tab at *index* of the tab row (the Pinned tab: every
+        session in it)."""
         w = self.tabs.widget(index)
-        label = self.tabs.tabText(index)
+        if getattr(w, "is_session_grid", False):
+            for session in w.sessions():
+                self.close_page(session)
+        elif w is not None:
+            self.close_page(w)
+
+    def close_page(self, w) -> None:
+        """Close *w*, a tab's page or a session side by side."""
+        label = self.page_title(w)
         try:
             w.close_session()
         except Exception as exc:
             # The tab still closes, but a failed teardown is how an orphaned
             # scrcpy survives a closed tab — say so instead of hiding it.
             self._warn_teardown(f"close {label!r} cleanly", exc)
-        self.tabs.removeTab(index)
-        if w is not None:
-            # Deleted once its screens have closed: destroying a tab with a
-            # scrcpy window still inside froze the window while scrcpy hung.
-            from .mirror_panel import delete_when_released
+        if not self.side_by_side.closed(w):
+            self.tabs.removeTab(self.tabs.indexOf(w))
+        # Deleted once its screens have closed: destroying a tab with a
+        # scrcpy window still inside froze the window while scrcpy hung.
+        from .mirror_panel import delete_when_released
 
-            delete_when_released(w)
+        delete_when_released(w)
         self._update_center()
         self._update_status()
         self._refresh_session_states()
@@ -5013,17 +5133,29 @@ class MainWindow(QMainWindow):
                 self._set_sidebar_visible(True)
 
     def _close_current_tab(self):
-        i = self.tabs.currentIndex()
-        if i >= 0:
-            self._close_tab(i)
+        page = self.current_page()
+        if page is not None:
+            self.close_page(page)
 
     def _tab_context_menu(self, pos):
         bar = self.tabs.tabBar()
         idx = bar.tabAt(pos)
         if idx < 0:
             return
+        if getattr(self.tabs.widget(idx), "is_session_grid", False):
+            self._grid_context_menu(bar.mapToGlobal(pos))
+            return
         n = self.tabs.count()
+        first = 0 if self.side_by_side.grid is None else 1  # (after the Pinned tab)
         menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        page, act_side = self.tabs.widget(idx), None
+        if _is_device_tab(page):
+            chosen_one = self.side_by_side.is_pinned(page)
+            act_side = menu.addAction(icons.icon("pin", "amber" if chosen_one else "blue"),
+                                      "Back to a tab" if chosen_one else "Show side by side")
+            act_side.setToolTip(UNPIN_TIP if chosen_one else PIN_TIP)
+            menu.addSeparator()
         act_close = menu.addAction(icons.icon("x"), "Close tab")
         menu_key(act_close, "Ctrl+W")
         act_others = menu.addAction("Close other tabs")
@@ -5031,19 +5163,26 @@ class MainWindow(QMainWindow):
         act_right = menu.addAction("Close tabs to the right")
         menu.addSeparator()
         act_all = menu.addAction(icons.icon("x", "danger"), "Close all tabs")
-        act_others.setEnabled(n > 1)
-        act_left.setEnabled(idx > 0)
+        act_others.setEnabled(n > first + 1)
+        act_left.setEnabled(idx > first)
         act_right.setEnabled(idx < n - 1)
         chosen = exec_menu(menu, bar.mapToGlobal(pos))
         if chosen is None:
             return
-        # close by INDEX from the right so earlier indices stay valid
+        if act_side is not None and chosen is act_side:
+            if self.side_by_side.is_pinned(page):
+                self.side_by_side.unpin(page)
+            else:
+                self.side_by_side.pin(page)
+            return
+        # close by INDEX from the right so earlier indices stay valid (the
+        # Pinned tab goes only with Close all tabs)
         if chosen is act_close:
             targets = [idx]
         elif chosen is act_others:
-            targets = [i for i in range(n) if i != idx]
+            targets = [i for i in range(first, n) if i != idx]
         elif chosen is act_left:
-            targets = list(range(0, idx))
+            targets = list(range(first, idx))
         elif chosen is act_right:
             targets = list(range(idx + 1, n))
         elif chosen is act_all:
@@ -5052,6 +5191,19 @@ class MainWindow(QMainWindow):
             return
         for i in sorted(targets, reverse=True):
             self._close_tab(i)
+
+    def _grid_context_menu(self, global_pos) -> None:
+        """Right-click on the Pinned tab."""
+        side = self.side_by_side
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        even = menu.addAction(icons.icon("columns", "blue"), "Make the sessions the same size",
+                              side.grid.even_out)
+        even.setEnabled(len(side.sessions) > 1)
+        back = menu.addAction(icons.icon("pin", "amber"), "All back to tabs", side.unpin_all)
+        back.setToolTip("Every session goes back to a tab of its own and goes on running")
+        exec_menu(menu, global_pos)
+        menu.deleteLater()
 
     # ---- the session tree's visibility ----
     def _sessions_open(self) -> bool:
@@ -5074,6 +5226,9 @@ class MainWindow(QMainWindow):
         cut it, the start page's card with it: the tree then floats over the
         page instead (Sessions opens it), as it does beside a device tab, and
         docks again once the area is wide enough."""
+        if self.side_by_side.host_area != area:
+            self.side_by_side.host_area = QSize(area)
+            self.side_by_side.look_again()
         try:
             self._fit_sessions_width(area.width())  # (before its width counts below)
             narrow_at = getattr(self, "_host_narrow_at", None)
@@ -5272,14 +5427,13 @@ class MainWindow(QMainWindow):
         self._release_workers()
         if not settings_mod.get("stop_adb_on_exit", True):
             self._keep_separate_screens()
-        for i in range(self.tabs.count()):
-            tab = self.tabs.widget(i)
+        for tab in self.all_pages():
             try:
                 tab.close_session()
             except Exception as exc:
                 # A tab that cannot close cleanly can leave an orphaned scrcpy
                 # behind; the app still closes, but never silently.
-                self._warn_teardown(f"close {self.tabs.tabText(i)!r}", exc)
+                self._warn_teardown(f"close {self.page_title(tab)!r}", exc)
         # A recording still being saved needs its device and the adb server:
         # the window stays, saying so, until it is on this PC.
         from .mirror_panel import finish_recordings

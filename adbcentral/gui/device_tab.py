@@ -13,7 +13,8 @@ import weakref
 from collections import deque, namedtuple
 
 from PySide6.QtCore import QThread, Signal, Qt, QEvent, QSize, QTimer
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import (QWidget, QWidgetAction, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
                                QFileDialog, QMenu, QToolButton, QMessageBox, QSplitter,
                                QStackedWidget, QDialog, QDialogButtonBox, QComboBox, QFormLayout,
                                QFrame, QTabBar)
@@ -39,6 +40,7 @@ from .adb_path import gui_adb_path
 from .device_access import refusal_line
 from . import icons
 from .qtutil import AnimatedTabWidget, FunctionThread, close_jobs, exec_menu, run_job
+from .session_grid import take_keyboard
 from .sessions import normalize_session
 
 
@@ -2432,7 +2434,7 @@ class _LocalShellWidget(_TerminalWidgetBase):
 
     def focus_terminal(self):
         self.ensure_started()
-        self.term.setFocus(Qt.OtherFocusReason)
+        take_keyboard(self.term)
 
     def _adb_server(self):
         """``(host, port)`` of the adb server the device tab's handler uses:
@@ -3192,9 +3194,9 @@ class _LocalShellWidget(_TerminalWidgetBase):
                 # the device command's output stops at once (Save keeps it)
                 self.term.interrupt_output()
                 self._adb_interrupt_timer.start(self.ADB_INTERRUPT_WAIT_MS)
-                self.term.setFocus(Qt.OtherFocusReason)
+                take_keyboard(self.term)
             return
-        self.term.setFocus(Qt.OtherFocusReason)
+        take_keyboard(self.term)
         if self._stop_pending:
             # Stop again: don't wait any longer
             if self._stop_phase == "ctrl-c":
@@ -3379,7 +3381,7 @@ class _LocalShellWidget(_TerminalWidgetBase):
         )
         self._start_session(show_banner=False)
         self.term.set_alive(True)
-        self.term.setFocus(Qt.OtherFocusReason)
+        take_keyboard(self.term)
 
     def _clear_adb_interrupt(self) -> None:
         self._adb_interrupt_pending = False
@@ -3410,7 +3412,7 @@ class _LocalShellWidget(_TerminalWidgetBase):
         if command:
             self._send_adb_shell(command, cwd)
         self.term.set_alive(True)
-        self.term.setFocus(Qt.OtherFocusReason)
+        take_keyboard(self.term)
 
     def _send_adb_shell(self, command: str, cwd: str) -> None:
         """Start *command* (an adb shell) in this session and go back to *cwd*
@@ -4152,7 +4154,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
             self._own_lines.append("cd " + shlex.quote(cwd))
             self._write((self._own_lines[-1] + "\n").encode("utf-8"))
         if focus:
-            self.term.setFocus(Qt.OtherFocusReason)
+            take_keyboard(self.term)
 
         self.term.set_prompt(self._prompt_identity(self._prompt_root), root=self._prompt_root)
         if not self.term._alive:
@@ -5030,7 +5032,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
 
     def focus_terminal(self):
         try:
-            self.term.setFocus(Qt.OtherFocusReason)
+            take_keyboard(self.term)
         except Exception:
             pass
 
@@ -5070,7 +5072,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
                 self._interrupt_pending = True
                 self._interrupt_heard = b""
                 self._interrupt_timer.start(self.INTERRUPT_WAIT_MS)
-                self.term.setFocus(Qt.OtherFocusReason)
+                take_keyboard(self.term)
                 return
         self._hard_reopen("^C  — stopped")
 
@@ -5250,7 +5252,7 @@ class ShellPanel(QWidget):
         if hasattr(curr, "focus_terminal"):
             curr.focus_terminal()
         elif hasattr(curr, "term"):
-            curr.term.setFocus(Qt.OtherFocusReason)
+            take_keyboard(curr.term)
 
     def _on_terminal_changed(self, _index):
         """Return an opted-in terminal to its newest line after tab changes."""
@@ -5787,6 +5789,9 @@ class DeviceTab(QWidget):
     state_changed = Signal(str)
     # Relays Device Control's screen session state (True while video shows).
     screen_active = Signal(bool)
+    # Maximize above the screen in Remote Control, on or off: a cell of
+    # sessions side by side follows it (session_grid.py).
+    screen_maximized = Signal(bool)
     # Once per tab, after its first successful connect has named the tab
     # (a later reconnect is not a new connection).
     connected = Signal()
@@ -5858,6 +5863,11 @@ class DeviceTab(QWidget):
         # Pages lent to a split tab of several sessions' pages (split_workspace):
         # key -> (that split tab, the placeholder shown in the page's place)
         self._lent = {}
+        # In a cell of sessions side by side: the row of pages above them, made
+        # the first time, and the cell's own actions for its More menu.
+        self._in_grid = False
+        self._page_row = None
+        self._cell_actions = ()
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -6023,10 +6033,15 @@ class DeviceTab(QWidget):
 
     def _build_more_menu(self) -> QMenu:
         """More: what is needed less often, in groups with a heading each."""
-        from .qtutil import menu_heading, menu_key
-
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
+        self._fill_more_menu(menu)
+        return menu
+
+    def _fill_more_menu(self, menu) -> None:
+        """Also for More in a cell of sessions side by side, below the actions
+        that have buttons of their own in the strip."""
+        from .qtutil import menu_heading, menu_key
 
         def add(glyph, tone, text, slot, tip=""):
             action = menu.addAction(icons.icon(glyph, tone), text, slot)
@@ -6034,11 +6049,15 @@ class DeviceTab(QWidget):
             return action
 
         menu_heading(menu, "Pages")
-        self.act_phone_page = menu.addAction("Phone page")  # (an icon would hide its check mark)
-        self.act_phone_page.setCheckable(True)
-        self.act_phone_page.setToolTip("A head unit opens without its Phone page; this shows it")
-        self.act_phone_page.setVisible(False)
-        self.act_phone_page.toggled.connect(self.set_phone_page)
+        if self.__dict__.get("act_phone_page") is None:
+            # (no icon: it would hide the check mark)
+            self.act_phone_page = QAction("Phone page", self)
+            self.act_phone_page.setCheckable(True)
+            self.act_phone_page.setToolTip(
+                "A head unit opens without its Phone page; this shows it")
+            self.act_phone_page.setVisible(False)
+            self.act_phone_page.toggled.connect(self.set_phone_page)
+        menu.addAction(self.act_phone_page)
         menu_key(add("plus", "blue", "New Transfer tab", self._new_files_tab_here,
                      "Another Transfer tab on this device. The key works inside Transfer and "
                      "starts in that tab's folders"), "Ctrl+Shift+T")
@@ -6073,7 +6092,88 @@ class DeviceTab(QWidget):
         root.addSeparator()
         root.addAction("adb disable-verity  (sync + reboot)", lambda: self._verity(False))
         root.addAction("adb enable-verity  (sync + reboot)", lambda: self._verity(True))
-        return menu
+
+    # ---- in a cell of sessions side by side (session_grid.py) ----
+    def set_in_grid(self, on: bool, actions=()) -> None:
+        """In a cell the pages are a row of icons above the page, with the
+        actions behind More (and the cell's own *actions* below them); in a
+        tab they are the strip at the left.  Nothing else changes: the pages,
+        what runs in them and the device's connection stay as they are."""
+        on = bool(on)
+        self._cell_actions = tuple(actions)
+        if on == self._in_grid:
+            return
+        self._in_grid = on
+        self.leave_screen_maximized()  # (it hid the window's rows for this tab alone)
+        if on and self._page_row is None:
+            self._page_row = self._build_page_row()
+            self.layout().insertWidget(0, self._page_row)
+        self._refresh_page_bar()
+        self._page_bar.setVisible(not on)
+        self._page_row.setVisible(on)
+        self._schedule_embed_check()
+
+    def _build_page_row(self):
+        from .page_bar import PageRow
+
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        menu.aboutToShow.connect(lambda: self._fill_cell_menu(menu))
+        row = PageRow(self.btn_reconnect, menu)
+        row.set_compact(self._page_bar.is_compact())
+        row.page_clicked.connect(self._open_page_from_bar)
+        row.page_context_menu.connect(self._page_bar_menu)
+        row.page_middle_clicked.connect(self._page_bar_middle_click)
+        return row
+
+    def _fill_cell_menu(self, menu) -> None:
+        """More in a cell: the strip's actions, its More menu, then the cell's."""
+        from .qtutil import menu_heading
+
+        menu.clear()
+        for old in menu.findChildren(QMenu, options=Qt.FindDirectChildrenOnly):
+            old.deleteLater()  # (clear() keeps the submenus)
+        if not self._terminal_only:
+            menu_heading(menu, "Actions")
+            if not self._screenless:
+                menu.addAction(self.btn_mirror.icon(), "Screen", self.show_screen).setToolTip(
+                    self.btn_mirror.toolTip())
+            for button, text in ((self.btn_split, "Split pages"), (self.btn_reboot, "Reboot")):
+                entry = button.menu().menuAction()
+                entry.setText(text)
+                entry.setIcon(button.icon())
+                menu.addAction(entry)
+            self._fill_more_menu(menu)
+            ready = self.btn_more.isEnabled()
+            for action in menu.actions():
+                # (not a heading; Phone page is the strip's More's as well)
+                if not isinstance(action, QWidgetAction) and action is not self.act_phone_page:
+                    action.setEnabled(ready)
+            menu_heading(menu, "This session")
+        menu.addActions(self._cell_actions)
+
+    def minimum_as_tab(self) -> QSize:
+        """What it needs in a tab, also while it is in a cell."""
+        pages, strip = self._content_stack.minimumSizeHint(), self._page_bar.minimumSizeHint()
+        return QSize(pages.width() + strip.width(), max(pages.height(), strip.height()))
+
+    def leave_screen_maximized(self) -> None:
+        mirror = getattr(self, "mirror_tab", None)
+        action = getattr(mirror, "act_max", None)
+        if action is not None and action.isChecked():
+            action.setChecked(False)
+
+    def focus_page(self) -> None:
+        """The keyboard to the page on screen."""
+        page = self.inner.currentWidget()
+        if self._split_keys:
+            page = getattr(self, "_subtabs", {}).get(self._split_keys[0])
+        if page is None:
+            self.setFocus(Qt.OtherFocusReason)
+        elif page is getattr(self, "shell", None):
+            page.focus_terminal()
+        else:
+            page.setFocus(Qt.OtherFocusReason)
 
     def _sync_split_menu(self) -> None:
         for action in self._split_only:
@@ -7475,7 +7575,7 @@ class DeviceTab(QWidget):
         if len(options) < count:
             QMessageBox.information(
                 self,
-                "Split view",
+                "Split pages",
                 "Connect a full device session before arranging a split view.",
             )
             return
@@ -7490,7 +7590,7 @@ class DeviceTab(QWidget):
             else "Two panes — top and bottom"
         )
         dlg = QDialog(self)
-        dlg.setWindowTitle("Split view")
+        dlg.setWindowTitle("Split pages")
         dlg.setMinimumWidth(420 if several else 360)
         outer = QVBoxLayout(dlg)
         hint = QLabel(
@@ -7545,7 +7645,7 @@ class DeviceTab(QWidget):
         if len({(id(session), key) for session, key in entries}) != len(entries):
             QMessageBox.warning(
                 self,
-                "Split view",
+                "Split pages",
                 "Choose a different view for every pane. A page cannot be shown twice in one session.",
             )
             return
@@ -7913,6 +8013,7 @@ class DeviceTab(QWidget):
         m_card.layout().addWidget(self.mirror_tab, 1)
         self.mirror_tab.log.connect(self.log)
         self.mirror_tab.video_active_changed.connect(self.screen_active)
+        self.mirror_tab.max_view_changed.connect(self.screen_maximized)
         self.mirror_tab.set_device(sdk=getattr(self, "_sdk", None))
         self.controls = ControlsPanel(
             handler,
@@ -8071,6 +8172,8 @@ class DeviceTab(QWidget):
                 entries.append((key, self.inner.tabIcon(index), label, tone))
             current = {self._page_key(self.inner.currentWidget()) or f"#{self.inner.currentIndex()}"}
         bar.set_pages(entries, current)
+        if self._page_row is not None:
+            self._page_row.set_pages(entries, current)
 
     def _open_page_from_bar(self, key):
         if key.startswith("#"):
@@ -8095,6 +8198,8 @@ class DeviceTab(QWidget):
         bar = getattr(self, "_page_bar", None)
         if bar is not None:
             bar.set_compact(compact)
+        if getattr(self, "_page_row", None) is not None:
+            self._page_row.set_compact(compact)
 
     # ---- a head unit's Phone page ----
     def _phone_page_shown(self) -> bool:
