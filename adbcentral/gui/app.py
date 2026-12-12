@@ -598,6 +598,9 @@ def main(argv=None):
         _set_app_user_model_id()
     keep_widgets_in_one_window()
     app = QApplication(sys.argv)
+    from . import gc_guard
+
+    gc_guard.install()  # (before anything starts a worker thread)
     app.setApplicationName("ADBCentral")
     app.setApplicationDisplayName("ADB Central")
     if os.path.exists(ICON_PATH):
