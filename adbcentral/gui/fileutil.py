@@ -120,9 +120,11 @@ def write_file_async(parent, path: str, write, *, what: str = "file", title: str
     Snapshot any widget state BEFORE calling this — *write* runs on a worker
     thread and must not touch widgets.
     """
+    from . import busy
     from .qtutil import FunctionThread, park_thread
 
-    job = FunctionThread(lambda: write(path))
+    job = FunctionThread(busy.while_running("save", "", os.path.basename(path),
+                                            lambda: write(path)))
 
     def done(_result):
         alive = _alive(parent)

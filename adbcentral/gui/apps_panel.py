@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
                                QFrame, QFileDialog, QMessageBox, QToolButton, QButtonGroup,
                                QStyledItemDelegate, QStyleOptionViewItem)
 
+from . import busy
 from . import settings as settings_mod
 from .icons import icon
 from .qtutil import close_jobs, page_toolbar, run_job, unwrap
@@ -597,6 +598,7 @@ class AppsPanel(QWidget):
         names = ", ".join(os.path.basename(f) for f in files[:2])
         if len(files) > 2:
             names += f" +{len(files) - 2} more"
+        fn = busy.while_running("install", getattr(handler, "serial", ""), names, fn)
         self._do(fn, f"install {names}", refresh=True, gated=False)
 
     def _ask_splits(self, files):

@@ -29,6 +29,7 @@ from ..config import ScrcpyOptions
 from ..exceptions import ADBNotFoundError
 from ..results import OperationResult
 from ..scrcpy import AUDIO_FAILURES, scrcpy_failure
+from . import busy
 from . import scrcpy_watch
 from . import screen_limit
 from . import screen_registry
@@ -2041,6 +2042,7 @@ class MirrorPanel(QWidget):
         self._recording = False
         self._record_finalizing = False
         self._rec_path = None
+        busy.watch(self)
         self._rec_overwrites = None  # _file_stamp of a file already at _rec_path
         self._rec_error = ""  # why the last recording failed, for the exit's report
         self._rec_abandoned = False  # the exit was told not to wait for its save
@@ -4792,6 +4794,19 @@ class MirrorPanel(QWidget):
             return []
         return [t for t in (self._rec_thread, self._rec_wait) if thread_running(t)]
 
+    def busy_now(self) -> list:
+        """The recording that runs or is still being saved (see :mod:`.busy`);
+        what the exit waits for (finish_recordings)."""
+        if self._recording:
+            how = "recording"
+        elif self.recording_threads():
+            how = "being saved:"
+        else:
+            return []
+        path = self._rec_path or ""
+        return [(path, "recording", getattr(self.handler, "serial", ""),
+                 f"{how} {os.path.basename(path)}")]
+
     def _screen_wanted(self) -> bool:
         """True while a screen shows or one is on its way: launching, about
         to be retried, waiting for the previous session to close, or coming
@@ -4938,6 +4953,7 @@ class MirrorPanel(QWidget):
         self._rec_display_id = disp_id
         self._recording = True
         self._record_finalizing = False
+        busy.changed()
         if self._records_on_device():
             self._record_device(path, display_id=disp_id)
             self._refresh_buttons()
@@ -6803,10 +6819,10 @@ class _SavingDialog(QDialog):
         self.label.setTextFormat(Qt.PlainText)
         self.label.setWordWrap(True)
         lay.addWidget(self.label)
-        busy = QProgressBar()
-        busy.setRange(0, 0)
-        busy.setTextVisible(False)
-        lay.addWidget(busy)
+        bar = QProgressBar()
+        bar.setRange(0, 0)
+        bar.setTextVisible(False)
+        lay.addWidget(bar)
         row = QHBoxLayout()
         row.addStretch(1)
         self.btn_skip = QPushButton("Close without saving")

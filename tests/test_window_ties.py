@@ -806,6 +806,32 @@ def test_the_keys_arrive_again_after_a_hang(make, monkeypatch, who, parting):
 
 
 @real
+def test_an_owned_window_does_not_hold_a_minimise_or_a_maximise_after_typing(make):
+    """With the input not parted.  A host's bench had waited 9.2 s here: its
+    window owned ours and our IME window."""
+    from real_windows import timed
+
+    host = make("owned")
+    if not host.show_on_screen(idle=20):
+        pytest.skip("NOT RUN: somebody uses this PC")
+    if not host.come_to_front():
+        pytest.skip("NOT RUN: the test window did not come to the front")
+    host.use_by_click("tool")
+    if not host.type("xy"):
+        pytest.skip("NOT RUN: another window came to the front")
+    assert len(host.tool.ask("text")) == len("text:xy")
+    host.pump(0.5)
+    host.tool.ask("hang 12")
+    time.sleep(1.0)
+    u, root, took = host.u, host.root, {}
+    for name, how in (("minimise", 6), ("restore", 9), ("maximise", 3), ("restore 2", 9),
+                      ("minimise 2", 6), ("maximise 2", 3)):
+        took[name] = round(timed(lambda how=how: u.ShowWindow(root, how)), 2)
+    print(took)
+    assert max(took.values()) < 0.5, took
+
+
+@real
 def test_an_open_dialog_does_not_hold_the_host(make, monkeypatch):
     monkeypatch.setenv("ADBCENTRAL_PART_INPUT", "1")  # (the keyboard is in the dialog)
     from real_windows import timed

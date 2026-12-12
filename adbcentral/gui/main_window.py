@@ -30,7 +30,7 @@ from ..config import format_host_port, parse_host_port, user_path
 from ..devices import is_mdns_serial, is_network_serial
 from ..results import OperationResult
 from ..scrcpy import TUNNEL_PORT_FIREWALL_RANGE
-from . import embedding, icons, theme
+from . import busy, embedding, icons, theme
 from .connect_dialog import firewall_warning
 from .log_panel import LogPanel, classify as classify_log_line
 from .session_grid import MOST as GRID_MOST, PIN_TIP, UNPIN_TIP, GridKeeper
@@ -1106,6 +1106,7 @@ class MainWindow(QMainWindow):
         self._close_reason = "quit"
         # A host program may pause ADB Central while it replaces adb / scrcpy.
         self.host_pause = HostPause(self)
+        busy.watch(self)
         # The sessions that show side by side, in one tab (session_grid.py).
         self.side_by_side = GridKeeper(self)
         self._build_menubar()
@@ -1852,9 +1853,9 @@ class MainWindow(QMainWindow):
         self._adb_state = state
         if not hasattr(self, "_status_adb"):
             return
-        text, tone, busy = self._ADB_STATES.get(state, (f"ADB {state}", "info", False))
+        text, tone, working = self._ADB_STATES.get(state, (f"ADB {state}", "info", False))
         self._status_adb.set_state(
-            text, tone, busy=busy,
+            text, tone, busy=working,
             tooltip=f"ADB server: {state}. Click for the server's options.")
 
     def _set_device_indicator(self, devices):
@@ -2537,6 +2538,12 @@ class MainWindow(QMainWindow):
         self._last_device_sigs = None
         self._begin_adb_startup()
         return True
+
+    def busy_now(self) -> list:
+        """The installs of the window itself (see :mod:`.busy`)."""
+        return [(name, "install", "", what) for name, what in (
+            ("_dl", "adb and scrcpy"), ("_upd_run", "ADB Central"))
+            if thread_running(getattr(self, name, None))]
 
     def _server_worker_running(self) -> bool:
         return any(

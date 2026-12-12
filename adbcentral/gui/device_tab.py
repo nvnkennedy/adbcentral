@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (QWidget, QWidgetAction, QVBoxLayout, QHBoxLayout,
 from ..config import ADBConfig
 from ..core import ADBHandler
 from ..results import OperationResult
+from . import busy
 from . import device_access
 from . import fileutil
 from . import settings as settings_mod
@@ -8434,7 +8435,9 @@ class DeviceTab(QWidget):
         handler = self.handler
         self._run_action(
             "bugreport",
-            lambda: handler.bugreport(path, safe=True),
+            busy.while_running("save", getattr(handler, "serial", ""),
+                               f"bugreport {os.path.basename(path)}",
+                               lambda: handler.bugreport(path, safe=True)),
             lambda p: self.log.emit(f"[OK] bugreport saved: {p}"),
             gated=False,
         )

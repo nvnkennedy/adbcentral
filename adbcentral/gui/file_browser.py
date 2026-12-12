@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (QWidget, QBoxLayout, QFrame, QVBoxLayout, QHBoxLa
                                QPlainTextEdit, QRubberBand, QStyledItemDelegate, QToolButton)
 from PySide6.QtGui import QShortcut
 from PySide6.QtGui import QColor, QCursor, QKeySequence, QFont, QPainter, QTextCursor, QDrag
-from . import file_open, fileutil, theme
+from . import busy, file_open, fileutil, theme
 from .file_icons import file_icons
 from .fileutil import _alive, desktop_dir, download_dir, write_text_file
 from .icons import icon
@@ -2321,6 +2321,11 @@ class _TransferThread(QThread):
         return _probe_remote(calls, [path])[path][0] == "d"
 
     def run(self):
+        with busy.during("transfer", getattr(self.handler, "serial", ""),
+                         f"{self.direction} {transfer_name(self.a)}"):
+            self._copy()
+
+    def _copy(self):
         try:
             # Read by the GUI thread only after result/done, which come later.
             self.a = self._merge_source()
@@ -2391,6 +2396,7 @@ class FileBrowser(QWidget):
         self.remote_cwd = start
         self._jobs = []           # listing / file-op workers (detached on close)
         self._save_jobs = []      # editor saves: never detached, the editor needs the result
+        busy.watch(self)
         self._editors = []
         # Device files open in their apps on this PC (see file_open): each save
         # there goes back to the device.  And what to do once the pull that
@@ -3748,18 +3754,28 @@ class FileBrowser(QWidget):
         ``(src, dst, direction)`` tuples."""
         if self._closing or not jobs:
             return
-        busy = self._transfer is not None
+        running = self._transfer is not None
         ids = self.transfers.add(jobs)
         for job, item_id in zip(jobs, ids):
             self._pending_ids.setdefault(tuple(job), deque()).append(item_id)
         self._queue.extend(jobs)
+        busy.changed()
         self._measure_transfers([(tuple(job), item_id) for job, item_id in zip(jobs, ids)])
         self.transfer_panel.refresh()
-        if busy:
+        if running:
             message += f" (queued; {len(self._queue)} waiting)"
         self.log.emit(message)
-        if not busy:
+        if not running:
             self._process_queue()
+
+    def busy_now(self) -> list:
+        """The transfers that wait (the one that runs says so itself: see
+        :mod:`.busy`)."""
+        waiting = len(self._queue)
+        if self._closing or not waiting:
+            return []
+        text = "1 more transfer waits" if waiting == 1 else f"{waiting} more transfers wait"
+        return [("queued", "transfer", getattr(self.handler, "serial", ""), text)]
 
     def _take_transfer_id(self, job) -> int:
         """The history id of *job*, which was just taken off the queue.
@@ -4533,7 +4549,9 @@ class FileBrowser(QWidget):
 
             def start(replace=False):
                 # Not in self._jobs: close_panel must not cut an open editor's save path.
-                run_job(self._save_jobs, lambda: write(payload, replace), done, fail)
+                run_job(self._save_jobs,
+                        busy.while_running("save", getattr(self.handler, "serial", ""), path,
+                                           lambda: write(payload, replace)), done, fail)
 
             start()
             return None
@@ -4886,7 +4904,9 @@ class FileBrowser(QWidget):
             return ("saved", _device_stamp(handler, copy.remote), key)
 
         # Not in self._jobs: a save under way finishes even if the tab closes.
-        run_job(self._save_jobs, work, lambda result: self._copy_sent(copy, result),
+        run_job(self._save_jobs,
+                busy.while_running("save", getattr(handler, "serial", ""), copy.remote, work),
+                lambda result: self._copy_sent(copy, result),
                 lambda msg: self._copy_not_sent(copy, msg))
 
     def _copy_sent(self, copy, result):

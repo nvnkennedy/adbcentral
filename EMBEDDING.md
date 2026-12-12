@@ -105,6 +105,10 @@ for 4 s: the longest of minimise, restore, maximise, move and raise of the host'
 | `owned` | ADB Central | 0.02 s | 0.03 s | 0.02 s |
 | `owned` | A scrcpy in it | 3.0 s | **3.0 s** | 0.03 s |
 
+Each row covers minimise, restore and maximise, the keyboard having been inside before. With
+`owned` and ADB Central hanging for 12 s after keys were typed into it, each of them took
+under 0.1 s.
+
 What still waits, waits until the program answers again (an embedded scrcpy that hangs is
 ended after about 4 s). In the first moments of a hang (0.05 s into it) all but the first
 row wait, also with the input parted.
@@ -400,7 +404,7 @@ busy, for example with a dialog open).
 
 | Request | Body | Result |
 |---|---|---|
-| `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered, and `settings_schema` (the schema version of [Settings](#settings); missing before 1.1.0). Since 1.3.0 also `hosting` (`child`, `owned`, or `""` when it is in no other program's window), `paused`, `pause_reason`, `screens` (see [Pause, resume and screens](#pause-resume-and-screens)). |
+| `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered, and `settings_schema` (the schema version of [Settings](#settings); missing before 1.1.0). Since 1.3.0 also `hosting` (`child`, `owned`, or `""` when it is in no other program's window), `busy` (see [What would be lost](#what-would-be-lost)), `paused`, `pause_reason`, `screens` (see [Pause, resume and screens](#pause-resume-and-screens)). |
 | `GET /v1/devices` | | Every device adb reports: `serial`, `state`, `online`, `network`, `model`, `open`. |
 | `GET /v1/tabs` | | The open tabs: `tab` (a number), `index`, `title`, `kind`, `serial`, `page`, `connected`, `current`. Since 1.4.0 also `grid`: true for a session shown side by side with others in the Pinned tab. Each of them is listed, and `show`, `open`, `close` and `screen` work on it, like any other; `index` counts them too. |
 | `POST /v1/open` | `{"serial"}` or `{"host", "port"}`, optional `"page"` | Opens the device's tab, or brings the open one up, on that page. A page asked for before the device has connected is shown once it has. |
@@ -455,6 +459,7 @@ POST /v1/device
 | `paused` | Since 1.3.0. `reason`, `timeout_s`, `server`, `running`: what `POST /v1/pause` answered |
 | `resumed` | Since 1.3.0. `why`: `request`, `timeout` (nobody ended the pause), `other` (another ADB Central of this account had paused, and goes on) or `failed` (the pause could not be completed; `error` says why) |
 | `screen_started`, `screen_ended` | Since 1.3.0. `serial`, `display`, `pid`, `window`, `embedded`, `page`; `screen_ended` also `exit_code` and `reason` |
+| `busy` | Since 1.3.0. `busy`: the whole list of what would be lost if ADB Central ended now, on every change (see [What would be lost](#what-would-be-lost)) |
 | `closing` | `reason` (since 1.3.0): `quit` (`POST /v1/quit`, its own File > Exit), `host_closed` (the area has gone) or `update` (it starts again as the new version). Said before anything is torn down: a recording may still be saved after it |
 
 ## Pause, resume and screens
@@ -549,6 +554,38 @@ starts it again, connects the network devices with an open tab again, and its sh
 logcats go on. A server that was shared with the network comes back for this PC only; the
 log says so, and how to share it again. A server that dies within a minute of each restart is started four times
 in a row, then no more: the log (event `log`) says so and what to do.
+
+### What would be lost
+
+Since 1.3.0. `busy` in `GET /v1/info`, and the event `busy` with the whole list on every
+change, say what would be lost if ADB Central's process ended now. Empty: nothing.
+
+```json
+{"busy": [
+  {"kind": "recording", "serial": "R58M12345", "since": 1797080400.512, "detail": "recording drive.mp4"},
+  {"kind": "transfer", "serial": "R58M12345", "since": 1797080431.07, "detail": "pull film.mp4"}]}
+```
+
+| `kind` | What it is |
+|---|---|
+| `recording` | A screen recording, until its file is on this PC: also while it is being saved, and after its tab was closed |
+| `transfer` | A push or pull that runs, and one entry for those that wait |
+| `install` | An app being installed; adb, scrcpy or ADB Central being installed (`serial` `""`) |
+| `save` | A device file being written back (the editor's, or another app's), a log or another file being written to this PC, a bugreport |
+
+`since` is in seconds since the epoch. `detail` is for a person to read. Commands sent with
+`POST /v1/device` (`push`, `pull`, `install`) are on the list as well. Text typed into an
+editor and not saved is not, nor what only runs on the device (a copy from one of its
+folders into another).
+
+**For a program that ends an ADB Central that hangs:** ask *before* it hangs. Follow the
+event (`view.event_received` of the Qt widget, `for event in central.events()`), and keep
+the last list. `GET /v1/info` answers from the last look while the window is busy, but a
+process that hangs as a whole may answer nothing. End it at once only when the last list
+was empty; with work on it, give it longer (a minute, say: a recording's file is written in
+15 s, and a copy goes on by itself while the window hangs), and tell the user what is lost
+if you end it all the same. An event may be up to half a second behind, so something that
+began right before the hang can be missing.
 
 ## Settings
 
