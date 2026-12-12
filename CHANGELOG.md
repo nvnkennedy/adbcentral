@@ -93,7 +93,8 @@ All notable changes are recorded here. Versions follow
 - The screen of a device that reboots or is unplugged closes at once.
 - Opening File Transfer no longer loads other programs' icon extensions (a sync client's, and
   the .NET runtime with another) into ADB Central. Shortcuts keep their arrow.
-- The start page's GETTING STARTED no longer lies on a black patch in the Black theme.
+- Saving a log over an older one failed when a virus scanner had that file open at that moment.
+  The save tries again for up to 0.75 s; a pulled file does the same.
 - Screens use less of the processor: six of them cost ADB Central 5.5 ms a second in sight
   (18 before) and 0.8 ms out of sight (12.5 before), measured with stand-ins for scrcpy.
 - The documentation named the folder of the unpacked app without its backslash.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -25,6 +26,22 @@ def user_dir() -> str:
 def user_path(*parts: str) -> str:
     """A path inside :func:`user_dir` (``user_path("tools")``). Creates nothing."""
     return os.path.join(user_dir(), *parts)
+
+
+def replace_file(src: str, dst: str, attempts: int = 6) -> None:
+    """``os.replace`` that rides out Windows sharing violations.
+
+    Virus scanners, indexers and another ADB Central open a file for a moment;
+    on Windows the rename then fails with PermissionError even though a moment
+    later it succeeds.  Six attempts take up to 0.75 s: for a worker thread."""
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 def validate_port(value, name: str = "port") -> int:
