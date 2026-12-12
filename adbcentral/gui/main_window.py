@@ -2652,7 +2652,7 @@ class MainWindow(QMainWindow):
             name = s.get("name") or _target_address(s)
             it = QListWidgetItem(name)
             it.setToolTip(f"{name}\n{_target_address(s)}\n"
-                          + ("Click to open it" if s.get("pinned") else "Double-click to open it"))
+                          + ("Click to open it or go to its tab" if s.get("pinned") else "Double-click to open it"))
             it.setData(Qt.UserRole, s.get("name"))
             it.setData(IN_FOLDER, folder)
             it.setData(INDENT, indent)
@@ -2880,6 +2880,9 @@ class MainWindow(QMainWindow):
             name, pinned = item.data(Qt.UserRole), bool(item.data(PINNED))
             menu.addSeparator()
             menu.addAction(icons.icon("plug", "green"), "Open / Connect", self.open_selected)
+            if pinned and self._open_tab_of(self.store.get(name)) >= 0:
+                menu.addAction(icons.icon("plus", "green"), "Open another session",
+                               lambda: self._open_another_session(name))
             menu.addAction(icons.icon("pin", "blue"), "Unpin" if pinned else "Pin",
                            lambda: self._set_session_pinned(name, not pinned))
             menu.addAction(icons.icon("edit", "blue"), "Edit…", self.edit_session)
@@ -3117,6 +3120,13 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Connect", "Select a target first.")
             return
         s = self.store.get(name)
+        index = self._open_tab_of(s) if s and s.get("pinned") else -1
+        if index >= 0:
+            # A pinned session is a way to its tab, whatever Settings says of
+            # opening a device again (its context menu opens another session).
+            self.tabs.setCurrentIndex(index)
+            self._fold_tree_for_tab()
+            return
         self._open_session(s, name)
 
     @staticmethod
@@ -3168,24 +3178,41 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Invalid target", str(exc))
             self._log(f"[ERROR] cannot open '{name}': {exc}")
             return
-        identity = self._resolve_identity(self._session_identity(s))
-        if identity is not None:
-            for index in range(self.tabs.count()):
-                tab = self.tabs.widget(index)
-                # A terminal-only tab is intentionally an extra shell session,
-                # not a replacement for the full device workspace.  It must
-                # never prevent the user from opening Device Control later.
-                if (
-                    not getattr(tab, "_terminal_only", False)
-                    # (another session without the screen is not the device's
-                    # workspace: with it alone open, the device opens in full)
-                    and not getattr(tab, "_screenless", False)
-                    and getattr(tab, "session", None) is not None
-                    and self._tab_identity(tab) == identity
-                ):
-                    self._open_duplicate_device(s, name, index)
-                    return
+        index = self._open_tab_of(s)
+        if index >= 0:
+            self._open_duplicate_device(s, name, index)
+            return
         self._add_device_tab(s, name)
+
+    def _open_tab_of(self, s) -> int:
+        """The index of the tab that is the workspace of *s*'s device, or -1."""
+        identity = self._resolve_identity(self._session_identity(s))
+        if identity is None:
+            return -1
+        for index in range(self.tabs.count()):
+            tab = self.tabs.widget(index)
+            # A terminal-only tab is intentionally an extra shell session,
+            # not a replacement for the full device workspace.  It must
+            # never prevent the user from opening Device Control later.
+            if (
+                not getattr(tab, "_terminal_only", False)
+                # (another session without the screen is not the device's
+                # workspace: with it alone open, the device opens in full)
+                and not getattr(tab, "_screenless", False)
+                and getattr(tab, "session", None) is not None
+                and self._tab_identity(tab) == identity
+            ):
+                return index
+        return -1
+
+    def _open_another_session(self, name) -> None:
+        """The context menu of a pinned session that is open: a second one, a
+        terminal alone where Settings says so, else every page but the screen."""
+        s = self.store.get(name)
+        if s is None:
+            return
+        terminal = settings_mod.get("duplicate_device_action") == "terminal"
+        self._add_device_tab(s, name, terminal_only=terminal, screenless=not terminal)
 
     def _open_terminal_session(self, tab, name: str) -> None:
         """*tab* asked for another terminal session: the same extra terminal

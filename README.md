@@ -175,7 +175,7 @@ abort a run.
   alone, and **Settings → Startup** turns this off (separate mirror windows
   then stay open too).
 - **Session tree** — **Pinned** sessions first (the pin at a row's right end, or
-  right-click → **Pin**; one click opens them), then the **Other saved** ones,
+  right-click → **Pin**; one click opens them, or goes to the open tab), then the **Other saved** ones,
   **Connected** devices that are not saved yet and **Recent** sessions. Each row
   shows its state as a dot, and under its name where it is and whether it is
   connected. Every branch opens and closes. Every device you connect

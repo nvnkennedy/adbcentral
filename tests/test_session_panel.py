@@ -146,6 +146,77 @@ def test_one_click_opens_a_pinned_session_and_a_double_click_opens_it_once(win, 
     assert [name for name, _s in win.opened][1:] == ["Passenger screen"]
 
 
+@pytest.fixture
+def tabs(sessions_json, window, qapp):  # noqa: F811
+    """The window with its made-up device tabs: a pinned session and another
+    saved one, both open, the other's tab in front."""
+    window.store.load()
+    _fill(window, dict(HU, pinned=True), PASSENGER)
+    for target in (HU, PASSENGER):
+        window._open_session(window.store.get(target["name"]), target["name"])
+    _settle(qapp)
+    assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == [
+        "Head unit, bench 2", "Passenger screen"] and window.tabs.currentIndex() == 1
+    return window
+
+
+def _as_set(monkeypatch, action):
+    """Settings: what opening an open device again does."""
+    real = mw.settings_mod.get
+    monkeypatch.setattr(mw.settings_mod, "get", lambda key, default=None: action
+                        if key == "duplicate_device_action" else real(key, default))
+
+
+@pytest.mark.parametrize("action", ["full", "terminal", "focus"])
+@pytest.mark.parametrize("how", ["click", "enter", "ctrl+return", "quick connect"])
+def test_a_pinned_session_that_is_open_comes_to_the_front(tabs, qapp, monkeypatch, how, action):
+    _as_set(monkeypatch, action)
+    tabs._toggle_devices(True)
+    _settle(qapp)
+    if how == "click":
+        _click(tabs.pinned_list, 0)
+    elif how == "enter":
+        tabs.pinned_list.setCurrentRow(0)
+        QTest.keyClick(tabs.pinned_list, Qt.Key_Return)
+    elif how == "ctrl+return":
+        tabs.pinned_list.setCurrentRow(0)
+        next(s for s in tabs.findChildren(QShortcut)
+             if s.key().toString() == "Ctrl+Return").activated.emit()
+    else:
+        tabs.quick.setText("bench 2")
+        tabs._quick_enter()
+    assert tabs.tabs.count() == 2 and tabs.tabs.currentIndex() == 0
+    assert tabs._sessions_popup.isHidden()  # the floating tree closes on a pick
+
+
+def test_another_session_that_is_not_pinned_follows_the_setting(tabs, monkeypatch):
+    _as_set(monkeypatch, "full")
+    tabs.session_list.setCurrentRow(0)
+    tabs.open_selected()
+    assert tabs.tabs.count() == 3 and tabs.tabs.widget(2)._screenless
+
+
+@pytest.mark.parametrize("action,terminal", [("full", False), ("focus", False), ("terminal", True)])
+def test_the_context_menu_opens_another_session_of_an_open_pinned_one(tabs, monkeypatch, action,
+                                                                     terminal):
+    _as_set(monkeypatch, action)
+    menus = []
+    monkeypatch.setattr(mw, "exec_menu", lambda menu, _at: menus.append(menu))
+
+    def entries():
+        rows = tabs.pinned_list
+        rows.customContextMenuRequested.emit(rows.visualItemRect(rows.item(0)).center())
+        return {a.text(): a for a in menus[-1].actions() if a.text()}
+
+    entries()["Open another session"].trigger()
+    assert tabs.tabs.count() == 3
+    other = tabs.tabs.widget(2)
+    assert (other._terminal_only, other._screenless) == (terminal, not terminal)
+    for _ in range(3):
+        tabs._close_tab(0)
+    assert tabs.tabs.count() == 0 and "Open another session" not in entries()  # nothing is open
+
+
 def test_enter_opens_the_chosen_session(win, qapp):
     _fill(win, dict(HU, pinned=True))
     win.pinned_list.setCurrentRow(0)
