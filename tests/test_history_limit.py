@@ -20,7 +20,7 @@ pytest.importorskip("PySide6")
 _MB = 1024 * 1024
 
 
-def _pump(qapp, until, timeout=10.0):
+def _pump(qapp, until, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()

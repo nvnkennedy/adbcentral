@@ -16,7 +16,7 @@ from test_logcat_panel import _Handler, _chunks  # noqa: E402
 NO_CRASH = "Unable to open log device '/dev/log/crash': No such file or directory"
 
 
-def _pump(qapp, until, timeout=5.0):
+def _pump(qapp, until, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()

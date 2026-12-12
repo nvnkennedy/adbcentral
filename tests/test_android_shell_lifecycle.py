@@ -183,7 +183,7 @@ def test_a_successful_adb_restart_brings_the_terminal_shell_back(qapp, device_ta
     widget = _terminal(qapp, tab, device)
     tab.prepare_for_adb_restart()
     tab.finish_adb_restart(True)  # waits for the device, then reconnects
-    assert _pump(qapp, lambda: len(device.shells) == 2, timeout=6.0)
+    assert _pump(qapp, lambda: len(device.shells) == 2, timeout=30)
     assert device.shells[1].tty
     _settle(qapp, widget, "PD2318:/ $ ")
     text = widget.term.toPlainText()

@@ -20,7 +20,7 @@ from PySide6.QtCore import QEvent, QObject  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
 
 
-def _wait(qapp, done, timeout=5.0):
+def _wait(qapp, done, timeout=30.0):
     """Let the event loop run until *done()* (the icons' worker answers)."""
     end = time.monotonic() + timeout
     while not done():

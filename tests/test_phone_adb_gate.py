@@ -105,7 +105,7 @@ class _Phone:
         return self._call("dial", True)
 
 
-def _pump(qapp, until, timeout=5.0):
+def _pump(qapp, until, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()
@@ -178,9 +178,9 @@ def test_a_refresh_burst_runs_one_query_per_list_at_a_time(qapp, panels):
     panel._support = {"telephony": True}  # checked already
     for _ in range(10):
         panel.refresh()
-    assert _pump(qapp, lambda: phone.calls.count("call_log") == 1, timeout=2)
+    assert _pump(qapp, lambda: phone.calls.count("call_log") == 1, timeout=30)
     block.set()
-    assert _pump(qapp, lambda: _loaded(panel) and not any(panel._loading.values()), timeout=5)
+    assert _pump(qapp, lambda: _loaded(panel) and not any(panel._loading.values()), timeout=30)
     # the running one and a single follow-up, not ten
     assert phone.calls.count("call_log") == 2 and phone.calls.count("sms_list") == 2
 
@@ -193,7 +193,7 @@ def test_the_device_check_runs_once_however_often_refresh_is_clicked(qapp, panel
         panel.refresh()
     _pump(qapp, lambda: False, timeout=0.2)
     block.set()
-    assert _pump(qapp, lambda: _loaded(panel), timeout=5)
+    assert _pump(qapp, lambda: _loaded(panel), timeout=30)
     assert phone.calls.count("phone_support") == 1
 
 
@@ -221,7 +221,7 @@ def test_every_device_job_waits_for_a_slot_but_the_call_keys(qapp, panels):
         gate.release()
         gate.release()
         released = 2
-        assert _pump(qapp, lambda: "dial" in phone.calls and _loaded(panel), timeout=5)
+        assert _pump(qapp, lambda: "dial" in phone.calls and _loaded(panel), timeout=30)
     finally:
         for _ in range(2 - released):
             gate.release()

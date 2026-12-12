@@ -150,7 +150,7 @@ def test_a_reported_minimum_area_holds_the_window_at_its_minimum():
 
 
 # ---- the Qt widget ------------------------------------------------------------------------
-def _pump(qapp, until, timeout=5.0):
+def _pump(qapp, until, timeout=30.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end and not until():
         qapp.processEvents()

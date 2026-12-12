@@ -1348,7 +1348,7 @@ def _toast_host(qapp, window):
     return lambda text: MainWindow._log(window, text)
 
 
-def _pump_until(qapp, done, timeout=10.0):
+def _pump_until(qapp, done, timeout=30.0):
     """Process events until *done()* or the deadline: workers finish when the
     machine gets to them, not after a fixed number of event-loop passes."""
     deadline = time.monotonic() + timeout

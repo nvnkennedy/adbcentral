@@ -1650,8 +1650,10 @@ def _deploy_env(monkeypatch, worker):
 
 
 def test_unreachable_hosts_cannot_outlast_the_total_budget(monkeypatch):
+    gate = threading.Event()
+
     def slow(host, *a, **kw):
-        time.sleep(1.0)
+        gate.wait(60)
         return True, [f"[OK] {host}"]
 
     rd = _deploy_env(monkeypatch, slow)
@@ -1660,7 +1662,9 @@ def test_unreachable_hosts_cannot_outlast_the_total_budget(monkeypatch):
     rc = rd.deploy_serve(
         ["a", "b", "c"], "D\\u", "pw", on_status=said.append, total_timeout=0.2, max_workers=1
     )
-    assert rc == 1 and time.monotonic() - started < 0.9  # not a whole host's 1 s
+    took = time.monotonic() - started
+    gate.set()
+    assert rc == 1 and took < 30  # not a whole host's 60 s
     skipped = [line for line in said if "Skipped" in line]
     # "a" was being deployed when the budget ran out: it may still finish
     # there, so it is not called skipped
@@ -1669,18 +1673,18 @@ def test_unreachable_hosts_cannot_outlast_the_total_budget(monkeypatch):
 
 
 def test_independent_hosts_are_contacted_in_parallel_and_reported_in_order(monkeypatch):
+    together = threading.Barrier(4)
+
     def slow(host, *a, **kw):
-        time.sleep(0.3)
+        together.wait(60)  # goes on only once all four are being contacted
         return True, [f"[OK] {host}"]
 
     rd = _deploy_env(monkeypatch, slow)
     said = []
-    started = time.monotonic()
     rc = rd.deploy_serve(
         ["a", "b", "c", "d"], "D\\u", "pw", on_status=said.append, max_workers=4
     )
-    elapsed = time.monotonic() - started
-    assert rc == 0 and elapsed < 1.0  # serial would need >= 1.2 s
+    assert rc == 0
     assert [line for line in said if line.startswith("[OK]")] == [
         "[OK] a", "[OK] b", "[OK] c", "[OK] d",
     ]

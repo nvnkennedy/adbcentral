@@ -71,7 +71,7 @@ def _page(monkeypatch, handler=None):
     return page
 
 
-def _wait(qapp, done, timeout=5.0):
+def _wait(qapp, done, timeout=30.0):
     deadline = time.monotonic() + timeout
     while not done() and time.monotonic() < deadline:
         qapp.processEvents()

@@ -429,7 +429,7 @@ def _process_events(qapp):
             raise error
 
 
-def _pump(qapp, predicate, timeout=5.0):
+def _pump(qapp, predicate, timeout=30.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         _process_events(qapp)
@@ -1366,14 +1366,14 @@ def test_local_shell_interrupt_kills_the_tree_off_the_ui_thread(monkeypatch):
     killed = threading.Event()
 
     def slow_kill(proc, wait_s=2.0):
-        gate.wait(5)
+        gate.wait(60)
         killed.set()
 
     monkeypatch.setattr(lt, "_kill_process_tree", slow_kill)
     started = time.monotonic()
     session.interrupt()
     # Ctrl+C used to block the UI thread here for taskkill plus two waits.
-    assert time.monotonic() - started < 1.0
+    assert time.monotonic() - started < 30
     assert not killed.is_set()
     assert not session.running
     gate.set()

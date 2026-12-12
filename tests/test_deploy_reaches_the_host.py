@@ -173,6 +173,23 @@ def test_no_command_line_grows_with_the_script():
     assert max(len(rd._READ_SCRIPT), len(rd._RECEIVE_WHEEL)) < 1000
 
 
+@pytest.mark.parametrize("command", [
+    "Get-FileHash", "New-Guid", "New-TemporaryFile", "Format-Hex", "Import-PowerShellDataFile",
+    "Expand-Archive", "Compress-Archive"])
+def test_no_script_uses_what_powershell_7_hides(command):
+    """Started from PowerShell 7, Windows PowerShell inherits its module path
+    and does not find the commands it keeps in script modules: the wheel that
+    was sent "arrived damaged" there, as its hash could not be read."""
+    package = os.path.dirname(rd.__file__)
+    for folder, _dirs, names in os.walk(package):
+        for name in names:
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                    used = [line for line in fh
+                            if command in line and not line.lstrip().startswith("#")]
+                assert used == [], name
+
+
 # ---- a network Windows calls Public ----
 @windows_only
 def test_a_public_network_is_a_warning_of_its_own(host):  # noqa: F811

@@ -164,7 +164,7 @@ def _lines(session):
 
 def _terminal(qapp, kind=_Shell):
     shell, handler = _widget(qapp, _Handler(lambda tty: kind(tty)))
-    assert _pump(qapp, lambda: shell._prompt_seen and not shell.term._inq, 3.0)
+    assert _pump(qapp, lambda: shell._prompt_seen and not shell.term._inq, 30)
     return shell, handler.sessions[0]
 
 

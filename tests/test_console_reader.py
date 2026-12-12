@@ -58,7 +58,7 @@ def test_a_large_read_is_delivered_while_the_next_read_blocks(qapp):
     reader, events = _reader(read)
     reader.start()
     try:
-        assert _pump(qapp, lambda: sum(len(e) for e in events if e) == 40000, 3.0)
+        assert _pump(qapp, lambda: sum(len(e) for e in events if e) == 40000, 30)
     finally:
         _stop(reader, release)
     assert b"".join(e for e in events if e) == b"x" * 20000 + b"y" * 20000
@@ -71,7 +71,7 @@ def test_a_flood_of_small_reads_becomes_a_few_signals(qapp):
     reader, events = _reader(lambda: next(feed, None))
     reader.start()
     try:
-        assert _pump(qapp, lambda: events and events[-1] is None, 10.0)
+        assert _pump(qapp, lambda: events and events[-1] is None, 30)
     finally:
         _stop(reader)
     data = [e for e in events if e is not None]
@@ -92,7 +92,7 @@ def test_a_steady_stream_is_batched_by_time(qapp):
     started = time.monotonic()
     reader.start()
     try:
-        assert _pump(qapp, lambda: events and events[-1] is None, 10.0)
+        assert _pump(qapp, lambda: events and events[-1] is None, 30)
     finally:
         _stop(reader)
     data = [e for e in events if e is not None]
@@ -116,12 +116,12 @@ def test_interactive_output_is_not_delayed_and_closed_comes_last(qapp):
         for expected in (b"C:\\w>", b"dir\r\n", b" Volume in drive C\r\n"):
             sent_at = time.monotonic()
             pending.put(expected)
-            assert _pump(qapp, lambda: expected in events, 2.0)
+            assert _pump(qapp, lambda: expected in events, 30)
             assert time.monotonic() - sent_at < 0.5
         assert events == [b"C:\\w>", b"dir\r\n", b" Volume in drive C\r\n"]
         pending.put(b"last\r\n")
         pending.put(None)
-        assert _pump(qapp, lambda: events and events[-1] is None, 3.0)
+        assert _pump(qapp, lambda: events and events[-1] is None, 30)
     finally:
         _stop(reader)
     assert events[-2:] == [b"last\r\n", None]

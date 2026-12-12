@@ -26,7 +26,7 @@ from adbcentral.results import OperationResult  # noqa: E402
 MARK = "\x1b]7718;ready\x07"
 
 
-def _pump(qapp, until, timeout=3.0):
+def _pump(qapp, until, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()

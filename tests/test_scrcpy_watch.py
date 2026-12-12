@@ -79,7 +79,7 @@ def stand_in():
     mp._silent_until.clear()
 
 
-def _until(done, timeout=12.0):
+def _until(done, timeout=30.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if done():

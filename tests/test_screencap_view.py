@@ -313,7 +313,7 @@ class RunNowDispatcher:
         pass
 
 
-def _wait(qapp, predicate, timeout=3.0):
+def _wait(qapp, predicate, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()

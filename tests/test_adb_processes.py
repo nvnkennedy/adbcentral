@@ -21,7 +21,7 @@ from adbcentral.core import ADBHandler  # noqa: E402
 from adbcentral.results import CommandResult, OperationResult  # noqa: E402
 
 
-def _pump(qapp, until, timeout=3.0):
+def _pump(qapp, until, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()
@@ -333,7 +333,7 @@ def test_call_state_poll_stops_while_the_phone_page_is_hidden(qapp, monkeypatch)
         assert "call_state" not in device.commands  # Phone was never on screen
 
         tab.show_subtab("phone")
-        assert _pump(qapp, lambda: device.commands.count("call_state") >= 3, timeout=5)
+        assert _pump(qapp, lambda: device.commands.count("call_state") >= 3, timeout=30)
         assert device.peak["call_state"] == 1
 
         tab.show_subtab("logcat")
@@ -365,11 +365,11 @@ def test_call_state_poll_skips_ticks_while_the_last_one_runs(qapp, monkeypatch):
         _connect(tab, device)
         tab.show()
         tab.show_subtab("phone")
-        assert _pump(qapp, lambda: len(starts) == 2, timeout=5)  # the poll is running
+        assert _pump(qapp, lambda: len(starts) == 2, timeout=30)  # the poll is running
         _pump(qapp, lambda: False, timeout=0.3)  # ~15 ticks while that call hangs
         assert len(starts) == 2 and device.peak["call_state"] == 1
         release.set()
-        assert _pump(qapp, lambda: len(starts) >= 3, timeout=5)  # polling resumes
+        assert _pump(qapp, lambda: len(starts) >= 3, timeout=30)  # polling resumes
     finally:
         release.set()
         _close(qapp, tab)
@@ -383,7 +383,7 @@ def test_apps_refresh_burst_runs_one_listing_at_a_time(qapp):
     try:
         for _ in range(6):
             panel.refresh()
-        assert _pump(qapp, lambda: panel._all == ["com.a"] and not panel._listing, timeout=5)
+        assert _pump(qapp, lambda: panel._all == ["com.a"] and not panel._listing, timeout=30)
         assert device.peak["list_packages"] == 1
         assert device.commands.count("list_packages") == 2  # the first + one follow-up
     finally:
@@ -515,8 +515,8 @@ def test_closing_the_tab_ends_every_adb_process_it_started(qapp):
     probe_thread = tab._probe_thread
 
     tab.close_session()
-    assert _pump(qapp, lambda: device.alive() == [], timeout=5)
-    assert _pump(qapp, lambda: not thread_running(probe_thread), timeout=5)
+    assert _pump(qapp, lambda: device.alive() == [], timeout=30)
+    assert _pump(qapp, lambda: not thread_running(probe_thread), timeout=30)
     tab.close()
     tab.deleteLater()
     qapp.processEvents()
@@ -677,7 +677,7 @@ def _banner_after_show(qapp, tab):
     started = time.monotonic()
     tab.show()
     android = tab.shell.android_widget
-    assert _pump(qapp, lambda: android._banner_shown, timeout=4.0)
+    assert _pump(qapp, lambda: android._banner_shown, timeout=30)
     return time.monotonic() - started
 
 

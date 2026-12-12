@@ -117,7 +117,7 @@ def _process_events(qapp):
             raise error
 
 
-def _pump(qapp, predicate, timeout=5.0):
+def _pump(qapp, predicate, timeout=30.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         _process_events(qapp)

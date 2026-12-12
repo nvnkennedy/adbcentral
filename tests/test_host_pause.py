@@ -23,7 +23,7 @@ from adbcentral.devices import Device  # noqa: E402
 from adbcentral.gui import control_api, host_pause  # noqa: E402
 
 
-def _pump(qapp, until, timeout=10.0):
+def _pump(qapp, until, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()

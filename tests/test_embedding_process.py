@@ -165,7 +165,7 @@ class _Pretend:
         self.quit_asked = True
 
 
-def _pump(qapp, until, timeout=10.0):
+def _pump(qapp, until, timeout=30.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end and not until():
         qapp.processEvents()

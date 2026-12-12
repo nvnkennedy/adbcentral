@@ -46,7 +46,7 @@ def _pump(qapp, ms=30):
         time.sleep(0.005)
 
 
-def _pump_until(qapp, until, timeout=5.0):
+def _pump_until(qapp, until, timeout=30.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         qapp.processEvents()

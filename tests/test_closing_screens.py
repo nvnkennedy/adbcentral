@@ -100,7 +100,7 @@ def _free_deleted(qapp):
     qapp.processEvents()
 
 
-def _pump(qapp, until, timeout=5.0):
+def _pump(qapp, until, timeout=30.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         _free_deleted(qapp)
@@ -360,7 +360,7 @@ def _record_on_the_device(tab, path, monkeypatch):
 
 
 def _wait_for_workers(qapp, panel):
-    assert _pump(qapp, lambda: not panel.recording_threads(), timeout=10)
+    assert _pump(qapp, lambda: not panel.recording_threads(), timeout=30)
 
 
 def _when_the_saving_dialog_is_up(window, act):

@@ -200,7 +200,7 @@ def phone_tab(qapp, monkeypatch, fast_waits):
     _connect(tab, device)
     tab.show()
     tab.show_subtab("phone")
-    assert _pump(qapp, lambda: device.commands.count("call_state") >= 2, timeout=5)
+    assert _pump(qapp, lambda: device.commands.count("call_state") >= 2, timeout=30)
     yield tab, device
     tab.hide()
     _close(qapp, tab)
@@ -229,9 +229,9 @@ def test_the_phone_page_asks_nothing_while_adb_restarts(qapp, phone_tab):
 
     tab.finish_adb_restart(True)  # the server answers: the tab reconnects
     lists = asked.count("call_log")
-    assert _pump(qapp, lambda: device.commands.count("call_log") == lists + 1, timeout=5)
+    assert _pump(qapp, lambda: device.commands.count("call_log") == lists + 1, timeout=30)
     polls = device.commands.count("call_state")
-    assert _pump(qapp, lambda: device.commands.count("call_state") >= polls + 2, timeout=5)
+    assert _pump(qapp, lambda: device.commands.count("call_state") >= polls + 2, timeout=30)
     assert tab.phone.call_state_text() == "Idle"
 
 
@@ -288,7 +288,7 @@ def test_a_phone_page_first_shown_during_the_hold_loads_after_it(qapp, fast_wait
 
         # (a tab held before its page existed tells the page as it is built)
         tab.finish_adb_restart(True)
-        assert _pump(qapp, lambda: "call_log" in device.commands, timeout=5)
+        assert _pump(qapp, lambda: "call_log" in device.commands, timeout=30)
     finally:
         tab.hide()
         _close(qapp, tab)

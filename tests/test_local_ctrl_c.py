@@ -212,7 +212,7 @@ def test_a_shell_whose_prompt_never_comes_back_is_still_replaced(qapp, make, tmp
     submit(widget, "Read-Host 'Name'")
     out(widget, "Read-Host 'Name'\nName: ")
     widget.interrupt()
-    assert _pump(qapp, lambda: len(CtrlCSession.instances) == 2, 5)  # by itself, after the wait
+    assert _pump(qapp, lambda: len(CtrlCSession.instances) == 2, 30)  # by itself, after the wait
     assert not session.running and session.sent == [b"Read-Host 'Name'\r\n"]  # nothing answered
     assert screen(widget).endswith("^C\nStopped — fresh local shell ready\n")
 
@@ -339,7 +339,7 @@ def test_the_wait_for_an_answer_starts_with_the_ctrl_c(qapp, make, tmp_path, rep
     reports[0](CtrlC(True, True, time.monotonic()))
     assert widget._stop_timer.remainingTime() > 200  # the whole wait again
     assert widget.session.kills == 0
-    assert _pump(qapp, lambda: widget.session.kills == 1, 5)
+    assert _pump(qapp, lambda: widget.session.kills == 1, 30)
 
 
 @pytest.mark.parametrize("again", [False, True])
@@ -489,7 +489,7 @@ def _real_widget(qapp, tmp_path, shell):
     return widget
 
 
-def _pump(qapp, until, limit=20.0):
+def _pump(qapp, until, limit=30.0):
     deadline = time.monotonic() + limit
     while time.monotonic() < deadline:
         qapp.processEvents()
@@ -507,11 +507,11 @@ def test_real_stop_abandons_the_rest_of_a_powershell_line(qapp, tmp_path):
         assert _pump(qapp, widget._at_idle_prompt, 60)
         pid = widget.session.proc.pid
         submit(widget, f"ping -n 30 127.0.0.1; 'x' | Out-File '{marker}'")
-        assert _pump(qapp, lambda: widget.term.toPlainText().count("Reply from") >= 2, 20)
+        assert _pump(qapp, lambda: widget.term.toPlainText().count("Reply from") >= 2, 30)
         widget.interrupt()
-        assert _pump(qapp, lambda: not widget._stop_pending and widget._at_idle_prompt(), 10)
+        assert _pump(qapp, lambda: not widget._stop_pending and widget._at_idle_prompt(), 30)
         # as a console's Ctrl+C: ping's summary (drawn once the queue is rendered)
-        assert _pump(qapp, lambda: "Ping statistics" in widget.term.toPlainText(), 5)
+        assert _pump(qapp, lambda: "Ping statistics" in widget.term.toPlainText(), 30)
         time.sleep(0.5)
         assert not marker.exists()  # the second statement never ran
         assert widget.session.proc.pid == pid  # the same shell
@@ -534,10 +534,10 @@ def test_real_stop_leaves_a_repl_that_answered_running(qapp, tmp_path):
         submit(widget, "kept = 41; import time; time.sleep(60)")
         _pump(qapp, lambda: False, 0.5)
         widget.interrupt()
-        assert _pump(qapp, lambda: "KeyboardInterrupt" in widget._prompt_tail, 10)
+        assert _pump(qapp, lambda: "KeyboardInterrupt" in widget._prompt_tail, 30)
         _pump(qapp, lambda: False, widget.LOCAL_STOP_WAIT_MS / 1000 + 1.0)
         submit(widget, "print(kept + 1)")
-        assert _pump(qapp, lambda: "42" in widget._prompt_tail.split("KeyboardInterrupt")[-1], 10)
+        assert _pump(qapp, lambda: "42" in widget._prompt_tail.split("KeyboardInterrupt")[-1], 30)
     finally:
         widget.close_panel()
 
@@ -552,15 +552,15 @@ def test_real_stop_keeps_a_powershell_that_is_slow_to_show_its_prompt(qapp, tmp_
         assert _pump(qapp, widget._at_idle_prompt, 60)
         pid = widget.session.proc.pid
         submit(widget, "$tadbv = 'kept-6'")
-        assert _pump(qapp, widget._at_idle_prompt, 20)
+        assert _pump(qapp, widget._at_idle_prompt, 30)
         submit(widget, f"[Threading.Thread]::Sleep(1500); 'x' | Out-File '{marker}'")
-        assert _pump(qapp, lambda: "Sleep(1500)" in widget._prompt_tail, 10)  # PowerShell read it
+        assert _pump(qapp, lambda: "Sleep(1500)" in widget._prompt_tail, 30)  # PowerShell read it
         widget.interrupt()
-        assert _pump(qapp, lambda: not widget._stop_pending and widget._at_idle_prompt(), 15)
+        assert _pump(qapp, lambda: not widget._stop_pending and widget._at_idle_prompt(), 30)
         assert widget.session.proc.pid == pid  # the same shell
         assert not marker.exists()  # the rest of the line was abandoned
         submit(widget, "echo $tadbv")
-        assert _pump(qapp, lambda: "kept-6" in widget.term.toPlainText().split("echo $tadbv")[-1], 10)
+        assert _pump(qapp, lambda: "kept-6" in widget.term.toPlainText().split("echo $tadbv")[-1], 30)
     finally:
         widget.close_panel()
 
@@ -575,9 +575,9 @@ def test_real_stop_at_a_batch_files_pause_ends_the_batch_file(qapp, tmp_path):
         assert _pump(qapp, widget._at_idle_prompt, 30)
         pid = widget.session.proc.pid
         submit(widget, f'"{script}"')
-        assert _pump(qapp, lambda: "Press any key" in widget.term.toPlainText(), 10)
+        assert _pump(qapp, lambda: "Press any key" in widget.term.toPlainText(), 30)
         widget.interrupt()
-        assert _pump(qapp, lambda: not widget._stop_pending and widget._at_idle_prompt(), 10)
+        assert _pump(qapp, lambda: not widget._stop_pending and widget._at_idle_prompt(), 30)
         time.sleep(0.5)
         assert not marker.exists()  # Stop did not press a key for the user
         # pause waits for a line: only a fresh shell (same folder) ends it

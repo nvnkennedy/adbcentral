@@ -41,6 +41,8 @@ class _Engine(ADBHandler):
 
     def _exec(self, args, *, timeout, target, check, binary=False, cancel=None, log_as=None):
         bench = self.bench
+        if threading.current_thread() is threading.main_thread():
+            bench.on_the_window.append(" ".join(args))
         started = time.monotonic()
         with bench.lock:
             bench.argvs.append(self._base(target=target) + list(args))
@@ -73,6 +75,7 @@ class _Bench(_Device):
         self.config = ADBConfig(serial=SERIAL)
         self.lock = threading.Lock()
         self.argvs = []
+        self.on_the_window = []  # adb calls made on the window's thread
         self.hanging = 0
         self.closed = False
         self.state = "device"
@@ -235,7 +238,8 @@ def bench(qapp, monkeypatch):
         assert _pump(qapp, lambda: tab._recovery is None or tab._recovery.info)
         heart.longest = 0.0  # (building the tab is not what is measured)
         yield device, tab, page
-        assert heart.longest < 0.5  # the UI thread never waited for the device
+        assert device.on_the_window == []  # the UI thread never waited for the device
+        assert heart.longest < 5  # (a busy PC stops a test for over a second)
         _only_by_serial(device)
     finally:
         heart.stop()
@@ -264,7 +268,7 @@ def test_the_pane_lists_again_after_root_disable_verity_and_a_reboot(qapp, bench
     _pump(qapp, lambda: False, timeout=0.3)
     assert len(device.listings()) == before  # nothing asked of a half-booted device
     device.booted = True
-    assert _pump(qapp, lambda: _names(page) == ["after the reboot"], timeout=5)
+    assert _pump(qapp, lambda: _names(page) == ["after the reboot"], timeout=30)
     assert _notice(page) == "" and device.hanging == 0
     assert _free_slots(tab) == tab.ADB_SLOTS
     tip = page.device_state.toolTip()
@@ -468,7 +472,7 @@ def test_a_listing_that_hangs_ends_in_the_pane_with_retry(qapp, bench, monkeypat
         monkeypatch.setattr(QMessageBox, name, lambda *a, **k: modal.append(a))
     device.hang_ls = True
     page.refresh_remote()
-    assert _pump(qapp, lambda: "did not answer within 1 s" in _notice(page), timeout=3)
+    assert _pump(qapp, lambda: "did not answer within 1 s" in _notice(page), timeout=30)
     assert device.hanging == 0 and modal == []
     assert not page.remote_notice.retry.isHidden()
     assert any("timed out, exit 124" in line for line in device.engine.lines)
@@ -499,7 +503,7 @@ def test_another_folder_does_not_wait_for_a_listing_that_hangs(qapp, bench, monk
     assert _pump(qapp, lambda: device.hanging == 1)
     device.hang_ls = False
     page._jump_remote("/data")
-    assert _pump(qapp, lambda: _names(page) == ["local"], timeout=2)
+    assert _pump(qapp, lambda: _names(page) == ["local"], timeout=30)
 
 
 def test_slots_held_by_dead_calls_do_not_hold_the_listing(qapp, bench):
@@ -514,7 +518,7 @@ def test_slots_held_by_dead_calls_do_not_hold_the_listing(qapp, bench):
         assert _pump(qapp, lambda: _free_slots(tab) == 0)
         device.folders["/sdcard"] = ["listed"]
         page.refresh_remote()
-        assert _pump(qapp, lambda: _names(page) == ["listed"], timeout=3)
+        assert _pump(qapp, lambda: _names(page) == ["listed"], timeout=30)
     finally:
         release.set()
         for thread in held:

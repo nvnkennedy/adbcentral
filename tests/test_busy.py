@@ -19,7 +19,7 @@ from adbcentral.gui import mirror_panel as mp  # noqa: E402
 from adbcentral.results import OperationResult  # noqa: E402
 
 
-def _pump(qapp, until, timeout=8.0):
+def _pump(qapp, until, timeout=30.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         qapp.processEvents()
@@ -284,25 +284,24 @@ def _told(api):
 
 
 def test_the_host_hears_of_it_at_once_and_again_when_it_is_over(qapp, api):
+    api._watch.stop()  # (said by itself, not found at the next look)
     with busy.during("save", "S1", "x.log"):
-        assert _pump(qapp, lambda: _told(api), 0.2)  # (not at the next look, 0.4 s later)
+        assert _pump(qapp, lambda: _told(api))
         assert [e["detail"] for e in _told(api)[0]] == ["x.log"]
         assert set(_told(api)[0][0]) == {"kind", "serial", "since", "detail"}
     assert _pump(qapp, lambda: _told(api)[-1] == [])
 
 
 def test_many_changes_make_few_events(qapp, api):
-    end = time.monotonic() + 1.0
-    n = 0
-    while time.monotonic() < end:
+    api._watch.stop()
+    api._busy_soon.setInterval(600_000)  # (the pause between two events never ends)
+    for n in range(100):
         with busy.during("save", "", f"{n}.log"):
             qapp.processEvents()
-            time.sleep(0.002)
-        n += 1
-    _pump(qapp, lambda: False, 0.6)
-    # (two in each quarter of a second at most: hundreds of changes)
-    assert n > 50 and 1 <= len(_told(api)) <= 14
-    assert _told(api)[-1] == []  # the last word is the truth
+    assert len(_told(api)) == 1
+    api._busy_soon.setInterval(1)  # ... it does
+    assert _pump(qapp, lambda: _told(api)[-1] == [])  # the last word is the truth
+    assert len(_told(api)) == 2
 
 
 def test_a_window_that_hangs_still_says_what_would_be_lost(qapp, api):
