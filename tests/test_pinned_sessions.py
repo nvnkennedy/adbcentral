@@ -78,3 +78,92 @@ def test_a_new_port_of_a_pinned_network_device_keeps_the_pin(sessions_json):
 def test_a_pin_is_no_part_of_what_a_target_points_at():
     assert (sessions_mod.session_identity(normalize_session(dict(HU, pinned=True)))
             == sessions_mod.session_identity(HU))
+
+
+# ---- pins survive an older ADB Central, which writes sessions.json without them ------
+def _older_version_saves(path, change=lambda targets: None):
+    """1.3.0 keeps the keys it knows, and drops the pin."""
+    targets = [{k: v for k, v in target.items() if k != "pinned"} for target in _written(path)]
+    change(targets)
+    path.write_text(json.dumps(targets), encoding="utf-8")
+
+
+def _pinned(store):
+    return [s["name"] for s in store.sessions if s.get("pinned")]
+
+
+def test_pins_survive_an_older_version(sessions_json):
+    store = SessionStore()
+    for target in (dict(HU, pinned=True), dict(PIXEL, pinned=True), PASSENGER):
+        store.save(target)
+    _older_version_saves(sessions_json, lambda targets: targets.append(CLUSTER))
+    again = SessionStore()
+    assert _pinned(again) == [HU["name"], PIXEL["name"]]
+    again.save(dict(CLUSTER, name="Another"))  # and the next change writes them back
+    assert [t["name"] for t in _written(sessions_json) if t.get("pinned")] == [
+        HU["name"], PIXEL["name"]]
+
+
+def test_the_open_window_keeps_them_too(sessions_json):
+    """The older version saved while this window was open: its next change, a
+    device saved when it connects included."""
+    store = SessionStore()
+    store.save(dict(HU, pinned=True))
+    _older_version_saves(sessions_json)
+    store.remember(dict(CLUSTER))
+    assert _pinned(store) == [HU["name"]] and _pinned(SessionStore()) == [HU["name"]]
+    _older_version_saves(sessions_json)
+    store.remember(dict(HU, port=41234))  # (a known device on another port)
+    _older_version_saves(sessions_json)
+    assert _pinned(SessionStore()) == [HU["name"]]
+
+
+def test_an_unpinned_or_deleted_target_stays_so(sessions_json):
+    store = SessionStore()
+    store.save(dict(HU, pinned=True))
+    store.save(dict(PIXEL, pinned=True))
+    store.set_pinned(HU["name"], False)
+    store.delete(PIXEL["name"])
+    _older_version_saves(sessions_json)
+    assert _pinned(SessionStore()) == []
+    store.save(PIXEL)
+    assert _pinned(store) == [] and _pinned(SessionStore()) == []
+
+
+def test_a_target_the_older_version_deleted_comes_back_without_its_pin(sessions_json):
+    store = SessionStore()
+    store.save(dict(PIXEL, pinned=True))
+    _older_version_saves(sessions_json, lambda targets: targets.clear())
+    assert SessionStore().sessions == []
+    _older_version_saves(sessions_json, lambda targets: targets.append(PIXEL))
+    assert _pinned(SessionStore()) == []
+
+
+def test_another_device_under_a_pinned_name_is_not_pinned(sessions_json):
+    store = SessionStore()
+    store.save(dict(PIXEL, pinned=True))
+    _older_version_saves(sessions_json, lambda t: t[0].update(serial="ANOTHER"))
+    assert _pinned(SessionStore()) == []
+
+
+def test_two_windows_do_not_undo_each_others_pins(sessions_json):
+    first = SessionStore()
+    for target in (HU, PIXEL, PASSENGER):
+        first.save(target)
+    second = SessionStore()
+    first.set_pinned(HU["name"], True)
+    second.set_pinned(PIXEL["name"], True)  # (its list is older)
+    first.set_pinned(PASSENGER["name"], True)
+    second.set_pinned(HU["name"], False)
+    first.save(CLUSTER)
+    _older_version_saves(sessions_json)
+    assert _pinned(SessionStore()) == [PIXEL["name"], PASSENGER["name"]]
+
+
+def test_a_pins_file_that_cannot_be_read_costs_no_target(sessions_json):
+    store = SessionStore()
+    store.save(dict(HU, pinned=True))
+    (sessions_json.parent / "session-pins.json").write_text("{broken", encoding="utf-8")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert _pinned(SessionStore()) == [HU["name"]]  # (sessions.json still has the pin)

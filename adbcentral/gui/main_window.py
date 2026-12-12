@@ -27,13 +27,15 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
 from PySide6.QtGui import QAction, QShortcut, QActionGroup
 
 from ..config import format_host_port, parse_host_port, user_path
+from ..devices import is_mdns_serial, is_network_serial
 from ..results import OperationResult
 from ..scrcpy import TUNNEL_PORT_FIREWALL_RANGE
 from . import embedding, icons, theme
 from .connect_dialog import firewall_warning
 from .log_panel import LogPanel, classify as classify_log_line
 from .sessions import SessionStore, session_identity
-from .session_cards import PINNED, SEARCH, STATE, SessionCards, WrappingButton, state_words
+from .session_cards import (
+    PINNED, SEARCH, STATE, SecondPress, SessionCards, WrappingButton, state_words)
 from .session_dialog import SessionDialog
 from .settings_dialog import SettingsDialog
 from .status_bar import StatusBar, StatusChip
@@ -218,8 +220,15 @@ def _target_address(s) -> str:
 
 def _target_place(s) -> str:
     """Where *s* is, as its row in the session panel says it: "USB" for a
-    device on this PC (its serial is in the hint), else its address."""
-    return "USB" if (s.get("type") or "usb") == "usb" else _target_address(s)
+    device on this PC (its serial is in the hint), else its address.  A serial
+    may be a network one: an address, or the long service name adb gives a
+    paired device ("Wi-Fi")."""
+    if (s.get("type") or "usb") != "usb":
+        return _target_address(s)
+    serial = s.get("serial") or ""
+    if is_mdns_serial(serial):
+        return "Wi-Fi"
+    return serial if is_network_serial(serial) else "USB"
 
 
 def _discard_dialog(dialog) -> None:
@@ -1064,6 +1073,9 @@ class MainWindow(QMainWindow):
         )
         self._poll = None
         self._live_devices = []
+        # whether what adb last said of its devices still stands (not while it
+        # starts, is paused or does not answer)
+        self._devices_known = False
         self._last_device_sigs = None
         self._empty_device_count = 0
         self._empty_confirm_pending = False
@@ -1635,12 +1647,14 @@ class MainWindow(QMainWindow):
                 item.data(Qt.UserRole), not item.data(PINNED)))
             rows.currentItemChanged.connect(
                 lambda item, _before, shown=rows: self._session_chosen(shown, item))
+            rows.key_moved.connect(lambda item, shown=rows: self._show_row(shown, item))
             return rows
 
         # Pinned: first, a click opens one
         self._pinned_card, pinned_box, self._pinned_branch = branch("Pinned")
         self.pinned_list = saved_rows(one_click=True)
-        self.pinned_list.itemClicked.connect(self._session_activated)
+        self.pinned_list.itemClicked.connect(self._pinned_clicked)
+        self._second_press = SecondPress(self)
         pinned_box.addWidget(self.pinned_list)
         self._pinned_branch.toggled.connect(self._show_saved_rows)
         lay.addWidget(self._pinned_card)
@@ -1693,7 +1707,10 @@ class MainWindow(QMainWindow):
         self._device_count.setObjectName("countBadge")
         self._device_count.setToolTip("Connected devices that no saved row above shows")
         self._live_card, live_box, self._live_branch = branch("Connected", self._device_count)
-        self.live_list = SessionCards(pin_hints=("Save and pin", "Save and pin"))
+        self.live_list = SessionCards(pin_hints=("Save and pin", "Unpin"))
+        self.live_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.live_list.customContextMenuRequested.connect(self._live_menu)
+        self.live_list.key_moved.connect(lambda item: self._show_row(self.live_list, item))
         # itemActivated already fires for both Enter and a double-click.  Wiring
         # itemDoubleClicked too opened the same device twice on one double-click.
         self.live_list.itemActivated.connect(self._open_live)
@@ -1705,6 +1722,7 @@ class MainWindow(QMainWindow):
 
         self._recent_card, recent_box, self._recent_branch = branch("Recent")
         self.recent_list = SessionCards(pins=False)
+        self.recent_list.key_moved.connect(lambda item: self._show_row(self.recent_list, item))
         self.recent_list.itemActivated.connect(self._open_recent)
         recent_box.addWidget(self.recent_list)
         self._recent_branch.toggled.connect(self.recent_list.setVisible)
@@ -2111,6 +2129,7 @@ class MainWindow(QMainWindow):
         # it lists the same devices (the tracker only reports changes, so a
         # skipped report left the message up for good).
         self._last_device_sigs = None
+        self._devices_known = False
         self._refresh_session_states()
 
     @staticmethod
@@ -2546,6 +2565,7 @@ class MainWindow(QMainWindow):
         self._last_device_sigs = new_sigs
 
         self._live_devices = devices
+        self._devices_known = True
         self.devices_changed.emit(list(devices))
         self._set_device_indicator(devices)
         # A live result replaces the last session's "verifying…" hint, empty or not.
@@ -2634,6 +2654,8 @@ class MainWindow(QMainWindow):
         """List the saved targets: the pinned ones in a list of their own, the
         others by folder (each opens and closes with a click), then those in
         no folder."""
+        bar = self._tree_scroll.verticalScrollBar()
+        scrolled = bar.value()
         chosen = self._selected_name()
         self.session_list.clear()
         self.pinned_list.clear()
@@ -2683,19 +2705,30 @@ class MainWindow(QMainWindow):
         self._show_saved_rows()
         self._refresh_session_states()
         self._filter_sessions(self.quick.text())
+        if scrolled:
+            # the panel stays where it was: at its full height now, not once
+            # the event loop has laid it out
+            panel = self._tree_scroll.widget()
+            panel.layout().activate()
+            panel.resize(panel.width(), max(panel.layout().totalMinimumSize().height(),
+                                            self._tree_scroll.viewport().height()))
+            bar.setValue(scrolled)
 
     def _known_devices(self):
         """The devices of this PC's adb by what they are (see
-        :meth:`_resolve_identity`); None while the list is not known (adb is
-        starting, paused, or does not answer)."""
-        if self._last_device_sigs is None:
+        :meth:`_resolve_identity`), and whether a paired wireless one is among
+        them; None while the list is not known (adb is starting, paused, or
+        does not answer)."""
+        if not self._devices_known:
             return None
-        return {self._resolve_identity(("usb", str(d.serial))): d for d in self._live_devices}
+        return ({self._resolve_identity(("usb", str(d.serial))): d for d in self._live_devices},
+                any(is_mdns_serial(d.serial) for d in self._live_devices))
 
-    def _session_state(self, s, devices) -> tuple:
+    def _session_state(self, s, own, known) -> tuple:
         """``(dot, words)`` for the saved target *s*: whether it is connected,
-        as far as ADB Central knows (*devices*: :meth:`_known_devices`)."""
-        identity = self._resolve_identity(self._session_identity(s))
+        as far as ADB Central knows (*own*: its identity; *known*:
+        :meth:`_known_devices`)."""
+        identity = self._resolve_identity(own)
         if identity is None:
             return "", ""
         if identity[0] == "remote":
@@ -2705,39 +2738,53 @@ class MainWindow(QMainWindow):
                         and self._session_identity(getattr(tab, "session", None)) == identity):
                     return "ok", "connected"
             return "", ""
-        if devices is None:
+        if known is None:
             return "", ""
+        devices, paired = known
+        if identity == ("usb", ""):
+            # "the only device" while there are several, none or a wireless
+            # one: its open tab knows which it is
+            index = self._open_tab_of(s)
+            if index >= 0:
+                identity = self._tab_identity(self.tabs.widget(index))
         device = devices.get(identity)
         if device is None:
-            # "the only device" while there are several: it names none of them
-            return "", "" if identity == ("usb", "") and devices else "not connected"
+            if identity == ("usb", "") and devices:
+                return "", ""  # (it names none of them)
+            if identity[0] == "network" and paired:
+                return "", ""  # adb names a paired device by its service, not its address
+            return "", "not connected"
         return ("ok", "connected") if device.is_online else ("warn", str(device.state))
 
     def _refresh_session_states(self) -> None:
         """The saved rows' dots and second lines follow the connected devices
         (in place: what is chosen stays so)."""
-        devices = self._known_devices()
-        saved = {s.get("name"): s for s in self.store.sessions}
+        known = self._known_devices()
+        saved = {s.get("name"): (s, self._session_identity(s)) for s in self.store.sessions}
         for rows in (self.pinned_list, self.session_list):
+            changed = []
             for i in range(rows.count()):
                 it = rows.item(i)
-                s = saved.get(it.data(Qt.UserRole))
+                s, own = saved.get(it.data(Qt.UserRole), (None, None))
                 if s is None:  # a folder
                     continue
-                state, words = self._session_state(s, devices)
+                state, words = self._session_state(s, own, known)
                 second = state_words(_target_place(s), words)
                 if it.data(STATE) != state or it.data(SECOND_LINE) != second:
                     it.setData(STATE, state)
                     it.setData(SECOND_LINE, second)
-                it.setData(Qt.AccessibleTextRole, f"{it.text()}, {second}"
-                           + (", pinned" if it.data(PINNED) else ""))
-            rows.fit()
-        self._fit_live_list()
+                    it.setData(Qt.AccessibleTextRole, f"{it.text()}, {second}"
+                               + (", pinned" if it.data(PINNED) else ""))
+                    changed.append(i)
+            if changed:
+                rows.fit(changed)
+        self._fit_live_list(saved)
 
-    def _fit_live_list(self):
+    def _fit_live_list(self, saved=None):
         """Connected lists the devices no saved row in sight shows already,
         and goes while there is none."""
-        saved = {s.get("name"): s for s in self.store.sessions}
+        if saved is None:
+            saved = {s.get("name"): (s, self._session_identity(s)) for s in self.store.sessions}
         shown = set()
         for rows, branch in ((self.pinned_list, self._pinned_branch),
                              (self.session_list, self._saved_branch)):
@@ -2748,14 +2795,18 @@ class MainWindow(QMainWindow):
                 if it.data(FOLDER_NAME) is None and (
                         rows is self.pinned_list
                         or (it.data(IN_FOLDER) or "") not in self._closed_folders):
-                    shown.add(self._resolve_identity(
-                        self._session_identity(saved.get(it.data(Qt.UserRole)))))
+                    shown.add(saved.get(it.data(Qt.UserRole), (None, None))[1])
+        shown = {self._resolve_identity(own) for own in shown}
+        pinned = {self._resolve_identity(own) for s, own in saved.values() if s.get("pinned")}
         count, any_row = 0, False
         for i in range(self.live_list.count()):
             it = self.live_list.item(i)
             serial = it.data(Qt.UserRole)
-            hidden = bool(serial) and self._resolve_identity(("usb", str(serial))) in shown
+            identity = self._resolve_identity(("usb", str(serial))) if serial else None
+            hidden = bool(serial) and identity in shown
             it.setHidden(hidden)
+            if serial and bool(it.data(PINNED)) != (identity in pinned):
+                it.setData(PINNED, identity in pinned)
             count += bool(serial) and not hidden
             any_row = any_row or not hidden
         self._device_count.setText(str(count))
@@ -2825,7 +2876,15 @@ class MainWindow(QMainWindow):
         if name == last_name and (at - last_at) * 1000 <= QApplication.doubleClickInterval():
             return
         self._session_opened = (name, at)
-        self.open_selected()
+        self.open_saved(name)
+
+    def _pinned_clicked(self, item) -> None:
+        """One click opens a pinned session; the click that would make it a
+        double-click must not reach the page now under the pointer."""
+        at = self.pinned_list.clicked_at
+        if at is not None and item is not None and item.data(Qt.UserRole):
+            self._second_press.after(at)
+        self._session_activated(item)
 
     def _session_chosen(self, rows, item) -> None:
         """One row is chosen in Pinned and Other saved together."""
@@ -2834,11 +2893,13 @@ class MainWindow(QMainWindow):
         other = self.session_list if rows is self.pinned_list else self.pinned_list
         if other.currentItem() is not None:
             other.setCurrentItem(None)
-        if rows.hasFocus():  # with the arrow keys: the panel scrolls to it
-            at = rows.visualItemRect(item)
-            for corner in (at.bottomLeft(), at.topLeft()):
-                point = rows.viewport().mapTo(self._tree_scroll.widget(), corner)
-                self._tree_scroll.ensureVisible(point.x(), point.y(), 0, 4)
+
+    def _show_row(self, rows, item) -> None:
+        """The keyboard went to *item*: the panel scrolls to it."""
+        at = rows.visualItemRect(item)
+        for corner in (at.bottomLeft(), at.topLeft()):
+            point = rows.viewport().mapTo(self._tree_scroll.widget(), corner)
+            self._tree_scroll.ensureVisible(point.x(), point.y(), 0, 4)
 
     def _set_session_pinned(self, name, pinned: bool) -> None:
         if not name:
@@ -2851,17 +2912,43 @@ class MainWindow(QMainWindow):
         self.refresh_sessions()
         self._log_trace(f"[OK] '{name}' is {'pinned' if pinned else 'not pinned'}")
 
+    def _saved_as(self, serial):
+        """The saved target of the connected device *serial*, a pinned one
+        first, or None."""
+        identity = self._resolve_identity(("usb", str(serial)))
+        found = [s for s in self.store.sessions
+                 if self._resolve_identity(self._session_identity(s)) == identity]
+        return next((s for s in found if s.get("pinned")), found[0] if found else None)
+
     def _pin_live(self, serial) -> None:
-        """The pin of a connected device: save it and pin it."""
+        """The pin of a connected device: save it and pin it, or take the pin
+        of its saved target off."""
         if not serial:
             return
-        session, _name = self._live_session(serial)
-        try:
-            _outcome, saved = self.store.remember(session)
-        except (OSError, ValueError) as exc:
-            self._targets_error(f"save the target '{session['name']}'", exc)
+        saved = self._saved_as(serial)
+        if saved is None:
+            session, _name = self._live_session(serial)
+            try:
+                _outcome, saved = self.store.remember(session)
+            except (OSError, ValueError) as exc:
+                self._targets_error(f"save the target '{session['name']}'", exc)
+                return
+        self._set_session_pinned(saved["name"], not saved.get("pinned"))
+
+    def _live_menu(self, pos) -> None:
+        item = self.live_list.itemAt(pos)
+        serial = item.data(Qt.UserRole) if item is not None else None
+        if not serial:
             return
-        self._set_session_pinned(saved["name"], True)
+        self.live_list.setCurrentItem(item)
+        saved = self._saved_as(serial)
+        menu = QMenu(self)
+        menu.addAction(icons.icon("plug", "green"), "Open", lambda: self.open_live_device(serial))
+        menu.addAction(icons.icon("pin", "blue"),
+                       "Save and pin" if saved is None else
+                       "Unpin" if saved.get("pinned") else "Pin",
+                       lambda: self._pin_live(serial))
+        exec_menu(menu, self.live_list.viewport().mapToGlobal(pos))
 
     def _session_menu(self, pos, rows=None):
         rows = rows or self.session_list
@@ -2879,18 +2966,22 @@ class MainWindow(QMainWindow):
             rows.setCurrentItem(item)
             name, pinned = item.data(Qt.UserRole), bool(item.data(PINNED))
             menu.addSeparator()
-            menu.addAction(icons.icon("plug", "green"), "Open / Connect", self.open_selected)
+            menu.addAction(icons.icon("plug", "green"), "Open / Connect",
+                           lambda: self.open_saved(name))
             if pinned and self._open_tab_of(self.store.get(name)) >= 0:
                 menu.addAction(icons.icon("plus", "green"), "Open another session",
                                lambda: self._open_another_session(name))
             menu.addAction(icons.icon("pin", "blue"), "Unpin" if pinned else "Pin",
                            lambda: self._set_session_pinned(name, not pinned))
-            menu.addAction(icons.icon("edit", "blue"), "Edit…", self.edit_session)
-            menu.addAction(icons.icon("copy", "blue"), "Duplicate", self._duplicate_session)
+            menu.addAction(icons.icon("edit", "blue"), "Edit…",
+                           lambda: self.edit_session(name))
+            menu.addAction(icons.icon("copy", "blue"), "Duplicate",
+                           lambda: self._duplicate_session(name))
             move = menu.addMenu(icons.icon("folder", "amber"), "Move to folder")
             self._fill_move_menu(move, item.data(Qt.UserRole), item.data(IN_FOLDER) or "")
             menu.addSeparator()
-            menu.addAction(icons.icon("trash", "danger"), "Delete", self.delete_session)
+            menu.addAction(icons.icon("trash", "danger"), "Delete",
+                           lambda: self.delete_session(name))
         exec_menu(menu, rows.viewport().mapToGlobal(pos))
 
     # ---- folders of saved targets ----
@@ -3044,9 +3135,17 @@ class MainWindow(QMainWindow):
         self._log(f"[ERROR] Could not {what}: {exc}")
         QMessageBox.warning(self, "Saved targets", f"Could not {what}.\n\n{exc}")
 
-    def _duplicate_session(self):
-        name = self._selected_name()
-        s = dict(self.store.get(name) or {}) if name else {}
+    def _saved_target(self, name):
+        """The saved target *name*; None, and the user is told, when it has
+        gone since its menu opened (another window, the CLI)."""
+        s = self.store.get(name)
+        if s is None:
+            QMessageBox.information(self, "Saved targets", f"'{name}' is not saved any more.")
+        return s
+
+    def _duplicate_session(self, name=None):
+        name = name or self._selected_name()
+        s = self._saved_target(name) if name else None
         if not s:
             return
         s.pop("pinned", None)
@@ -3084,11 +3183,12 @@ class MainWindow(QMainWindow):
         self.refresh_sessions()
         self._log(f"[OK] Saved target '{s['name']}'")
 
-    def edit_session(self):
-        name = self._selected_name()
-        if not name:
+    def edit_session(self, name=None):
+        name = name or self._selected_name()
+        existing = self._saved_target(name) if name else None
+        if existing is None:
             return
-        dlg = SessionDialog(self, existing=self.store.get(name))
+        dlg = SessionDialog(self, existing=existing)
         if dlg.exec() == QDialog.Accepted:
             # result_session() carries previous_name, so a rename replaces the
             # old entry instead of leaving a copy behind.
@@ -3103,10 +3203,12 @@ class MainWindow(QMainWindow):
                 return
             self.refresh_sessions()
 
-    def delete_session(self):
-        name = self._selected_name()
-        if name and QMessageBox.question(self, "Delete",
-                                         f"Delete '{name}'?") == QMessageBox.Yes:
+    def delete_session(self, name=None):
+        name = name or self._selected_name()
+        s = self._saved_target(name) if name else None
+        if s and QMessageBox.question(
+                self, "Delete", f"Delete the saved target '{name}' ({_target_address(s)})?"
+        ) == QMessageBox.Yes:
             try:
                 self.store.delete(name)
             except (OSError, ValueError) as exc:
@@ -3119,8 +3221,14 @@ class MainWindow(QMainWindow):
         if not name:
             QMessageBox.information(self, "Connect", "Select a target first.")
             return
-        s = self.store.get(name)
-        index = self._open_tab_of(s) if s and s.get("pinned") else -1
+        self.open_saved(name)
+
+    def open_saved(self, name) -> None:
+        """Open the saved target *name*."""
+        s = self._saved_target(name)
+        if s is None:
+            return
+        index = self._open_tab_of(s) if s.get("pinned") else -1
         if index >= 0:
             # A pinned session is a way to its tab, whatever Settings says of
             # opening a device again (its context menu opens another session).
@@ -3186,29 +3294,31 @@ class MainWindow(QMainWindow):
 
     def _open_tab_of(self, s) -> int:
         """The index of the tab that is the workspace of *s*'s device, or -1."""
-        identity = self._resolve_identity(self._session_identity(s))
-        if identity is None:
+        own = self._session_identity(s)
+        if own is None:
             return -1
-        for index in range(self.tabs.count()):
-            tab = self.tabs.widget(index)
-            # A terminal-only tab is intentionally an extra shell session,
-            # not a replacement for the full device workspace.  It must
-            # never prevent the user from opening Device Control later.
-            if (
-                not getattr(tab, "_terminal_only", False)
-                # (another session without the screen is not the device's
-                # workspace: with it alone open, the device opens in full)
+        # A terminal-only tab is intentionally an extra shell session, not a
+        # replacement for the full device workspace.  It must never prevent
+        # the user from opening Device Control later.  Another session without
+        # the screen is not the device's workspace either: with it alone open,
+        # the device opens in full.
+        tabs = [(index, tab) for index, tab in
+                ((i, self.tabs.widget(i)) for i in range(self.tabs.count()))
+                if not getattr(tab, "_terminal_only", False)
                 and not getattr(tab, "_screenless", False)
-                and getattr(tab, "session", None) is not None
-                and self._tab_identity(tab) == identity
-            ):
+                and getattr(tab, "session", None) is not None]
+        # As it was opened first: "the only device" is another one, or none,
+        # once a second is plugged in or it restarts, and its tab is still its.
+        for index, tab in tabs:
+            if self._session_identity(tab.session) == own:
                 return index
-        return -1
+        identity = self._resolve_identity(own)
+        return next((index for index, tab in tabs if self._tab_identity(tab) == identity), -1)
 
     def _open_another_session(self, name) -> None:
         """The context menu of a pinned session that is open: a second one, a
         terminal alone where Settings says so, else every page but the screen."""
-        s = self.store.get(name)
+        s = self._saved_target(name)
         if s is None:
             return
         terminal = settings_mod.get("duplicate_device_action") == "terminal"
@@ -3516,9 +3626,6 @@ class MainWindow(QMainWindow):
         if any([_remember_kind(key, kind) for key in keys if key]):
             self.refresh_sessions()
             self.refresh_recent()
-            self._last_device_sigs = None  # the Connected rows' icons too
-            if self._live_devices:
-                self._on_devices(list(self._live_devices))
 
     def _on_tab_state(self, widget, state: str) -> None:
         widget._tab_state = state if state in icons.STATE_TONES else "warn"

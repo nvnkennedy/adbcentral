@@ -1098,6 +1098,8 @@ app ID no Start-menu shortcut has.
 ├── tools/            downloaded adb + scrcpy (verified against the publisher's checksum)
 ├── settings.json     theme, fonts, defaults   (+ .lock, cross-process writes)
 ├── sessions.json     saved targets            (+ .lock; re-read and merged before each write)
+├── session-pins.json the pinned ones again, by name and device: an older version drops the
+│                     pins when it writes sessions.json
 ├── sharing.json      ports shared with `serve`, the startup task's port and adb keys
 ├── logs/             temp scrollback archives (cleaned on close; 1 GB each at most;
 │                     named after their process, which holds a lock there while

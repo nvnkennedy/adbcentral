@@ -193,6 +193,67 @@ def _keep_before_writing(path: str, error) -> None:
             f"{path} could not be read ({error}) or copied aside; it was left untouched")
 
 
+# ---- the pins, kept a second time -------------------------------------------
+# An ADB Central before 1.4.0 writes sessions.json without the "pinned" it does
+# not know.  session-pins.json names the pinned targets as well, by name and
+# by what they point at, and such a target is pinned again when it is read.
+# Both files change together under the lock of sessions.json.
+def _pins_file(path: str) -> str:
+    return os.path.join(os.path.dirname(path), "session-pins.json")
+
+
+def _pin_key(session: dict) -> tuple:
+    return (session["name"],) + session_identity(session)
+
+
+def _read_pins(path: str) -> set:
+    """The pins beside the targets file *path*; none when there is no such
+    file or it cannot be read (the targets' own "pinned" still counts)."""
+    try:
+        with open(_pins_file(path), "r", encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return set()
+    return {tuple(map(str, entry)) for entry in (data if isinstance(data, list) else ())
+            if isinstance(entry, list)}
+
+
+def _pin_again(targets: list, pins: set) -> None:
+    for target in targets:
+        if _pin_key(target) in pins:
+            target["pinned"] = True
+
+
+def _write_targets(path: str, targets: list, pins: set) -> None:
+    """Write *targets* and their pins (*pins*: what the pins file holds).  The
+    pins go first: with the targets alone written, a pin just taken off would
+    come back.  A failure leaves both files as they were."""
+    wanted = {_pin_key(target) for target in targets if target.get("pinned")}
+    changed = wanted != pins
+    if changed:
+        _atomic_write_json(_pins_file(path), sorted(map(list, wanted)))
+    try:
+        _atomic_write_json(path, targets)
+    except BaseException:
+        if changed:
+            _atomic_write_json(_pins_file(path), sorted(map(list, pins)))
+        raise
+
+
+def _forget_gone_pins(path: str) -> None:
+    """Drop the pins of targets that are gone (an older ADB Central deleted
+    them): saved again later, such a target is not pinned."""
+    try:
+        with _file_lock(path):
+            targets, error = _read_file(path, io_errors=True)
+            pins = _read_pins(path)
+            left = pins & {_pin_key(target) for target in targets}
+            if not error and os.path.exists(path) and left != pins:
+                _atomic_write_json(_pins_file(path), sorted(map(list, left)))
+    except (OSError, ValueError):
+        pass  # (tried again at the next start)
+
+
 class SessionStore:
     def __init__(self):
         self.sessions: list[dict] = []
@@ -202,6 +263,10 @@ class SessionStore:
     def load(self):
         path = sessions_file()
         sessions, error = _read_file(path)
+        pins = _read_pins(path)
+        _pin_again(sessions, pins)
+        if not error and pins - {_pin_key(target) for target in sessions}:
+            _forget_gone_pins(path)
         self.sessions = sessions
         self.load_error = error
         if error and sessions:
@@ -235,8 +300,10 @@ class SessionStore:
         with _file_lock(path):
             disk, unreadable, invalid = _read_for_update(path)
             _keep_before_writing(path, unreadable or invalid)
+            pins = _read_pins(path)
+            _pin_again(disk, pins)
             change(disk)
-            _atomic_write_json(path, disk)
+            _write_targets(path, disk, pins)
             self.sessions = disk
 
     def names(self) -> list:
@@ -384,6 +451,8 @@ class SessionStore:
                 raise ValueError(
                     f"{path} could not be read ({unreadable}); it was left untouched"
                 )
+            pins = _read_pins(path)
+            _pin_again(disk, pins)
             self.sessions = disk
             for existing in disk:
                 if session_identity(existing) in identities:
@@ -400,12 +469,12 @@ class SessionStore:
                     ):
                         _keep_before_writing(path, invalid)
                         self.sessions[index] = dict(existing, port=session["port"])
-                        _atomic_write_json(path, self.sessions)
+                        _write_targets(path, self.sessions, pins)
                         return "updated", dict(self.sessions[index])
             session["name"] = self.unique_name(session["name"])
             _keep_before_writing(path, invalid)
             self.sessions.append(session)
-            _atomic_write_json(path, self.sessions)
+            _write_targets(path, self.sessions, pins)
         return "added", dict(session)
 
     def add_if_new(self, session: dict, *, also=()) -> Optional[dict]:
@@ -421,6 +490,7 @@ class SessionStore:
         changed it since this store read it), unless it can't be read."""
         disk, error = _read_file(sessions_file())
         if not error:
+            _pin_again(disk, _read_pins(sessions_file()))
             self.sessions = disk
         _atomic_write_json(path, self.sessions)
         return len(self.sessions)

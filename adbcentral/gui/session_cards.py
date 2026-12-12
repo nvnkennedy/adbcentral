@@ -1,16 +1,19 @@
 """The rows of the session panel: one card per session, with its state as a
-coloured dot, its name, where it is and whether it is connected, and a pin.  A row with an icon shows it in the dot's place.
+coloured dot, its name, where it is and whether it is connected, and a pin.
+A row with an icon shows it in the dot's place.
 
 A row is a card when it has :data:`STATE`; the others (a folder, "No devices
 connected") are drawn as the plain rows of the panel's lists."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+import time
+
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QTextLayout, QTextOption
-from PySide6.QtWidgets import (QFrame, QListWidget, QListWidgetItem, QPushButton, QSizePolicy, QStyle,
-                               QStyledItemDelegate, QStyleOptionButton,
-                               QToolTip)
+from PySide6.QtWidgets import (QApplication, QFrame, QListWidget, QListWidgetItem, QPushButton,
+                               QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionButton,
+                               QToolTip, QWidget)
 
 from . import icons, theme
 from .qtutil import INDENT, SECOND_LINE, make_two_line_delegate
@@ -37,6 +40,7 @@ class _CardDelegate(QStyledItemDelegate):
         super().__init__(rows)
         self._rows = rows
         self._plain = make_two_line_delegate(rows, one_line=True)
+        self._measured = {}  # what a card shows and its room -> its lines and height
 
     # ---- measures ----
     @staticmethod
@@ -80,28 +84,37 @@ class _CardDelegate(QStyledItemDelegate):
         return rect.adjusted(int(index.data(INDENT) or 0), _GAP // 2, 0, _GAP // 2 - _GAP)
 
     def _texts(self, font, index, card) -> tuple:
-        across, _down = self._padding()
+        """Where the texts of the card are and their lines, measured once: a
+        list asks for the height of every row again at each change of one."""
+        across, down = self._padding()
         mark = _DOT if index.data(Qt.DecorationRole) is None else _PIN
         left = card.left() + across + mark + across
         width = max(20, card.right() - (_PIN_ROOM if self._rows.pins else across) - left)
-        name_font, second_font = self._fonts(font)
-        name = self._lines(str(index.data(Qt.DisplayRole) or ""), name_font, width)
-        # the state's words ("not connected") are one word to the wrapping
+        title = str(index.data(Qt.DisplayRole) or "")
         second = str(index.data(SECOND_LINE) or "")
-        where, dot, words = second.rpartition(" · ")
-        second = where + dot + words.replace(" ", " ") if dot else second
-        return left, width, name_font, name, second_font, (
-            self._lines(second, second_font, width) if second else [])
+        key = (title, second, width, down, font.key())
+        found = self._measured.get(key)
+        if found is None:
+            name_font, second_font = self._fonts(font)
+            # the state's words ("not connected") are one word to the wrapping
+            where, dot, words = second.rpartition(" · ")
+            joined = where + dot + words.replace(" ", "\u00a0") if dot else second
+            name_lines = self._lines(title, name_font, width)
+            second_lines = self._lines(joined, second_font, width) if second else []
+            height = (len(name_lines) * QFontMetrics(name_font).height()
+                      + len(second_lines) * QFontMetrics(second_font).height()
+                      + 2 * down + _GAP)
+            if len(self._measured) > 2000:
+                self._measured.clear()
+            found = self._measured[key] = (name_font, name_lines, second_font, second_lines,
+                                           height)
+        return (left, width) + found
 
     def sizeHint(self, option, index):  # noqa: N802 (Qt's name)
         if index.data(STATE) is None:
             return self._plain.sizeHint(option, index)
-        width = self._rows.viewport().width()
-        card = self._card(QRect(0, 0, width, 100), index)
-        _l, _w, name_font, name, second_font, second = self._texts(option.font, index, card)
-        height = (len(name) * QFontMetrics(name_font).height()
-                  + len(second) * QFontMetrics(second_font).height())
-        return QSize(60, height + 2 * self._padding()[1] + _GAP)
+        card = self._card(QRect(0, 0, self._rows.viewport().width(), 100), index)
+        return QSize(60, self._texts(option.font, index, card)[-1])
 
     def pin_rect(self, rect, index) -> QRect:
         card = self._card(rect, index)
@@ -112,6 +125,8 @@ class _CardDelegate(QStyledItemDelegate):
         state = index.data(STATE)
         if state is None:
             self._plain.paint(painter, option, index)
+            if option.state & QStyle.State_HasFocus:
+                self._paint_focus(painter, option.rect)
             return
         colours = theme.palette()
         hover = bool(option.state & QStyle.State_MouseOver)
@@ -140,7 +155,8 @@ class _CardDelegate(QStyledItemDelegate):
             mark.paint(painter, QRect(card.left() + across, card.center().y() - _PIN // 2 + 1,
                                       _PIN, _PIN))
 
-        left, width, name_font, name, second_font, second = self._texts(option.font, index, card)
+        left, width, name_font, name, second_font, second, _height = self._texts(
+            option.font, index, card)
         name_step = QFontMetrics(name_font).height()
         second_step = QFontMetrics(second_font).height()
         top = card.top() + (card.height() - len(name) * name_step - len(second) * second_step) // 2
@@ -155,6 +171,18 @@ class _CardDelegate(QStyledItemDelegate):
 
         if self._rows.pins:
             self._paint_pin(painter, option.rect, index, colours, hover)
+        painter.restore()
+        if option.state & QStyle.State_HasFocus:
+            self._paint_focus(painter, card)
+
+    @staticmethod
+    def _paint_focus(painter, rect) -> None:
+        """The keyboard is here: a second edge inside the row's own."""
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor(theme.palette()["text"]), 1.5))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(QRectF(rect).adjusted(3, 3, -3, -3), 6, 6)
         painter.restore()
 
     def _paint_pin(self, painter, rect, index, colours, hover) -> None:
@@ -211,6 +239,7 @@ class SessionCards(QListWidget):
     opens the row."""
 
     pin_clicked = Signal(object)
+    key_moved = Signal(object)  # the keyboard went to this row
 
     def __init__(self, parent=None, *, one_click: bool = False, pins: bool = True,
                  pin_hints=("Pin", "Unpin")):
@@ -222,6 +251,8 @@ class SessionCards(QListWidget):
         self._over_pin = -1
         self._pressed_pin = None
         self._fitted_width = 0
+        self._heights = None
+        self.clicked_at = None  # where the last click of a row was, on the screen
         self._delegate = _CardDelegate(self)
         self.setItemDelegate(self._delegate)
         self.setFrameShape(QFrame.NoFrame)
@@ -243,14 +274,26 @@ class SessionCards(QListWidget):
             self._fit_queued = True
             QTimer.singleShot(0, self.fit)
 
-    def fit(self) -> None:
-        self._fit_queued = False
+    def _height_of(self, row: int) -> int:
+        return 0 if self.item(row).isHidden() else self.sizeHintForRow(row)
+
+    def fit(self, changed=None) -> None:
+        """As tall as the rows; *changed*: only these rows may have another
+        height since the last time."""
         try:
-            height = sum(self.sizeHintForRow(row) for row in range(self.count())
-                         if not self.item(row).isHidden())
+            if changed is not None and len(self._heights or ()) == self.count():
+                heights = list(self._heights)
+                for row in changed:
+                    heights[row] = self._height_of(row)
+            else:
+                self._fit_queued = False
+                heights = [self._height_of(row) for row in range(self.count())]
         except RuntimeError:
             return  # (queued before the window closed)
-        self.setFixedHeight(max(1, height) + 2 * self.frameWidth())
+        if heights == self._heights:
+            return
+        self._heights = heights
+        self.setFixedHeight(max(1, sum(heights)) + 2 * self.frameWidth())
         self.scheduleDelayedItemsLayout()
 
     def set_compact(self, compact: bool) -> None:
@@ -305,7 +348,34 @@ class SessionCards(QListWidget):
             if self._pin_at(event.position().toPoint()) is pressed:
                 self.pin_clicked.emit(pressed)
             return
+        self.clicked_at = event.globalPosition().toPoint()
         super().mouseReleaseEvent(event)
+
+    # ---- the keyboard ----
+    def keyPressEvent(self, event):  # noqa: N802 (Qt's name)
+        before = self.currentRow()
+        super().keyPressEvent(event)
+        if self.currentRow() != before and self.currentItem() is not None:
+            self.key_moved.emit(self.currentItem())
+
+    def focusInEvent(self, event):  # noqa: N802 (Qt's name)
+        """Tab chooses the row it comes to, and shows it.  (Qt makes the first
+        row the current one at any focus, the window's activation too, without
+        selecting it: the chosen session changed with nothing to see.)"""
+        had = self.currentItem()
+        self.blockSignals(True)
+        try:
+            super().focusInEvent(event)
+            item = self.currentItem()
+            if had is None:
+                self.setCurrentItem(None)
+        finally:
+            self.blockSignals(False)
+        if item is not None and event.reason() in (
+                Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason):
+            self.setCurrentItem(item)
+            item.setSelected(bool(item.flags() & Qt.ItemIsSelectable))
+            self.key_moved.emit(item)
 
     def mouseMoveEvent(self, event):  # noqa: N802 (Qt's name)
         if self._pressed_pin is not None:
@@ -330,3 +400,50 @@ class SessionCards(QListWidget):
                                   self._pin_hints[1 if item.data(PINNED) else 0], self)
                 return True
         return super().viewportEvent(event)
+
+
+class SecondPress(QObject):
+    """Takes away the second press of a double-click on a row that one click
+    opens: the panel folds at the first, and the second reached the page
+    underneath (its Reboot among the rest).  Only a press at the same place
+    within the double-click's time; any other click counts."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self._window = window
+        self._at, self._until, self._taken = None, 0.0, False
+        self._over = QTimer(self)
+        self._over.setSingleShot(True)
+        self._over.timeout.connect(self._stop)
+
+    def after(self, at) -> None:
+        """A click at *at* (on the screen) opened something."""
+        self._at, self._taken = at, False
+        self._until = time.monotonic() + QApplication.doubleClickInterval() / 1000
+        self._over.start(QApplication.doubleClickInterval())
+        QApplication.instance().installEventFilter(self)
+
+    def _stop(self) -> None:
+        if self._taken:
+            return  # (its release is still to come)
+        self._at = None
+        QApplication.instance().removeEventFilter(self)
+
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt's name)
+        kind = event.type()
+        if self._at is None or kind not in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick,
+                                            QEvent.MouseButtonRelease):
+            return False
+        if kind == QEvent.MouseButtonRelease:
+            taken, self._taken = self._taken, False
+            if time.monotonic() > self._until:
+                self._stop()
+            return taken  # (the release of a press that was taken)
+        near = (event.globalPosition().toPoint() - self._at).manhattanLength() <= 12
+        if time.monotonic() > self._until:
+            self._stop()
+            return False
+        mine = watched is self._window.windowHandle() or (
+            isinstance(watched, QWidget) and watched.window() is self._window)
+        self._taken = bool(near and mine)
+        return self._taken
