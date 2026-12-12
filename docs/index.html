@@ -72,6 +72,19 @@
       <h2>What's new</h2>
       <div class="whatsnew">
         <div class="wn">
+          <h3><span class="ver">v1.3.0</span> it keeps going when adb, scrcpy or the device does not</h3>
+          <ul>
+            <li><b>Hangs and exits</b>: a scrcpy that stops answering is closed after four
+            seconds, a dead adb server is started again, and a cause of sudden exits is gone.</li>
+            <li><b>File Transfer</b> lists its folder again by itself after <code>adb root</code>
+            or a reboot, with Retry and Reconnect in the pane.</li>
+            <li><b>Screens at once</b>: a limit you set, and lighter video from the third on.</li>
+            <li>The Android terminal starts without stray lines; terminals and Logcat at 11 pt,
+            Ctrl+0 goes back to it.</li>
+            <li>A program that holds ADB Central can pause it while it updates adb or scrcpy.</li>
+          </ul>
+        </div>
+        <div class="wn">
           <h3><span class="ver">v1.2.0</span> bright, vivid, and nothing an antivirus objects to</h3>
           <ul>
             <li><b>Two themes, Black and White</b>: white text and vivid colours on Black,
@@ -283,7 +296,7 @@
       <div class="cols">
         <div>
           <h3>Windows app (no Python)</h3>
-          <p>Download <code>ADBCentral-1.2.0-win64.zip</code> from the latest release, unzip
+          <p>Download <code>ADBCentral-1.3.0-win64.zip</code> from the latest release, unzip
           it and double-click <code>ADBCentral.exe</code>. The first run installs
           <code>adb</code> and <code>scrcpy</code> through winget. It adds a desktop shortcut.</p>
           <a class="btn btn-primary" data-gh="exe" href="#">⤓ Download ADB Central for Windows</a>

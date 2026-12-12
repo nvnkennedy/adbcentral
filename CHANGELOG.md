@@ -3,6 +3,72 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.3.0
+
+### Added
+
+- **A limit for screens running at once**: Settings › scrcpy › Screens at once (4; 1 to 12),
+  counted over all tabs. One more start pauses a screen that is out of sight, and that one
+  starts again when its page shows. When every running screen is in sight, the start says so
+  and changes nothing. Start all starts as many as fit and the rest as places become free.
+- **Lighter video from the third screen on** (Settings › scrcpy, on by default): 30 frames a
+  second and less resolution, never below 720 lines. The first two screens run as scrcpy
+  starts them.
+- **File Transfer says what the device pane is waiting for**, at the foot of its list: a slow
+  listing with Cancel, a failed one with Retry and Reconnect. A shield beside the path shows
+  whether adbd runs as root and whether verity is on.
+- **A program that holds ADB Central can pause it** while it replaces adb or scrcpy
+  (`pause()` and `resume()`, `POST /v1/pause`, `/v1/resume`): ADB Central ends its polls,
+  shells, captures and screens, stops the adb server it may stop, and answers with the adb
+  and scrcpy processes that still run. Resuming brings the tabs back. A pause ends by itself
+  after ten minutes, or the time the program gives.
+- The same program learns which screens run (`screens` in `GET /v1/info`, the events
+  `screen_started` and `screen_ended` with process id and window) and why ADB Central closes
+  (`reason` in the `closing` event).
+- **`--hosting owned`**: ADB Central's window lies over the program's area as a window of its
+  own instead of inside it, so a hang in ADB Central or scrcpy does not freeze that program.
+  `child` stays the default. EMBEDDING.md has the differences and limits.
+- **Ctrl+0** in a terminal or the Logcat page goes back to the default text size.
+- Help › About names the developer, with links to PyPI and LinkedIn.
+
+### Changed
+
+- **Terminals and Logcat open at 11 pt** (12 pt before). A size you chose stays. Every open
+  terminal and Logcat page has the same size, however it is changed: the Settings dialog
+  reached only terminals opened afterwards, and a zoom in a terminal left Logcat as it was.
+- A device folder has 15 seconds to list (30 for each of its commands before). A copy that
+  moves nothing while its device is gone ends after about half a minute; a slow one that
+  still moves is never cut off.
+- The log shows the exit code, the duration and adb's own words for more commands, also for
+  those that ran out of time.
+
+### Fixed
+
+- **ADB Central's window could vanish without a message**: Python's garbage collector ran on
+  worker threads and destroyed Qt timers there, which Windows ends as an access violation. It
+  runs on the window's thread only.
+- **A scrcpy that stopped answering froze mouse and keyboard**, also in the program that holds
+  ADB Central, for as long as it hung. After four seconds without an answer ADB Central ends
+  it, keeps its log and says so; a recording gets longer.
+- **File Transfer stayed on "Loading…" after `adb root`, `adb disable-verity` and a reboot**
+  until the tab was closed and opened again. It notices the restart (also one typed in another
+  window), waits until Android has booted and lists the same folder again. A copy the restart
+  cut off ends as failed, with Retry; copies still waiting go on.
+- **The Android terminal could start with lines nobody typed**: ADB Central's own setup line on
+  a slow device or with a simple shell, adb's "daemon not running", linker and job control
+  messages. They go to the log. Errors and the device's login banner show.
+- `ls` in the terminal works on devices whose shell has no `pipefail`.
+- **A dead adb server is noticed at once** and started again one time for all tabs, and network
+  devices with an open tab are connected again. A server that keeps dying is not started for
+  ever: ADB Central says what to do.
+- The screen of a device that reboots or is unplugged closes at once.
+- Opening File Transfer no longer loads other programs' icon extensions (a sync client's, and
+  the .NET runtime with another) into ADB Central. Shortcuts keep their arrow.
+- The start page's GETTING STARTED no longer lies on a black patch in the Black theme.
+- Screens use less of the processor: six of them cost ADB Central 5.5 ms a second in sight
+  (18 before) and 0.8 ms out of sight (12.5 before), measured with stand-ins for scrcpy.
+- The documentation named the folder of the unpacked app without its backslash.
+
 ## 1.2.0
 
 ### Changed

@@ -17,11 +17,11 @@
 
 ---
 
-> **New in 1.2.0:** two bright, vivid themes, **Black** and **White**, and larger text
-> (10.5 pt, nothing under 9 pt); Remote Control
-> zooms with **Ctrl + wheel** and pans with **Ctrl + drag**; Tab lists choices on one
-> press; and nothing in ADB Central copies or rewrites a program file or unpacks itself
-> on every start (the Windows app is now a zip of one folder).
+> **New in 1.3.0:** a hung scrcpy is closed after a few seconds, a dead adb server is started
+> again, and a cause of sudden exits is gone; File Transfer comes back by itself after
+> `adb root` or a reboot; the Android terminal starts without stray lines; a limit for screens
+> running at once; terminals at 11 pt; and a program that holds ADB Central can pause it while
+> it updates adb or scrcpy.
 
 > **ADB Central is the successor of TurboADB.** Version 1.1.0 brings **Screens** (every
 > connected device's screen side by side), **split view across devices**, **another
@@ -69,7 +69,7 @@ Pick whichever fits — both give you the full GUI.
 
 ### A · Windows app — no Python needed
 
-1. Download **`ADBCentral-1.2.0-win64.zip`** from the
+1. Download **`ADBCentral-1.3.0-win64.zip`** from the
    **[latest GitHub Release](https://github.com/NVNKENNEDY/adbcentral/releases/latest)**
    (also linked from the [website](https://nvnkennedy.github.io/adbcentral/)), and unzip it
    into a folder of its own.
