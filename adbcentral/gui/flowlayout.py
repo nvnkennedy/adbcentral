@@ -165,6 +165,7 @@ class ToolbarFlowLayout(FlowLayout):
 
     def setSpacing(self, spacing):
         self._hspace = spacing
+        self.invalidate()  # (the heights kept were for the old one)
 
     def addWidget(self, widget, stretch=0, alignment=None):
         super().addWidget(widget)

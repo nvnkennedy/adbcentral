@@ -834,24 +834,32 @@ which sessions are chosen and moves them.
   `all_pages()`, where the sessions in cells stand in the place of their tab.
 - *The move* (`GridKeeper.settle`). The grid's tab is open before a session
   leaves its own, so no other tab shows for a moment (a page that shows builds
-  itself and starts its shell). The cell gets its place before the session gets
-  into it: each change of parent applies the stylesheet to all its widgets
-  again. scrcpy's window hangs on the top-level window (`_VideoHost`), which
+  itself and starts its shell). The cell gets its place and size before the
+  session gets into it: a change of parent costs about 60 ms (Qt works out the
+  stylesheet for every widget again), so there is one, and one layout. A
+  session that closes gets no other parent: its cell is hidden with it
+  (`SessionGrid.bury`). A move waits for an open menu, a dialog and a dragged
+  tab, unless it is the user's own doing; a room that changes during one is
+  judged after it. scrcpy's window hangs on the top-level window (`_VideoHost`), which
   stays the same; the panel places it again (`ensure_embedded`).
 - *When it shows.* Automatic: ADB Central's area is at least 1500 x 820 logical
   px and every cell gets `CELL_LEAST`; once shown it holds 40 x 30 px longer,
   and a size is judged when it has rested for 150 ms. The area is a host's
   slot, or the window less its menu, tab and status rows *as if they showed*
-  (F11 and a maximized screen hide them and must move nothing). `CELL_LEAST` is
+  (F11 and a maximized screen hide them, the log and the tree; while one of
+  them is on, no session moves at all). An area folded away to nothing is no
+  size to judge by. `CELL_LEAST` is
   a number, not the open pages' minimum: opening another page must not send
   four sessions back to tabs. "Always" drops only the 1500 x 820.
 - *The minimum size* of the grid is what its sessions need as tabs, so the
   window (and a host, through `min_size`) is never asked for the grid's room.
-- *The keyboard.* The active cell follows the focus and any click in a cell. A
+- *The keyboard.* The framed cell has it, always: the frame follows the focus
+  and any click in a cell (scrcpy's window reports its own: `frame_cell_of`),
+  and whatever frames a cell gives its page the keyboard (`give_keyboard`). A
   page that takes the keyboard by itself (a shell that opened or came back)
   does so through `take_keyboard()`, which leaves it alone in another cell.
 - *Remembered*: `grid_sessions` in the settings, a device and which of its
-  sessions ("2", "terminal"); the dividers as shares of the room (`grid_shares`).
+  sessions ("2", "terminal"), as soon as it knows its serial; the dividers as shares of the room (`grid_shares`).
 
 It is not the split (`split_workspace.py`), and the menus keep the two apart:
 **Sessions side by side** are whole sessions, each with all its pages, for a
