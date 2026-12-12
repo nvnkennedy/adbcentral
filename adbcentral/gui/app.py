@@ -521,8 +521,9 @@ def _start_control_api(window, options):
 
 def _close_for_host(window) -> None:
     """The window ADB Central lived in has gone: close as File > Exit does."""
-    window.close()
-    QApplication.instance().quit()
+    from .embedding import close_window
+
+    close_window(window, "host_closed")
 
 
 # How long the way out waits for workers that outlived the window.

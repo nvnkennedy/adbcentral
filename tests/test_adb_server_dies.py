@@ -168,7 +168,7 @@ def test_a_stream_that_is_only_reset_starts_nothing(qapp, world):
 
 
 def test_a_server_stopped_by_a_restart_is_left_to_the_restart(qapp, world, monkeypatch):
-    monkeypatch.setattr(world.window, "_server_worker_running", lambda: True)
+    monkeypatch.setattr(mw.MainWindow, "_server_worker_running", lambda self: True)
     world.server.die()
     _pump(qapp, lambda: False, 4.0)
     assert world.starts == [] and _lines(world) == []

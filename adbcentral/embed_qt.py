@@ -27,6 +27,7 @@ import importlib
 import math
 import sys
 import threading
+import time
 
 from .embed import Embedded, ADBCentralError, launch
 
@@ -86,6 +87,7 @@ class ADBCentralWidget(QtWidgets.QWidget):
 
     BASE_MINIMUM = (320, 240)
     SETTLE_MS = 300
+    CLOSE_WAIT_S = 60.0  # from ADB Central's "closing" to its end, at most
 
     def __init__(self, parent=None, *, exe=None, hide=(), autostart: bool = True,
                  timeout: float = 90.0, follow_minimum: bool = False,
@@ -179,6 +181,11 @@ class ADBCentralWidget(QtWidgets.QWidget):
                 self._result.emit(("minimum", minimum))
             for found in client.events() if after is None else client.events(after):
                 self._result.emit(("event", found))
+            # "closing" comes first of all: a recording may still be saved
+            ended = getattr(client, "_ended", None)
+            deadline = time.monotonic() + self.CLOSE_WAIT_S
+            while ended is not None and ended() is False and time.monotonic() < deadline:
+                time.sleep(0.1)
             self._result.emit(("finished", None))
         except RuntimeError:
             pass  # the widget has gone (and ADB Central with it)

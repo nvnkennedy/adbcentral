@@ -187,6 +187,36 @@ class Client:
         ``{"ok", "message", "values": {key: value}}``; it saves nothing."""
         return self.request("POST", "/settings/action", {"key": key})
 
+    # ---- while your program replaces adb or scrcpy (1.3.0) ----
+    def pause(self, reason: str = "", timeout_s: float = 600) -> dict:
+        """Make ADB Central let go of adb and scrcpy, so their files can be
+        replaced: recordings are finished, screens, shells, logcats and
+        transfers stop, then the adb server where it is ADB Central's to
+        stop, and nothing starts either until :meth:`resume`.
+
+        Returns once that is so: ``{"paused": True, "reason", "timeout_s",
+        "server", "running": [{"pid", "name", "path"}]}``.  *running* is what
+        runs of adb and scrcpy from ADB Central's tool folders all the same
+        (another program's, a shared server): replace the files once it is
+        empty.  *server* is ``"stopped"``, ``"none"`` (none ran),
+        ``"shared"`` (with the network), ``"other"`` (another program's) or
+        ``"running"`` (it did not stop).  It takes up to a minute or so while
+        a recording is saved.  Raises ADBCentralError when it could not
+        pause: everything then goes on as before.
+
+        *reason* is shown in ADB Central's window.  A pause nobody ends ends
+        by itself after *timeout_s* seconds.  Asked again, the new reason and
+        time count, and *running* is read again."""
+        return self.request("POST", "/pause", {"reason": reason, "timeout_s": timeout_s},
+                            timeout=max(self.timeout, 120.0))
+
+    def resume(self) -> dict:
+        """End a :meth:`pause`: the adb server starts, and the tabs, shells,
+        logcats and embedded screens come back by themselves.  ``{"paused":
+        False, "server": whether the adb server answers, "error"}``.  Fine
+        without a pause."""
+        return self.request("POST", "/resume", {}, timeout=max(self.timeout, 60.0))
+
     def focus(self) -> dict:
         return self.request("POST", "/focus", {})
 

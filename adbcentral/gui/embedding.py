@@ -173,6 +173,53 @@ def host_alive(hwnd: int) -> bool:
         return True
 
 
+# How long a host's window may take to answer, and how long one that did not
+# is not asked again (a host that hangs costs one short wait a second).
+_HOST_ANSWER_MS = 200
+_HOST_SILENT_S = 1.0
+_silent_until = {}
+
+
+def host_answers(hwnd: int) -> bool:
+    """Whether the thread of the host's window *hwnd* takes messages now
+    (True off Windows, and for a window that is gone: nothing waits on it).
+
+    Anything that moves the keyboard or the order of windows between the two
+    programs waits for both.  Ask this first."""
+    if os.name != "nt" or not hwnd:
+        return True
+    try:
+        import ctypes
+        import threading
+        import time
+        from ctypes import wintypes
+
+        u = ctypes.WinDLL("user32")  # (argument types of its own)
+        u.IsWindow.argtypes = (wintypes.HWND,)
+        u.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.c_void_p)
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.SendMessageTimeoutW.argtypes = (
+            wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t, wintypes.UINT,
+            wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
+        u.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+        if not u.IsWindow(hwnd):
+            return True
+        if int(u.GetWindowThreadProcessId(hwnd, None) or 0) == threading.get_native_id():
+            return True
+        now = time.monotonic()
+        if _silent_until.get(hwnd, 0.0) > now:
+            return False
+        answer = ctypes.c_size_t()
+        if u.SendMessageTimeoutW(hwnd, 0, 0, 0, 0x0002,  # WM_NULL, SMTO_ABORTIFHUNG
+                                 _HOST_ANSWER_MS, ctypes.byref(answer)):
+            _silent_until.pop(hwnd, None)
+            return True
+        _silent_until[hwnd] = time.monotonic() + _HOST_SILENT_S
+        return False
+    except Exception:
+        return True
+
+
 def host_client_size(hwnd: int) -> Optional[Tuple[int, int]]:
     """``(width, height)`` of *hwnd*'s client area in device pixels, or None."""
     if os.name != "nt":
@@ -297,8 +344,10 @@ def own_by(hwnd: int, owner: int) -> bool:
         u.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                    ctypes.c_int, ctypes.c_int, wintypes.UINT)
         on_top = bool(get(owner, _GWL_EXSTYLE) & 0x00000008)  # WS_EX_TOPMOST
+        # (NOOWNERZORDER: without it Windows moves the owner along, and waits
+        # for the host's thread to take that)
         u.SetWindowPos(hwnd, wintypes.HWND(-1 if on_top else 0), 0, 0, 0, 0,
-                       0x0001 | 0x0002 | 0x0010)  # NOSIZE | NOMOVE | NOACTIVATE
+                       0x0001 | 0x0002 | 0x0010 | 0x0200)  # NOSIZE | NOMOVE | NOACTIVATE
         return True
     except Exception:
         return False
@@ -396,6 +445,30 @@ if Signal is not None:
             "min_height_px": math.ceil(round(height * ratio, 6)),
             "pixel_ratio": round(ratio, 4),
         }
+
+    def close_window(window, reason: str) -> None:
+        """Close ADB Central's *window* as File > Exit does, and end the event
+        loop whatever else is open.  *reason* goes into the control API's
+        ``closing`` event.
+
+        ``QApplication.quit()`` asks every window first, and a modal dialog
+        that does not close (one that waits for an answer, one that shows
+        progress) calls it off: the main window had gone by then, and the
+        process stayed without one.  ``exit`` ends every loop, the dialogs'
+        own too."""
+        from PySide6.QtWidgets import QApplication
+
+        if getattr(window, "_tearing_down", False):
+            # It is closing already, and may be saving a recording: ending the
+            # loops now would cut that.  Looked at again until it has closed.
+            QTimer.singleShot(100, lambda: close_window(window, reason))
+            return
+        try:
+            if not getattr(window, "_closing", False):
+                window._close_reason = reason
+                window.close()
+        finally:
+            QApplication.exit(0)
 
     class _Owners(QObject):
         """Gives every window ADB Central shows besides its own (dialogs,

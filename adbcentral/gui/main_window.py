@@ -289,6 +289,15 @@ def _paused_by_host(window) -> bool:
     return pause is not None and pause.active
 
 
+def _refused_by_pause(window) -> bool:
+    """Say that ADB Central is paused, when it is: nothing the user asks for
+    then may start or replace adb."""
+    if not _paused_by_host(window):
+        return False
+    window._log(f"[WARNING] {window.host_pause.text}. Try again once it goes on.")
+    return True
+
+
 class _AdbInitThread(QThread):
     """Proactively ensure local ADB server is running and tools environment is configured on app startup."""
     ready = Signal(bool, str)
@@ -2307,15 +2316,7 @@ class MainWindow(QMainWindow):
         """True while a worker kills, restarts, re-shares or replaces the daemon
         (a self-update replaces adb.exe too), or a host program has ADB
         Central paused to replace it."""
-        return _paused_by_host(self) or self._server_worker_running()
-
-    def _refused_by_pause(self) -> bool:
-        """Say that ADB Central is paused, when it is: nothing the user asks
-        for now may start or replace adb."""
-        if not _paused_by_host(self):
-            return False
-        self._log(f"[WARNING] {self.host_pause.text}. Try again once it goes on.")
-        return True
+        return _paused_by_host(self) or MainWindow._server_worker_running(self)
 
     def _show_pause(self, state: str, text: str) -> None:
         """The status bar and the device list while a host program pauses
@@ -3574,7 +3575,7 @@ class MainWindow(QMainWindow):
         drive the devices plugged in here — handy for RDP / lab setups."""
         from ..tools import local_adb_port
 
-        if self._refused_by_pause():
+        if _refused_by_pause(self):
             return
         if thread_running(getattr(self, "_share", None)):
             self._log("[WARNING] Share is already starting…")
@@ -3624,7 +3625,7 @@ class MainWindow(QMainWindow):
         """Stop sharing this PC's devices and remove BOTH auto-start vectors (the
         login launcher and the SYSTEM startup task), so nothing runs on its own at
         boot/login anymore. Addresses 'adbcentral keeps auto-starting locally'."""
-        if self._refused_by_pause():
+        if _refused_by_pause(self):
             return
         if thread_running(getattr(self, "_unshare", None)):
             self._log("[WARNING] Stop-sharing is already running…")
@@ -3857,7 +3858,7 @@ class MainWindow(QMainWindow):
     def restart_adb_server(self):
         from ..tools import local_adb_port
 
-        if self._refused_by_pause():
+        if _refused_by_pause(self):
             return
         if thread_running(getattr(self, "_as", None)):
             self._log("[INFO] ADB restart is already in progress.")
@@ -3955,7 +3956,7 @@ class MainWindow(QMainWindow):
         """Ribbon ‘Upgrade’: the ONE place updates happen. First check ADB Central
         itself on GitHub; if newer, self-update (which also refreshes adb + scrcpy)
         and restart. Otherwise just check/refresh adb + scrcpy."""
-        if self._refused_by_pause():
+        if _refused_by_pause(self):
             return
         if thread_running(getattr(self, "_upd_run", None)):
             self._log("[WARNING] An update is already running.")
@@ -4067,7 +4068,7 @@ class MainWindow(QMainWindow):
         copy is replaced in place), so the device tabs on it pause meanwhile.
         Updates are the adb & scrcpy window's (gui/tools_window.py): they
         never stop the server."""
-        if self._refused_by_pause():
+        if _refused_by_pause(self):
             return False
         if thread_running(getattr(self, "_dl", None)):
             self._log("[WARNING] A tool task is already running.")
@@ -4267,7 +4268,7 @@ class MainWindow(QMainWindow):
     def _do_self_update(self, latest):
         if getattr(self, "_upd_run", None) and self._upd_run.isRunning():
             return
-        if self._refused_by_pause():
+        if _refused_by_pause(self):
             return
         if self._server_task_running():
             self._log("[WARNING] The adb server is busy (a restart, a share or a tools "
@@ -4856,6 +4857,16 @@ class MainWindow(QMainWindow):
         webbrowser.open("https://nvnkennedy.github.io/adbcentral/")
 
     def closeEvent(self, event):
+        # (a recording being saved keeps an event loop running in here: see
+        # embedding.close_window)
+        self._tearing_down = True
+        try:
+            self._tear_down()
+        finally:
+            self._tearing_down = False
+        super().closeEvent(event)
+
+    def _tear_down(self) -> None:
         # Every starter below checks this, so a worker finishing during teardown
         # can no longer restart the poll timer, the device tracker or the ADB
         # init thread on a window that is going away.
@@ -4888,7 +4899,6 @@ class MainWindow(QMainWindow):
         from .mirror_panel import finish_recordings
 
         finish_recordings(self)
-        super().closeEvent(event)
 
     def _keep_separate_screens(self) -> None:
         """Settings → Startup "Close ADB and scrcpy when ADB Central closes" is
