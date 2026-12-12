@@ -274,3 +274,103 @@ def test_a_menu_rows_key_is_only_shown(qapp):
     finally:
         window.close()
         window.deleteLater()
+
+
+# ------------------------------------------------------- the keyboard stays put
+def test_an_update_of_the_same_pages_keeps_the_buttons_and_the_focus(qapp, strip):
+    """Icons never compare equal: every page switch made new buttons, and the
+    focus fell on Screen, where the next Space started the screen."""
+    _give(qapp, strip, 700)
+    qapp.setActiveWindow(strip.host)
+    before = list(strip._buttons)
+    before[4].setFocus(Qt.TabFocusReason)
+    strip.set_pages([(name, QIcon(), name, "blue") for name in NAMES], "Apps")
+    assert strip._buttons == before and qapp.focusWidget() is before[4]
+    # a page more: the others stay, and Tab still goes down the strip
+    names = NAMES[:3] + ("Transfer 2",) + NAMES[3:]
+    strip.set_pages([(name, QIcon(), name, "blue") for name in names], "Apps")
+    assert [b.key for b in strip._buttons] == list(names)
+    assert qapp.focusWidget() is before[4] is strip.button_for("Apps")
+    chain = strip._buttons + strip.made
+    for one, other in zip(chain, chain[1:]):
+        assert one.nextInFocusChain() is other
+    _pump(qapp, lambda: False, 0.05)
+    tops = [b.mapTo(strip, b.rect().topLeft()).y() for b in strip._buttons]
+    assert tops == sorted(tops) and len(set(tops)) == len(tops)
+    # the page with the focus goes: the open page has it, never an action
+    strip.button_for("Transfer 2").setFocus(Qt.TabFocusReason)
+    strip.set_pages([(name, QIcon(), name, "blue") for name in NAMES], "Apps")
+    assert qapp.focusWidget() is strip.button_for("Apps")
+
+
+def test_a_page_keeps_its_button_when_its_name_changes(qapp, strip):
+    _give(qapp, strip, 700)
+    button = strip.button_for("Phone")
+    strip.set_pages([(name, QIcon(), "IVI Displays" if name == "Phone" else name, "blue")
+                     for name in NAMES], "Logcat")
+    assert strip.button_for("Phone") is button
+    assert (button.text(), button.toolTip(), button.accessibleName()) == (
+        "Displays", "IVI Displays", "IVI Displays")
+
+
+@pytest.mark.parametrize("page", ["logcat", "files", "controls", "apps", "phone"])
+def test_space_on_a_page_opens_it_and_the_focus_stays_there(tab, qapp, monkeypatch, page):
+    from PySide6.QtTest import QTest
+
+    started = []
+    monkeypatch.setattr(tab, "show_screen", lambda: started.append(True))
+    qapp.setActiveWindow(tab)
+    button = tab._page_bar.button_for(page)
+    button.setFocus(Qt.TabFocusReason)
+    for _ in range(2):
+        QTest.keyClick(qapp.focusWidget(), Qt.Key_Space)
+        _pump(qapp, lambda: False, 0.15)
+        assert tab._page_bar.current() == {page}
+        assert qapp.focusWidget() is tab._page_bar.button_for(page)
+    assert not started
+
+
+def test_more_takes_a_screenshot_with_and_without_a_screen_page(qapp, monkeypatch):
+    """Screenshot is above the screen on Remote Control only: a session without
+    that page, and every other page under F11, had none."""
+    for screenless in (False, True):
+        widget = _tab(qapp, screenless=screenless)
+        try:
+            _connect(widget, _Device())
+            taken = []
+            monkeypatch.setattr(widget, "screenshot", lambda: taken.append(True))
+            rows = {a.text(): a for a in widget.btn_more.menu().actions()}
+            rows["Screenshot"].trigger()
+            assert taken == [True]
+            assert ("Show screen in this tab" in rows) != screenless
+        finally:
+            _close(qapp, widget)
+
+
+@pytest.mark.parametrize("name", ["dark", "light"])
+def test_reconnect_shows_the_pointer_and_the_keyboard(qapp, strip, name):
+    """The filled action had the looks of none of its states but one."""
+    from adbcentral.gui import theme
+
+    theme.apply_to_app(qapp, name)
+    try:
+        button = strip.made[0]
+        button.setProperty("role", "ok")
+        button.show()
+        _give(qapp, strip, 700)
+        strip._style_button(button)
+        button.style().unpolish(button)
+        button.style().polish(button)
+        qapp.setActiveWindow(strip.host)
+        strip.made[1].setFocus(Qt.TabFocusReason)
+        _pump(qapp, lambda: False, 0.05)
+        plain = button.grab().toImage()
+        button.setFocus(Qt.TabFocusReason)
+        _pump(qapp, lambda: False, 0.05)
+        assert button.grab().toImage() != plain
+        css = theme.stylesheet(name)
+        filled = css.index('QToolButton#actionButton[role="ok"] {')
+        assert css.index('QToolButton#actionButton[role="ok"]:hover') > filled
+        assert css.index('QToolButton#actionButton[role="ok"]:focus') > filled
+    finally:
+        theme.apply_to_app(qapp, "dark")

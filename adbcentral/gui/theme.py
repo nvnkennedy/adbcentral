@@ -1259,6 +1259,9 @@ def stylesheet(name: str = "dark") -> str:
         border-color: {c["border"]}; }}
     QToolButton#actionButton[role="ok"] {{ background: {c["accent"]}; color: {c["on_accent"]};
         border-color: {c["accent"]}; font-weight: 600; }}
+    QToolButton#actionButton[role="ok"]:hover, QToolButton#actionButton[role="ok"]:focus {{
+        background: {c["accent_hover"]}; border-color: {c["text"]}; }}
+    QToolButton#actionButton[role="ok"]:pressed {{ background: {c["sel"]}; color: {c["sel_text"]}; }}
     /* Screenshot, Record and Maximize above the device's screen */
     QToolButton#screenAction {{ background: {c["button"]}; color: {c["text"]}; padding: 5px; }}
     QToolButton#screenAction:hover {{ background: {c["button_hover"]}; }}

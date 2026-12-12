@@ -26,6 +26,7 @@ import math
 import os
 import sys
 import threading
+import unicodedata
 
 from .. import __version__
 from . import settings as settings_mod
@@ -523,6 +524,20 @@ def check_value(field: dict, value):
     return value, None
 
 
+def quick_command_problem(row: dict):
+    """Why *row* (``name``, ``command``) is no quick command, or None.  A command
+    of several lines is not joined to one: that would be another command."""
+    name, command = str(row.get("name") or ""), str(row.get("command") or "")
+    if not command.strip():
+        return "command is empty"
+    for key, text in (("command", command), ("name", name)):
+        if len(text.splitlines()) > 1 or text != text.rstrip("\r\n\u2028\u2029\x85\x0b\x0c"):
+            return f"{key} must be one line"
+        if any(unicodedata.category(char) == "Cc" for char in text):
+            return f"{key} has a control character (a tab, Esc, Ctrl+C)"
+    return None
+
+
 def _check_list(field, value):
     if not isinstance(value, list):
         return None, "must be a list"
@@ -540,6 +555,10 @@ def _check_list(field, value):
             if problem:
                 return None, f"item {number}: {sub_key} {problem}"
             row[sub_key] = kept
+        if field["key"] == "terminal_quick_commands":
+            problem = quick_command_problem(item)  # (as sent: the checks above strip it)
+            if problem:
+                return None, f"item {number}: {problem}"
         rows.append(row)
     return rows, None
 

@@ -138,7 +138,7 @@ def test_new_has_what_connect_and_new_target_had(window):
     assert window._dev_btn.text() == "New ▾"
     assert window._dev_btn.popupMode() == QToolButton.InstantPopup
     assert [a.text() for a in window._dev_btn.menu().actions() if a.text()] == [
-        "Connect to a device…", "Save a target (without connecting)…\tCtrl+N", "Screens",
+        "Connect to a device…\tCtrl+T", "Save a target (without connecting)…\tCtrl+N", "Screens",
         "Discover Wi-Fi devices (Android 11+)…", "Pair device (Android 11+)…",
         "Restart ADB server"]
     assert window.quick.placeholderText() == "Quick connect…"

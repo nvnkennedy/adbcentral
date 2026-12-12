@@ -315,8 +315,18 @@ def test_the_files_device_header_has_its_whole_first_row(tab, qapp, size):
                 and w is not stack.currentWidget()]
     assert not floating
     head = page.remote_path.parentWidget()
-    top = min(w.y() for w in head.children() if hasattr(w, "isVisible") and w.isVisible())
-    row = [w for w in head.children() if hasattr(w, "isVisible") and w.isVisible()
-           and w.y() < top + 24]
-    if page.remote_path in row:  # (it takes what is spare on its row)
-        assert max(w.geometry().right() for w in row) >= head.width() - 8
+    shown = [w for w in head.children() if hasattr(w, "isVisible") and w.isVisible()]
+    top = min(w.y() for w in shown)
+    row = [w for w in shown if w.y() < top + 24]
+    rest = [w for w in shown if w not in row]
+    used = max(w.geometry().right() for w in row) + 1
+    # to the right edge, or short of it by less than the next group needs
+    if page.remote_path in row:
+        assert used >= head.width() - 8
+    else:
+        assert rest
+        layout = head.layout()
+        group = next(e.group for e in layout._entries if e.item.widget() in rest)
+        needs = layout._span([e for e in layout._entries if e.group == group
+                              and not e.item.isEmpty()])
+        assert head.width() - used < needs + layout.GROUP_GAP

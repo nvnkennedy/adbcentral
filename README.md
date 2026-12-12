@@ -615,7 +615,7 @@ sess.wait()          # blocks until the scrcpy window closes
 ## Screenshots & recording
 
 **GUI** — **Screenshot** and **Record** above the device's screen in **Remote
-Control** (**Device → Screenshot** takes one from any page).
+Control** (**More ▾ → Screenshot** takes one from any page).
 Recording is scrcpy's own `--record`: Record starts the screen again with
 `--record <file>.mp4` (video and sound in one MP4, as scrcpy records; with no
 screen running it starts the screen recording), and **Stop recording** closes

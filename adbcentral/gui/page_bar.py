@@ -89,7 +89,6 @@ class PageBar(QFrame):
         self._shows = FULL
         self._buttons = []
         self._actions = []
-        self._pages = []
         self._current = set()
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -165,34 +164,50 @@ class PageBar(QFrame):
         """*pages*: ``(key, icon, name, tone)`` in order; *current*: the keys
         of the page(s) on screen (two or four in split view)."""
         pages = list(pages)
-        if [p[:3] for p in pages] == [p[:3] for p in self._pages] and self._buttons:
-            self._pages = pages
-            self.set_current(current)
-            return
-        self._pages = pages
-        for button in self._buttons:
+        # A page keeps its button, and with it the keyboard: the focus of a
+        # button made anew would fall on the next action, which Space presses.
+        have = {button.key: button for button in self._buttons}
+        focused = next((b for b in self._buttons if b.hasFocus()), None)
+        order = []
+        for at, (key, icon, name, _tone) in enumerate(pages):
+            button = have.pop(key, None)
+            if button is None:
+                button = self._new_page(key)
+            button.setIcon(icon)
+            if button.toolTip() != name:
+                button.setProperty("label", short_name(name))
+                button.setToolTip(name)
+                button.setAccessibleName(name)
+                self._style_button(button)
+            if self._list.indexOf(button) != at:
+                self._list.removeWidget(button)
+                self._list.insertWidget(at, button, 0, Qt.AlignHCenter)
+            order.append(button)
+        changed = order != self._buttons
+        self._buttons = order
+        if changed:
+            # Tab goes down the strip: the pages, then the actions
+            chain = order + self._actions
+            for before, after in zip(chain, chain[1:]):
+                QWidget.setTabOrder(before, after)
+        self._check_room()
+        self.set_current(current)
+        if focused in have.values():  # (its page is gone: the open one has the keyboard)
+            heir = next((b for b in order if b.isChecked()), order[0] if order else None)
+            if heir is not None:
+                heir.setFocus(Qt.OtherFocusReason)
+        for button in have.values():
             self._list.removeWidget(button)
             button.hide()
             button.deleteLater()
-        self._buttons = []
-        for key, icon, name, _tone in pages:
-            button = PageButton(key)
-            button.setIcon(icon)
-            button.setProperty("label", short_name(name))
-            button.setToolTip(name)
-            button.setAccessibleName(name)
-            self._style_button(button)
-            button.clicked.connect(lambda _=False, k=key: self.page_clicked.emit(k))
-            button.context_menu.connect(lambda pos, k=key: self.page_context_menu.emit(k, pos))
-            button.installEventFilter(self)
-            self._list.addWidget(button, 0, Qt.AlignHCenter)
-            self._buttons.append(button)
-        # Tab goes down the strip: the pages, then the actions
-        chain = self._buttons + self._actions
-        for before, after in zip(chain, chain[1:]):
-            QWidget.setTabOrder(before, after)
-        self._check_room()
-        self.set_current(current)
+
+    def _new_page(self, key: str) -> PageButton:
+        button = PageButton(key)
+        self._style_button(button)
+        button.clicked.connect(lambda _=False: self.page_clicked.emit(key))
+        button.context_menu.connect(lambda pos: self.page_context_menu.emit(key, pos))
+        button.installEventFilter(self)
+        return button
 
     def set_current(self, keys) -> None:
         if isinstance(keys, str):

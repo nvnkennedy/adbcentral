@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QHeaderV
 
 from . import settings as settings_mod
 from .icons import icon
+from .settings_api import quick_command_problem
 
 COMMANDS_KEY, SHOWN_KEY = "terminal_quick_commands", "terminal_quick_row"
 NAME_MAX = 28  # characters of a button's text; the tooltip has the whole command
@@ -30,15 +31,15 @@ _rows = weakref.WeakSet()  # every open terminal's row
 
 
 def clean(rows) -> list:
-    """*rows* (as stored) as ``{"name", "command"}`` of text, each command one
-    line; what holds no command is left out."""
+    """*rows* (as stored) as ``{"name", "command"}`` of text.  A row that is no
+    single command (see :func:`settings_api.quick_command_problem`) is left out."""
     out = []
     for row in rows if isinstance(rows, list) else ():
-        if not isinstance(row, dict):
+        if not (isinstance(row, dict) and isinstance(row.get("command"), str)) \
+                or quick_command_problem(row):
             continue
-        command = " ".join(str(row.get("command") or "").split("\n")).strip()
-        if command:
-            out.append({"name": " ".join(str(row.get("name") or "").split()), "command": command})
+        out.append({"name": " ".join(str(row.get("name") or "").split()),
+                    "command": row["command"].strip()})
     return out
 
 
@@ -269,6 +270,12 @@ class QuickCommandsDialog(QDialog):
         tools.addWidget(self.btn_defaults)
         column.addLayout(tools)
 
+        self.error = QLabel()
+        self.error.setObjectName("dialogError")
+        self.error.setWordWrap(True)
+        self.error.hide()
+        column.addWidget(self.error)
+
         foot = QHBoxLayout()
         box, action, _cancel = dialog_parts.buttons(foot, "Save")
         box.accepted.connect(self.accept)
@@ -330,15 +337,26 @@ class QuickCommandsDialog(QDialog):
         self.btn_up.setEnabled(at > 0)
         self.btn_down.setEnabled(0 <= at < count - 1)
 
-    def commands(self) -> list:
+    def _typed(self) -> list:
+        """Every row as it was typed."""
         def text(at, column):
             item = self.table.item(at, column)
             return item.text() if item is not None else ""
 
-        return clean([{"name": text(at, 0), "command": text(at, 1)}
-                      for at in range(self.table.rowCount())])
+        return [{"name": text(at, 0), "command": text(at, 1)}
+                for at in range(self.table.rowCount())]
+
+    def commands(self) -> list:
+        return clean(self._typed())
 
     def accept(self):
         # a cell still being edited: its text counts (Save clicked or Enter)
         self.table.setFocus()
+        for at, row in enumerate(self._typed()):
+            problem = quick_command_problem(row)
+            if problem and (row["name"].strip() or row["command"].strip()):
+                self.error.setText(f"Row {at + 1}: the {problem}.")
+                self.error.show()
+                self.table.setCurrentCell(at, 0 if problem.startswith("name") else 1)
+                return
         super().accept()

@@ -1431,13 +1431,22 @@ class AnsiConsole(QPlainTextEdit):
         self._write_text([(before, words), (f"\u00a0{key}\u00a0", cap), (after + "\n", words)],
                          fresh_line=True)
 
-    def run_line(self, cmd: str) -> bool:
-        """Run *cmd* as a command of its own (a button above the terminal): only
-        while the shell waits for one, never as input for what runs.  What is
-        typed on the line already stays there.  False when it was not run."""
+    def drawn_prompt_waits(self) -> bool:
+        """Whether the prompt this console draws itself (the shell over plain
+        pipes prints none) shows, or is due."""
+        return self._emulate_prompt and bool(self._prompt_len or self._prompt_due())
+
+    def run_line(self, cmd: str, at_prompt: bool) -> bool:
+        """Run *cmd* as a command of its own (a button above the terminal), never
+        as input for what runs.  What is typed on the line already stays there.
+        False when it was not run.
+
+        *at_prompt*: the owner knows that the shell waits for a command.  The
+        console's own guess is for a paste: ``sqlite> ``, ``>>> `` and the
+        ``> `` of an unfinished line look like a prompt to it."""
         if not (self._send and self._alive) or self._pasting or self._screen_takes_keys():
             return False
-        if not (self.typing_ahead() or self.shell_at_prompt() or self._prompt_due()):
+        if not (at_prompt or self.typing_ahead()):
             return False
         self._drop_preedit()
         line, caret = self._line, self._cpos

@@ -1220,21 +1220,79 @@ def test_check_for_updates_asks_whether_pip_can_update_off_the_ui_thread(
     assert offered == ["99.0.0"]
 
 
-def test_ctrl_n_saves_a_target(qapp, make_window, monkeypatch):
-    """File › New target… and the New menu's row both had Ctrl+N as their own:
-    the key was ambiguous, and Qt ran neither."""
-    from PySide6.QtCore import Qt
+# the window's keys, and what each one runs
+KEYS = {"Ctrl+N": "new_session", "Ctrl+T": "open_connect", "Ctrl+S": "save_active_output",
+        "Ctrl+Q": "close", "Ctrl+W": "_close_current_tab", "Ctrl+B": "_toggle_devices",
+        "Ctrl+Return": "open_selected", "F1": "_open_docs", "F11": "toggle_work_area"}
+
+
+def _press(qapp, win, keys):
+    from PySide6.QtGui import QKeySequence
     from PySide6.QtTest import QTest
 
-    import adbcentral.gui.main_window as mw
-
-    asked = []
-    monkeypatch.setattr(mw.MainWindow, "new_session", lambda self, *_a: asked.append(True))
-    win = make_window()
-    win.show()
-    qapp.setActiveWindow(win)
+    stroke = QKeySequence(keys)[0]
+    QTest.keyClick(win, stroke.key(), stroke.keyboardModifiers())
     qapp.processEvents()
-    QTest.keyClick(win, Qt.Key_N, Qt.ControlModifier)
-    assert asked == [True]
-    row = next(a for a in win._dev_btn.menu().actions() if a.text().startswith("Save a target"))
-    assert row.text().endswith("\tCtrl+N")  # the key still shows in the New menu
+
+
+@pytest.mark.parametrize("bar", ["shown", "hidden", "work area"])
+def test_every_key_works_with_the_menu_bar_shown_or_hidden(qapp, make_window, monkeypatch, bar):
+    """A key owned by a menu's row is dead while the menu bar is hidden (a host
+    program, F11); one owned twice is ambiguous, and Qt runs neither (Ctrl+N,
+    in File and in New)."""
+    with monkeypatch.context() as patch:
+        ran = []
+        win = make_window()
+        win.show()
+        if bar == "hidden":
+            win.set_ui_parts(menubar=False)
+        elif bar == "work area":
+            win.toggle_work_area(True)
+        assert win.menuBar().isHidden() == (bar != "shown")
+        for name in KEYS.values():
+            patch.setattr(mw.MainWindow, name, lambda self, *_a, n=name, **_k: ran.append(n))
+        qapp.setActiveWindow(win)
+        qapp.processEvents()
+        for keys, name in KEYS.items():
+            del ran[:]
+            _press(qapp, win, keys)
+            assert ran == [name], keys
+
+
+def test_no_key_has_two_owners_and_the_menus_only_show_them(qapp, make_window):
+    from PySide6.QtGui import QAction, QShortcut
+
+    win = make_window()
+    owned = [s.key().toString() for s in win.findChildren(QShortcut) if s.parent() is win]
+    assert len(owned) == len(set(owned)) and set(owned) >= set(KEYS)
+    rows = [a for a in win.findChildren(QAction) if not a.shortcut().isEmpty()]
+    assert not rows, [a.text() for a in rows]
+    texts = [a.text() for a in win.findChildren(QAction)]
+    for row in ("New target…\tCtrl+N", "Connect a device…\tCtrl+T", "Save active output…\tCtrl+S",
+                "Exit\tCtrl+Q", "Documentation\tF1", "Connect to a device…\tCtrl+T",
+                "Save a target (without connecting)…\tCtrl+N"):
+        assert row in texts, row
+
+
+def test_a_host_that_hides_the_menus_is_not_closed_by_ctrl_q(qapp, make_window, monkeypatch):
+    """Inside a program that shows no menu bar (and so no Exit) the key is the
+    program's business: it would take ADB Central out of its area."""
+    from adbcentral.gui import embedding
+
+    with monkeypatch.context() as patch:
+        ran = []
+        win = make_window()
+        win.show()
+        patch.setattr(mw.MainWindow, "close", lambda self: ran.append(True))
+        patch.setattr(embedding, "_ACTIVE", embedding.EmbedOptions(parent=1))
+        qapp.setActiveWindow(win)
+        win.set_ui_parts(menubar=False)
+        _press(qapp, win, "Ctrl+Q")
+        assert ran == []
+        win.toggle_work_area(True)  # (F11 in there hides no Exit either)
+        _press(qapp, win, "Ctrl+Q")
+        assert ran == []
+        win.toggle_work_area(False)
+        win.set_ui_parts(menubar=True)
+        _press(qapp, win, "Ctrl+Q")
+        assert ran == [True]

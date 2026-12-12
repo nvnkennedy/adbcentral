@@ -37,8 +37,8 @@ from adbcentral.results import OperationResult  # noqa: E402
 
 SLOTS = {"100%": (930, 520), "125%": (718, 386)}
 # what a host gives the embedded window, in logical px: 1920 x 1080 at 125 %,
-# 1366 x 768 at 100 % and at 125 %
-HOST_SLOTS = ((1049, 562), (930, 522), (704, 379))
+# 1366 x 768 at 100 % and at 125 %, and a laptop's area beside the host's own panels
+HOST_SLOTS = ((1049, 562), (1000, 490), (930, 522), (704, 379))
 # (Remote Control, key "controls": see test_remote_control_shows_whole_at_every_width;
 # File Transfer's key is "files")
 PAGES = ("shell", "logcat", "files", "apps", "phone")
@@ -202,7 +202,8 @@ def _cut(win, *, page_list=True):
 
 @pytest.mark.parametrize("slot, theme_name", [
     (SLOTS["100%"], "light"), (SLOTS["125%"], "dark"),
-    (HOST_SLOTS[0], "dark"), (HOST_SLOTS[1], "light"), (HOST_SLOTS[2], "dark"),
+    (HOST_SLOTS[0], "dark"), (HOST_SLOTS[1], "light"), (HOST_SLOTS[1], "dark"),
+    (HOST_SLOTS[2], "light"), (HOST_SLOTS[3], "dark"),
 ])
 def test_every_page_shows_whole_in_a_small_area_and_at_its_minimum(qapp, window, slot,
                                                                     theme_name):

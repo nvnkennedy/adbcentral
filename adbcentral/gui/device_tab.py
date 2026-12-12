@@ -3891,6 +3891,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         # the shell that runs (see the class docstring)
         self._input = None               # its input, written off the UI thread (_ShellInput)
         self._prompt_seen = False        # it has shown its prompt
+        self._own_prompt = None          # ... in the device's own way (see _prompt_shape)
         self._early_lines = deque()      # lines typed before that, or behind those: one per prompt
         self._first_prompt = False       # the output due next is that prompt (see _show)
         self._pty = False                # on a device terminal
@@ -4037,18 +4038,34 @@ class _AndroidShellWidget(_TerminalWidgetBase):
 
     def run_quick_command(self, command: str) -> bool:
         """Run *command* in the shell, as typed at its prompt; a message says
-        why not while there is none (a command runs, the shell is closed)."""
+        why not while there is none."""
         from . import fileutil
 
-        if self.session is not None and self.session.running and self.term.run_line(command):
+        live = self.session is not None and self.session.running
+        if live and self.term.run_line(command, self._waits_for_a_command()):
             return True
-        if self.term._alive:
+        if self._adb_restart_paused:
+            title, detail = (self._pause_reason or "This terminal is paused",
+                             "This terminal reconnects by itself")
+        elif not self._started or (self.term._alive and not live):
+            title, detail = "Still connecting", "The terminal opens in a moment"
+        elif not self.term._alive:
+            title, detail = "This terminal is closed", "Press Shift+R to reconnect"
+        else:
             title, detail = ("The terminal is busy",
                              "Quick commands run at the shell's prompt: stop what runs (Ctrl+C) first")
-        else:
-            title, detail = "This terminal is closed", "Press Shift+R to reconnect"
         fileutil.activity_toast(self.window(), title, detail=detail, level="warning")
         return False
+
+    def _waits_for_a_command(self) -> bool:
+        """Whether the shell itself says it waits for a command: the device's
+        prompt ends the output, as mksh draws it or in this device's own way."""
+        if not self._pty:
+            return self.term.drawn_prompt_waits()
+        if self._at_device_prompt:
+            return True
+        own = self._own_prompt
+        return own is not None and bool(own.fullmatch(self._last_line(self._tail)))
 
     def ensure_started(self):
         """Open the interactive shell the first time the terminal is needed."""
@@ -4163,6 +4180,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._pty = pty
         self._at_device_prompt = False
         self._prompt_seen = False
+        self._own_prompt = None
         self._early_lines.clear()
         self._first_prompt = False
         self.term.set_emulate_prompt(not pty)
@@ -4369,9 +4387,21 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         now, all together, since no later prompt will look like one either.
         The device echoes them after this one."""
         self._prompt_seen = True
+        self._own_prompt = self._prompt_shape(self._last_line(self._tail))
         self.term.set_typing_ahead(False)
         while self._early_lines:
             self._write(self._terminal_input(self._early_lines.popleft(), sized=False))
+
+    @staticmethod
+    def _prompt_shape(prompt: str):
+        """What a prompt of the device's own (``[shell@PD2318 /]$ ``) looks like
+        in any folder, or None for one too plain to tell from a program's."""
+        match = re.fullmatch(r"([^/]*)/(?:.*[^\W_])?([^/\w]+)", prompt)
+        if match is None and len(re.findall(r"\w", prompt)) >= 3 and "/" not in prompt:
+            return re.compile(re.escape(prompt))  # (it names no folder)
+        if match is None or len(match.group(1).strip()) < 2:
+            return None
+        return re.compile(re.escape(match.group(1)) + "/.*" + re.escape(match.group(2)))
 
     @staticmethod
     def _last_line(text: str) -> str:
@@ -6015,8 +6045,10 @@ class DeviceTab(QWidget):
         add("terminal", "teal", "New terminal session", self.request_terminal_session,
             "Another terminal tab for this device, with its own Android shell, PowerShell and "
             "Command Prompt")
+        menu_heading(menu, "Screen")
+        add("camera", "teal", "Screenshot", lambda: self.screenshot(),
+            "Save a picture of the device's screen")
         if not self._screenless:
-            menu_heading(menu, "Screen")
             add("external", "blue", "Open screen in a separate window",
                 lambda: self.mirror(embed=False))
             add("monitor", "blue", "Show screen in this tab", lambda: self.mirror(embed=True))
@@ -8167,8 +8199,14 @@ class DeviceTab(QWidget):
             self.mirror_tab.start(display_id=display_id, embed=embed)
 
     def show_screen(self):
-        """Screen, in the strip: Remote Control opens, and the device's screen
-        starts there if it is not showing already."""
+        """Screen, in the strip (and in a split tab's pane header): Remote
+        Control opens, and the device's screen starts there if it is not
+        showing already.  This tab comes forward for it, unless the page is
+        lent to a split tab: show_subtab opens that one."""
+        if self.handler and not self._screenless and self._lent_to("controls") is None:
+            from .split_workspace import show_tab
+
+            show_tab(self)
         panel = getattr(self, "mirror_tab", None)
         if panel is not None and panel.is_active() and not self._screenless:
             self.show_subtab("controls")
