@@ -59,7 +59,7 @@ HTTP on `127.0.0.1`, protected by a token.
 
    ```json
    {"api": "http://127.0.0.1:52817/v1", "port": 52817, "token": "…", "pid": 18320,
-    "version": "1.2.0", "api_version": 1, "window": 3540230, "embedded": true}
+    "version": "1.3.0", "api_version": 1, "window": 3540230, "embedded": true}
    ```
 
    If it cannot start, the file says why instead: `{"error": "there is no window 5 to go into", "pid": 18320}`.
@@ -552,7 +552,7 @@ result = central.apply_settings({"term_font_size": 14, "theme": "light"})
 **The schema** (`GET /v1/settings/schema`):
 
 ```json
-{"schema_version": 1, "tool": "ADB Central", "tool_version": "1.2.0",
+{"schema_version": 1, "tool": "ADB Central", "tool_version": "1.3.0",
  "sections": [
   {"key": "appearance", "title": "Appearance", "help": "Terminals and the Android shell.",
    "fields": [

@@ -21,7 +21,8 @@ All notable changes are recorded here. Versions follow
   (`pause()` and `resume()`, `POST /v1/pause`, `/v1/resume`): ADB Central ends its polls,
   shells, captures and screens, stops the adb server it may stop, and answers with the adb
   and scrcpy processes that still run. Resuming brings the tabs back. A pause ends by itself
-  after ten minutes, or the time the program gives.
+  after ten minutes, or the time the program gives. Every ADB Central of the same Windows
+  account pauses along, and so do `adbcentral` commands that would start adb or scrcpy.
 - The same program learns which screens run (`screens` in `GET /v1/info`, the events
   `screen_started` and `screen_ended` with process id and window) and why ADB Central closes
   (`reason` in the `closing` event).
@@ -60,7 +61,8 @@ All notable changes are recorded here. Versions follow
 - `ls` in the terminal works on devices whose shell has no `pipefail`.
 - **A dead adb server is noticed at once** and started again one time for all tabs, and network
   devices with an open tab are connected again. A server that keeps dying is not started for
-  ever: ADB Central says what to do.
+  ever: ADB Central says what to do. One that was shared on the network comes back for this
+  PC only, and the log says how to share it again.
 - The screen of a device that reboots or is unplugged closes at once.
 - Opening File Transfer no longer loads other programs' icon extensions (a sync client's, and
   the .NET runtime with another) into ADB Central. Shortcuts keep their arrow.
