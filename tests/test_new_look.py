@@ -138,7 +138,7 @@ def test_new_has_what_connect_and_new_target_had(window):
     assert window._dev_btn.text() == "New ▾"
     assert window._dev_btn.popupMode() == QToolButton.InstantPopup
     assert [a.text() for a in window._dev_btn.menu().actions() if a.text()] == [
-        "Connect to a device…", "Save a target (without connecting)…", "Screens",
+        "Connect to a device…", "Save a target (without connecting)…\tCtrl+N", "Screens",
         "Discover Wi-Fi devices (Android 11+)…", "Pair device (Android 11+)…",
         "Restart ADB server"]
     assert window.quick.placeholderText() == "Quick connect…"
@@ -262,7 +262,7 @@ def test_a_narrow_area_keeps_the_minimum_the_page_list_shows_icons(qapp, monkeyp
     first = bar.button_for("shell")
     assert bar.icons_only() and first.toolButtonStyle() == Qt.ToolButtonIconOnly
     give(page_bar.STANDARD_WIDTH)
-    assert not bar.icons_only() and first.toolButtonStyle() == Qt.ToolButtonTextUnderIcon
+    assert not bar.icons_only() and first.toolButtonStyle() == Qt.ToolButtonTextBesideIcon
     bar.set_compact(True)
     assert bar.icons_only() and bar.width() == page_bar.COMPACT_WIDTH
     bar.deleteLater()

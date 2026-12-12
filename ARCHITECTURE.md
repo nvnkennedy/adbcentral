@@ -319,9 +319,11 @@ main_window.py    menu bar, the tab row (Sessions, device tabs, New ▾, Quick c
   welcome.py        the start page: Connect, Save a target, Discover, Pair, and links
   status_bar.py     the coloured status bar: state, messages by kind, ADB/devices/version chips
 device_tab.py     per-device tab; connects in the background; hosts the sub-panels;
-                  the terminal's framed intro; Screen / Screenshot / Reboot at the top right
-  page_bar.py       the device's pages down the left edge (Standard: names under the
-                    icons, Compact: icons only), Split and More at its foot
+                  the terminal's framed intro
+  page_bar.py       the strip down the left edge: the device's pages (flat rows) and below a
+                    line its actions (round buttons: Screen, Split, Reboot, More); Standard:
+                    icons with names, Compact or too little room: icons only
+  quick_commands.py the Quick row above the Android terminal: one-click commands and their dialog
   console.py        AnsiConsole — the interactive shell terminal
     vtscreen.py       the VT100/xterm screen for full-screen programs (no Qt)
     screen_view.py    paints that screen over the console's scrollback

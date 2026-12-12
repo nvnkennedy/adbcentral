@@ -40,7 +40,7 @@ from . import settings as settings_mod
 from .adb_path import gui_adb_path
 from .host_pause import PAUSED, PAUSING, HostPause
 from .qtutil import BRANCH_OPEN, INDENT, SECOND_LINE, exec_menu, make_two_line_delegate
-from .qtutil import (AnimatedTabWidget, FunctionThread, disconnect_signals,
+from .qtutil import (AnimatedTabWidget, FunctionThread, disconnect_signals, menu_key,
                      park_thread, thread_running)
 
 _log = logging.getLogger("adbcentral.gui")
@@ -1380,8 +1380,9 @@ class MainWindow(QMainWindow):
                        "save a target, discover, pair")
         dmenu = QMenu(new)
         dmenu.addAction(icons.icon("plug", "green"), "Connect to a device…", self.open_connect)
-        dmenu.addAction(icons.icon("plus-circle", "blue"), "Save a target (without connecting)…",
-                        self.new_session, "Ctrl+N")
+        menu_key(dmenu.addAction(icons.icon("plus-circle", "blue"),
+                                 "Save a target (without connecting)…", self.new_session),
+                 "Ctrl+N")  # (File › New target… answers it)
         dmenu.addAction(icons.icon("displays", "teal"), "Screens", self.open_screens)
         dmenu.addSeparator()
         dmenu.addAction(icons.icon("wifi", "teal"), "Discover Wi-Fi devices (Android 11+)…",
@@ -1445,10 +1446,9 @@ class MainWindow(QMainWindow):
     # View › Layout: (key, menu text, tooltip)
     _LAYOUTS = (
         ("standard", "Standard",
-         "Each page in the page bar with its name under its icon"),
+         "The pages and actions of a device tab with their names"),
         ("compact", "Compact",
-         "Icons only in the page bar (names in the tooltips) and slimmer rows: the most room "
-         "for the pages"),
+         "Icons only (names in the tooltips) and slimmer rows: the most room for the pages"),
     )
 
     def layout_mode(self) -> str:
@@ -4504,6 +4504,13 @@ class MainWindow(QMainWindow):
                 if callable(set_view):
                     set_view(changes["apps_view"])
             shown.append("apps_view")
+        quick = {k: v for k, v in changes.items()
+                 if k in ("terminal_quick_row", "terminal_quick_commands")}
+        if quick:
+            from . import quick_commands
+
+            quick_commands.show_live(quick)
+            shown.extend(quick)
         if "screen_backend" in changes or "scrcpy_audio" in changes:
             from .mirror_panel import MirrorPanel
 
@@ -4706,6 +4713,7 @@ class MainWindow(QMainWindow):
         n = self.tabs.count()
         menu = QMenu(self)
         act_close = menu.addAction(icons.icon("x"), "Close tab")
+        menu_key(act_close, "Ctrl+W")
         act_others = menu.addAction("Close other tabs")
         act_left = menu.addAction("Close tabs to the left")
         act_right = menu.addAction("Close tabs to the right")

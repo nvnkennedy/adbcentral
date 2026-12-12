@@ -63,6 +63,17 @@ DEFAULTS = {
     # device's own prompt and echo, streaming output and a real Ctrl+C.  Off:
     # plain pipes with an ADB Central prompt, where Stop reopens the shell.
     "android_shell_pty": True,
+    # The Quick row above the Android terminal (gui/quick_commands.py): one-click
+    # commands, each {"name": what its button says ("": the command), "command": …}.
+    "terminal_quick_row": True,
+    "terminal_quick_commands": [
+        {"name": "", "command": "getprop"},
+        {"name": "", "command": "logcat -d -t 200"},
+        {"name": "", "command": "dumpsys activity top"},
+        {"name": "", "command": "df -h"},
+        {"name": "", "command": "ps -A"},
+        {"name": "", "command": "ip addr"},
+    ],
     "adb_path": "",  # blank = auto-detect
     "scrcpy_path": "",  # blank = auto-detect
     # A path above competes with ADB Central's own copies: the newest release runs.
@@ -241,7 +252,8 @@ def _coerce(key: str, value):
                 return default
         elif isinstance(default, list):
             if isinstance(value, list):
-                return [x for x in value if isinstance(x, str)]
+                kind = dict if default and isinstance(default[0], dict) else str
+                return _copy_value([x for x in value if isinstance(x, kind)])
         else:  # pragma: no cover - every default is one of the types above
             return value
     except (TypeError, ValueError, OverflowError):
@@ -255,7 +267,9 @@ def _coerce(key: str, value):
 
 
 def _copy_value(value):
-    return list(value) if isinstance(value, list) else value
+    if isinstance(value, list):  # (the rows of terminal_quick_commands too)
+        return [dict(x) if isinstance(x, dict) else x for x in value]
+    return value
 
 
 def _copy(data: dict) -> dict:

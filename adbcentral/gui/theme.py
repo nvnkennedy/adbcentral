@@ -126,6 +126,7 @@ TERM_PROMPT_COLORS = {
 # Messages ADB Central itself echoes into a terminal.
 ECHO_ERROR = "#ff6b7a"
 ECHO_WARN = "#ffcc4d"
+KEY_FG, KEY_BG = "#ffffff", "#1f6feb"  # a key to press, named in a terminal
 
 # The words of plain output that say what happened (gui/shell_colors.py), as
 # (colour, bold): something failed or was refused, needs attention, or worked.
@@ -1224,19 +1225,55 @@ def stylesheet(name: str = "dark") -> str:
         color: {c["sel_text"]}; border-left: 3px solid {c["accent_text"]}; }}
     QWidget#sessionHeader {{ background: {c["chrome"]}; border-bottom: 1px solid {c["border"]}; }}
     QLabel#sessionTitle {{ color: {c["text"]}; font-weight: 700; font-size: 10.5pt; }}
-    QFrame#pageBar {{ background: {c["win"]}; border: none; border-right: 1px solid {c["border"]}; }}
-    QLabel#pageBarHead {{ color: {c["text"]}; font-size: 9pt; padding: 0 2px; }}
-    QFrame#pageBarRule {{ background: {c["border"]}; border: none; margin: 0 8px; }}
-    QScrollArea#pageBarScroll, QScrollArea#pageBarScroll > QWidget, QWidget#pageBarList {{
-        background: transparent; border: none; }}
+    QFrame#pageBar {{ background: {c["panel"]}; border: none; border-right: 1px solid {c["border"]}; }}
+    QLabel#pageBarCaption {{ color: {c["accent_text"]}; font-size: 10pt; font-weight: 600;
+        padding: 0 0 2px 14px; }}
+    QFrame#pageBarRule {{ background: {c["border"]}; border: none; }}
+    QScrollArea#pageBarScroll, QScrollArea#pageBarScroll > QWidget, QWidget#pageBarList,
+    QWidget#pageBarGroup {{ background: transparent; border: none; }}
     QScrollArea#pageBarScroll QScrollBar:vertical {{ width: 6px; margin: 0; }}
-    QToolButton#pageButton {{ background: transparent; color: {c["dim"]}; border: none;
-        border-left: 3px solid transparent; border-radius: 7px; padding: 3px 0 2px 0;
-        font-size: 9pt; font-weight: 600; }}
-    QToolButton#pageButton:hover {{ background: {c["button_hover"]}; color: {c["text"]}; }}
-    QToolButton#pageButton:checked {{ background: {c["raised"]}; color: {c["text"]};
-        border-left: 3px solid {c["accent_text"]}; }}
-    QStackedWidget#deviceContent > QWidget#deviceActions {{ background: transparent; }}
+    /* a page: a flat row, the open one filled with a bar at its left edge */
+    QToolButton#pageButton {{ background: transparent; color: {c["text"]}; border: none;
+        border-left: 3px solid transparent; border-radius: 5px; border-top-left-radius: 1px;
+        border-bottom-left-radius: 1px; padding: 0 4px 0 0; font-size: 10.5pt; font-weight: 400; }}
+    QToolButton#pageButton[icons="true"] {{ padding: 0 3px 0 0; }}
+    QToolButton#pageButton:hover, QToolButton#pageButton:focus {{
+        background: {c["button_hover"]}; color: {c["text"]}; }}
+    QToolButton#pageButton:focus {{ border-left-color: {c["frame"]}; }}
+    QToolButton#pageButton:checked {{ background: {tint("blue", name)}; color: {c["text"]};
+        border-left-color: {c["accent_text"]}; font-weight: 600; }}
+    QToolButton#pageButton:checked:hover, QToolButton#pageButton:checked:focus {{
+        background: {tint("blue", name, 0.09)}; }}
+    /* an action: a round, outlined button (its radius is half its height) */
+    QToolButton#actionButton {{ background: {c["button"]}; color: {c["text"]};
+        border: 1px solid {_mix(c["border"], c["frame"], 0.45)}; padding: 0 4px 0 3px; font-size: 10.5pt; font-weight: 400; }}
+    QToolButton#actionButton[icons="true"] {{ padding: 0; }}
+    QToolButton#actionButton[round="16"] {{ border-radius: 16px; }}
+    QToolButton#actionButton[round="15"] {{ border-radius: 15px; }}
+    QToolButton#actionButton[round="13"] {{ border-radius: 13px; }}
+    QToolButton#actionButton:hover, QToolButton#actionButton:focus {{
+        background: {c["button_hover"]}; border-color: {c["accent_text"]}; }}
+    QToolButton#actionButton:pressed {{ background: {c["sel"]}; color: {c["sel_text"]}; }}
+    QToolButton#actionButton:disabled {{ background: transparent; color: {c["dim"]};
+        border-color: {c["border"]}; }}
+    QToolButton#actionButton[role="ok"] {{ background: {c["accent"]}; color: {c["on_accent"]};
+        border-color: {c["accent"]}; font-weight: 600; }}
+    /* Screenshot, Record and Maximize above the device's screen */
+    QToolButton#screenAction {{ background: {c["button"]}; color: {c["text"]}; padding: 5px; }}
+    QToolButton#screenAction:hover {{ background: {c["button_hover"]}; }}
+    QToolButton#screenAction:checked {{ background: {c["sel"]}; color: {c["sel_text"]}; }}
+    /* the heading of a group of rows in a menu */
+    QLabel#menuHeading {{ color: {c["accent_text"]}; font-size: 9.5pt; font-weight: 600;
+        padding: 6px 12px 2px 12px; background: transparent; }}
+    /* the one-click commands above the Android terminal */
+    QWidget#quickRow {{ background: {c["panel"]}; border-bottom: 1px solid {c["border"]}; }}
+    QLabel#quickTitle {{ color: {c["accent_text"]}; font-size: 10pt; font-weight: 600; }}
+    QToolButton#quickCommand {{ background: {c["button"]}; color: {c["text"]};
+        border: 1px solid {c["border"]}; border-radius: 5px; padding: 1px 9px; font-size: 9.5pt;
+        font-weight: 400; }}
+    QToolButton#quickCommand:hover, QToolButton#quickCommand:focus {{
+        background: {c["button_hover"]}; border-color: {c["accent_text"]}; }}
+    QToolButton#quickCommand:pressed {{ background: {c["sel"]}; color: {c["sel_text"]}; }}
     /* Compact (View > Layout): slimmer rows */
     QMenuBar[compact="true"] {{ padding: 0 4px; }}
     QMenuBar[compact="true"]::item {{ padding: 3px 8px; }}

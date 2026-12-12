@@ -188,8 +188,8 @@ def _menu_labels(tab, widget, monkeypatch):
 
 def test_files_tabs_have_a_right_click_menu(tab, monkeypatch):
     page = tab.open_files_tab()
-    assert _menu_labels(tab, tab._lazy_pages["files"], monkeypatch) == ["New Transfer tab here"]
-    assert _menu_labels(tab, page, monkeypatch) == ["New Transfer tab here",
+    assert _menu_labels(tab, tab._lazy_pages["files"], monkeypatch) == ["New Transfer tab here\tCtrl+Shift+T"]
+    assert _menu_labels(tab, page, monkeypatch) == ["New Transfer tab here\tCtrl+Shift+T",
                                                      "Close this Transfer tab"]
 
 
@@ -286,78 +286,37 @@ def test_apps_and_phone_can_take_a_pane_of_the_four(tab, qapp):
     assert "Apps" in _labels(tab) and "Phone" in _labels(tab)
 
 
-def test_the_device_actions_sit_in_a_pane_header_not_a_row_of_their_own(tab, qapp):
-    from PySide6.QtCore import Qt
-
+def test_return_to_tabs_sits_in_a_pane_header_not_a_row_of_its_own(tab, qapp):
     tab._activate_split(["shell", "files"], Qt.Horizontal)
     header = tab._split_panes["files"].findChild(QLabel, "splitPaneTitle").parentWidget()
-    assert tab._device_actions.parentWidget() is header
-    assert tab._split_layout.indexOf(tab._device_actions) < 0
+    assert tab.btn_restore_split.parentWidget() is header
+    assert not tab.btn_restore_split.isHidden()
+    # the strip, with the actions, stays beside the panes
+    assert tab._page_bar.isVisible() and tab.btn_mirror.isVisible()
     tab._leave_split()
-    assert tab._device_actions.parentWidget() is tab._content_stack  # back beside the tabs
-    # and shown: a widget given a new parent is hidden, and they stayed so
-    assert not tab._device_actions.isHidden()
-    from PySide6.QtWidgets import QToolButton
-
-    assert any(b.toolButtonStyle() != Qt.ToolButtonIconOnly
-               for b in tab._device_actions.findChildren(QToolButton) if not b.icon().isNull())
+    assert tab.btn_restore_split.isHidden()
+    tab._activate_split(["shell", "files"], Qt.Horizontal)  # and it works a second time
+    assert not tab.btn_restore_split.isHidden()
+    tab.btn_restore_split.click()
+    assert not tab._split_keys and tab.btn_restore_split.isHidden()
 
 
 @pytest.mark.parametrize("size", [(1468, 760), (788, 793)])
-def test_the_device_actions_never_cover_the_files_device_header(tab, qapp, size):
-    """Files has no page toolbar since 1.1.0: Screen, Screenshot and Reboot
-    float over its device pane's header.  Only the header's first row makes
-    room for them (a right margin on the whole header squeezed it into five
-    rows in a half window); where not even the title fits beside them, the
-    header starts under them."""
-    from PySide6.QtCore import QRect
-    from PySide6.QtWidgets import QWidget
-
+def test_the_files_device_header_has_its_whole_first_row(tab, qapp, size):
+    """Nothing floats over the top right of a page: the header's first row
+    reaches its right edge."""
     tab.resize(*size)
     tab.inner.setCurrentWidget(tab._subtabs["files"])
-    for _ in range(3):
-        tab._place_device_actions()
-        _pump(qapp, lambda: False, 0.05)
-    page = tab._subtabs["files"]
-    page = getattr(page, "page", None) or page
-    stack, actions = tab._content_stack, tab._device_actions
-    assert actions.isVisible() and actions.parentWidget() is stack
-    covered = actions.geometry()
-    head = page.remote_path.parentWidget()
-    shown = [w for w in head.findChildren(QWidget) if w.parentWidget() is head and w.isVisible()]
-    assert page.remote_path in shown
-    rows = set()
-    for widget in shown:
-        box = QRect(widget.mapTo(stack, QPoint(0, 0)), widget.size())
-        assert not box.intersects(covered), (widget.objectName() or widget.accessibleName(), box)
-        rows.add(box.center().y())
-    assert len(rows) <= 4  # not a column of single icons
-    # the rows under the first get the header's whole width
-    if size[0] < 1000:
-        assert page.remote_path.width() > head.width() - covered.width()
-
-
-def test_the_room_for_the_actions_is_given_back_in_a_split(tab, qapp):
-    """The Files header kept the room made for the floating actions inside a
-    split pane, where they sit in the pane's header: its first row stayed
-    short (or blank)."""
-    from PySide6.QtCore import Qt
-
-    tab.resize(788, 793)
-    tab.inner.setCurrentWidget(tab._subtabs["files"])
-    for _ in range(3):
-        tab._place_device_actions()
-        _pump(qapp, lambda: False, 0.05)
-    page = tab._subtabs["files"]
-    page = getattr(page, "page", None) or page
-    header = page.remote_path.parentWidget().layout()
-    assert header.first_row_inset() > 0  # floating over it: room made
-    tab._activate_split(["shell", "files"], Qt.Horizontal)
     _pump(qapp, lambda: False, 0.1)
-    assert header.first_row_inset() == 0  # in a pane: given back
-    tab._leave_split()
-    tab.inner.setCurrentWidget(tab._subtabs["files"])  # back on Files: room again
-    for _ in range(3):
-        tab._place_device_actions()
-        _pump(qapp, lambda: False, 0.05)
-    assert header.first_row_inset() > 0 and not tab._device_actions.isHidden()
+    page = tab._subtabs["files"]
+    page = getattr(page, "page", None) or page
+    stack = tab._content_stack
+    floating = [w for w in stack.children() if hasattr(w, "isVisible") and w.isVisible()
+                and w is not stack.currentWidget()]
+    assert not floating
+    head = page.remote_path.parentWidget()
+    top = min(w.y() for w in head.children() if hasattr(w, "isVisible") and w.isVisible())
+    row = [w for w in head.children() if hasattr(w, "isVisible") and w.isVisible()
+           and w.y() < top + 24]
+    if page.remote_path in row:  # (it takes what is spare on its row)
+        assert max(w.geometry().right() for w in row) >= head.width() - 8

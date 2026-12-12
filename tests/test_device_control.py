@@ -682,7 +682,7 @@ def test_maximize_view_hides_the_controls_and_restore_brings_them_back(qapp):
         mirror.btn_max.click()
         _settle(qapp, view)
         assert mirror.act_max.isChecked() and mirror.btn_max.isChecked()
-        assert mirror.btn_max.text() == "Restore view" and "Esc" in mirror.btn_max.toolTip()
+        assert mirror.btn_max.text() == "Restore" and "Esc" in mirror.btn_max.toolTip()
         assert view.controls_card.isHidden()
         assert view.screen_card.width() == view.split.width()  # the screen fills the tab
         # the toggle stays usable and says what a click does
@@ -694,7 +694,7 @@ def test_maximize_view_hides_the_controls_and_restore_brings_them_back(qapp):
 
         mirror.btn_max.click()
         _settle(qapp, view)
-        assert not mirror.act_max.isChecked() and mirror.btn_max.text() == "Maximize view"
+        assert not mirror.act_max.isChecked() and mirror.btn_max.text() == "Maximize"
         assert mirror.btn_toggle_max.text().endswith("Maximize view")
         assert not view.controls_card.isHidden() and toggle.isEnabled() and toggle.isChecked()
         assert view.split.sizes() == sizes  # exactly as before

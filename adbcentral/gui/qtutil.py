@@ -288,6 +288,32 @@ def icon_only(button) -> None:
     button.setProperty("iconOnly", True)  # a narrower padding (theme.py)
 
 
+def menu_key(action, keys: str):
+    """Show *keys* at the right of a menu's row, for a key that something else
+    already answers (the menu bar, a QShortcut, the page).  As text only: a
+    second owner of a key makes it ambiguous, whatever its context, and Qt then
+    runs neither (Ctrl+N did nothing while New ▾ had it as well as File)."""
+    action.setText(f"{action.text()}\t{keys}")
+    return action
+
+
+def menu_heading(menu, text: str):
+    """The heading of the rows added to *menu* next, under a line unless it is
+    the first.  (QMenu's own sections show no text under a stylesheet.)"""
+    from PySide6.QtWidgets import QLabel, QWidgetAction
+
+    if menu.actions():
+        menu.addSeparator()
+    label = QLabel(text)
+    label.setObjectName("menuHeading")
+    action = QWidgetAction(menu)
+    action.setText(text)
+    action.setDefaultWidget(label)
+    action.setEnabled(False)  # (the arrow keys go past it)
+    menu.addAction(action)
+    return action
+
+
 def _unpark(t) -> None:
     _parked.discard(t)
 

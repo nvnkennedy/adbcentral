@@ -1218,3 +1218,23 @@ def test_check_for_updates_asks_whether_pip_can_update_off_the_ui_thread(
     _deliver(qapp, window._upd_chk)
     assert asked_on and threading.main_thread() not in asked_on
     assert offered == ["99.0.0"]
+
+
+def test_ctrl_n_saves_a_target(qapp, make_window, monkeypatch):
+    """File › New target… and the New menu's row both had Ctrl+N as their own:
+    the key was ambiguous, and Qt ran neither."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    import adbcentral.gui.main_window as mw
+
+    asked = []
+    monkeypatch.setattr(mw.MainWindow, "new_session", lambda self, *_a: asked.append(True))
+    win = make_window()
+    win.show()
+    qapp.setActiveWindow(win)
+    qapp.processEvents()
+    QTest.keyClick(win, Qt.Key_N, Qt.ControlModifier)
+    assert asked == [True]
+    row = next(a for a in win._dev_btn.menu().actions() if a.text().startswith("Save a target"))
+    assert row.text().endswith("\tCtrl+N")  # the key still shows in the New menu

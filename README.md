@@ -183,18 +183,19 @@ abort a run.
   (Esc or a click elsewhere puts it away). Its pin keeps it beside the pages.
 - **Device tabs** — a tab's icon says what the device is (phone, head unit,
   tablet, TV, emulator, terminal session) with a dot for its state. Its pages are
-  listed down the left edge, under the device's name: **Terminal**, **Logcat**,
+  listed down the left edge, under **Pages**: **Terminal**, **Logcat**,
   **Transfer**, **Remote**, **Apps** and **Phone**, plus **IVI Displays** on
   cars (**Displays** on other multi-display devices). A head unit opens without its
-  **Phone** page; **More ▾ → Phone page** shows it. **Split** and **More ▾** sit at the
-  bottom of the list: **Split** puts Terminal, Remote Control, File Transfer and Logcat side by
-  side, stacked or in a grid; **More ▾** holds **Split view**, **New Transfer tab**, **New
-  terminal session**, **Device health…**, **Build details…**, **Root and mount**, **Go
-  wireless (USB → Wi-Fi)** and **Capture bugreport…** (plus **Phone page** on a head
-  unit). **Screen ▾**, **Screenshot** and **Reboot ▾** sit at the top right of the page.
-- **Layout** — **View → Layout → Standard** shows each page's name under its icon;
+  **Phone** page; **More ▾ → Phone page** shows it. Below them
+  are the device's **Actions**, round buttons: **Screen** opens Remote Control and starts the
+  screen; **Split ▾** puts Terminal, Remote Control, File Transfer and Logcat side by
+  side, stacked or in a grid; **Reboot ▾**; **More ▾** holds **New Transfer tab**, **New
+  terminal session**, the screen in a separate window, **Device health…**, **Build
+  details…**, **Go wireless (USB → Wi-Fi)**, **Capture bugreport…** and **Root and mount**
+  (plus **Phone page** on a head unit).
+- **Layout** — **View → Layout → Standard** shows each page and action with its name;
   **Compact** shows icons only and slims every row. At 1366 × 768 a terminal shows
-  33 rows × 144 columns (Compact 34 × 147).
+  33 rows × 153 columns under the Quick row (Compact 33 × 163).
 - **Device type** — ADB Central detects Android Automotive, an infotainment head
   unit, TV, watch, tablet or phone; the device tab's icon shows it, and `adbcentral
   info` / `device_kind()` report it. Cars get their screen's sound as car playback and
@@ -245,6 +246,11 @@ the top names ADB Central and the session: USB, Wi-Fi or remote, the device, its
 Android version and CPU, and its serial or address, in colour. Right-click for Copy / Paste / **Send key** / **Save full output
 to file…**; **Stop** (or Ctrl+C) halts whatever is running. **A−** / **A+** (or
 Ctrl + mouse wheel) resize every terminal together (12 pt by default).
+
+The **Quick** row above the Android shell runs a command with one click (`getprop`,
+`logcat -d -t 200`, `dumpsys activity top`, `df -h`, `ps -A`, `ip addr`). The pencil edits
+the list, × hides the row; the flash in the toolbar has the same commands and shows the
+row again. A command is run only at the shell's prompt, and what you were typing stays.
 
 The **Android / PowerShell / CMD** switcher at the left of the terminal's toolbar opens
 PowerShell or Command Prompt on this PC, with ADB Central's `adb` first on PATH and
@@ -539,9 +545,9 @@ the audio options it gave scrcpy. A start that fails is tried once more with
 the very same command, then scrcpy's own error is shown.
 
 **GUI** — open **Remote Control**, pick a display, then press **Start screen**
-to show it in the tab or **Open in separate window** (**Screen ▾** at the top right of
-every page does the same from any page). Click the screen and type on your PC keyboard.
-The toolbar also has **Stop**, a screenshot icon, **Record…**, **Audio on / off**,
+to show it in the tab or **Open in separate window** (**Screen** under **Actions**
+does the same from any page). Click the screen and type on your PC keyboard.
+The toolbar also has **Stop screen**, **Screenshot**, **Record**, **Audio on / off**,
 **Options**, **Maximize view** and **Hide controls** (hides the controls without
 stopping the screen; it works while maximized too). The controls sit beside the screen or in a strip below it,
 whichever shows the screen larger for your window and the screen's shape.
@@ -608,8 +614,8 @@ sess.wait()          # blocks until the scrcpy window closes
 
 ## Screenshots & recording
 
-**GUI** — **Screenshot** at the top right of the page (or the screenshot icon in
-Remote Control); **Record…** in the Remote Control screen toolbar.
+**GUI** — **Screenshot** and **Record** above the device's screen in **Remote
+Control** (**Device → Screenshot** takes one from any page).
 Recording is scrcpy's own `--record`: Record starts the screen again with
 `--record <file>.mp4` (video and sound in one MP4, as scrcpy records; with no
 screen running it starts the screen recording), and **Stop recording** closes
@@ -698,7 +704,7 @@ print(dev.phone_support())  # which dialler / SMS / phone apps exist (calls no o
 
 For rooted / engineering builds.
 
-**GUI** — **More ▾ → Root and mount** (at the bottom of the page list).
+**GUI** — **More ▾ → Root and mount** (the last of the device's actions).
 After `adb root` or `adb unroot` (from that menu, or typed in PowerShell or
 Command Prompt) every terminal follows: the Android shell reconnects with the new
 prompt (`#` as root), and a PowerShell or CMD tab that was inside `adb shell`

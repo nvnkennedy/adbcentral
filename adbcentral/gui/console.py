@@ -46,7 +46,7 @@ from PySide6.QtGui import (QFont, QFontMetricsF, QInputMethodEvent, QKeyEvent, Q
                            QTextCharFormat, QColor, QBrush)
 from PySide6.QtWidgets import QAbstractSlider, QPlainTextEdit, QMenu, QApplication, QToolTip
 
-from .qtutil import exec_menu
+from .qtutil import exec_menu, menu_key
 
 from ..results import strip_ansi
 from . import settings as settings_mod, shell_colors, theme, vtscreen
@@ -1265,7 +1265,8 @@ class AnsiConsole(QPlainTextEdit):
             self._line = ""
             self._cpos = 0
             if show_disconnect_notice:
-                self.notice("[shell disconnected: Shift+R reconnects]", theme.ECHO_ERROR)
+                self.key_notice("[shell disconnected]  Press ", "Shift+R", " to reconnect",
+                                theme.ECHO_ERROR)
 
     def set_emulate_prompt(self, enabled: bool):
         """Enable or disable synthetic Android shell prompt emulation."""
@@ -1417,6 +1418,37 @@ class AnsiConsole(QPlainTextEdit):
         text = (text or "").strip("\r\n")
         if text:
             self._write_text([(text + "\n", self._plain_fmt(color))], fresh_line=True)
+
+    def key_notice(self, before: str, key: str, after: str, color=None):
+        """A :meth:`notice` that names a key to press: the line is bold and the
+        key is drawn as one, so the way back stands out from the output."""
+        self.reset_stream()
+        words, cap = self._plain_fmt(color), self._plain_fmt(theme.KEY_FG)
+        for fmt in (words, cap):
+            fmt.setFontWeight(QFont.Bold)
+        cap.setBackground(QColor(theme.KEY_BG))
+        # (no-break spaces: the key's own margins, never a line break in it)
+        self._write_text([(before, words), (f"\u00a0{key}\u00a0", cap), (after + "\n", words)],
+                         fresh_line=True)
+
+    def run_line(self, cmd: str) -> bool:
+        """Run *cmd* as a command of its own (a button above the terminal): only
+        while the shell waits for one, never as input for what runs.  What is
+        typed on the line already stays there.  False when it was not run."""
+        if not (self._send and self._alive) or self._pasting or self._screen_takes_keys():
+            return False
+        if not (self.typing_ahead() or self.shell_at_prompt() or self._prompt_due()):
+            return False
+        self._drop_preedit()
+        line, caret = self._line, self._cpos
+        self._clear_tab_cycle()
+        self._submit_line(cmd)
+        if line:
+            self._set_line(line)
+            self._cpos = caret
+            self._sync_cursor()
+        self.scroll_to_latest()
+        return True
 
     def reset_stream(self):
         """Mark a stream boundary: the shell was stopped, reopened or reconnected.
@@ -4136,11 +4168,12 @@ class AnsiConsole(QPlainTextEdit):
         a = m.addAction(ico("📋"), "Copy")
         a.setEnabled(self._has_selection())
         a.triggered.connect(self.copy)
+        menu_key(a, "Ctrl+C")
         # Only the on-screen scrollback is selectable; the complete history is
         # in "Save full output to file…".
         m.addAction(ico("🗂"), "Copy visible output", lambda: (self._select_all(), self.copy()))
-        m.addAction(ico("📥"), "Paste", self._paste_into_line)
-        m.addAction(ico("🔲"), "Select All", self._select_all)
+        menu_key(m.addAction(ico("📥"), "Paste", self._paste_into_line), "Ctrl+V")
+        menu_key(m.addAction(ico("🔲"), "Select All", self._select_all), "Ctrl+A")
         m.addSeparator()
 
         keys = m.addMenu(ico("⌨"), "Send key")
@@ -4168,7 +4201,7 @@ class AnsiConsole(QPlainTextEdit):
 
         m.addSeparator()
         m.addAction(ico("💾"), "Save full output to file…", self._save_output)
-        m.addAction(ico("🧹"), "Clear", self.clear)
+        menu_key(m.addAction(ico("🧹"), "Clear", self.clear), "Ctrl+L")
         return m
 
     def _save_output(self):

@@ -824,13 +824,14 @@ def test_device_tab_screen_actions_force_the_requested_view_mode(qapp):
     try:
         called = []
         tab.mirror = lambda **kwargs: called.append(kwargs)
-        actions = tab.btn_mirror.menu().actions()
-        assert actions[0].text() == "Open screen in a separate window"
-        actions[0].trigger()
+        actions = {a.text(): a for a in tab.btn_more.menu().actions()}
+        actions["Open screen in a separate window"].trigger()
         assert called == [{"embed": False}]
-        assert actions[1].text() == "Show screen in this tab"
-        actions[1].trigger()
+        actions["Show screen in this tab"].trigger()
         assert called[-1] == {"embed": True}
+        tab.btn_mirror.setEnabled(True)
+        tab.btn_mirror.click()  # Screen: as Remote Control's own Start
+        assert called[-1] == {}
     finally:
         tab.close_session()
         tab.close()
@@ -920,7 +921,7 @@ def test_terminal_only_device_tab_has_no_full_workspace_actions(qapp):
     tab = DeviceTab({"name": "mock", "serial": "123"}, terminal_only=True)
     assert tab._terminal_only is True
     assert tab.btn_mirror.isHidden()
-    assert tab.btn_shot.isHidden()
+    assert not tab._page_bar.actions_shown()
     tab.close_session()
     tab.close()
 

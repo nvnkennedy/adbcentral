@@ -44,7 +44,8 @@ NOT_SETTINGS = ("settings_version", "recent_network_hosts", "recent_remote_hosts
 # values the same way).  Every other setting is read where it is used, so it
 # takes effect only once saved.
 PREVIEW = frozenset(("theme", "term_font_size", "layout", "tree_pinned",
-                     "mute_popups_with_log", "apps_view"))
+                     "mute_popups_with_log", "apps_view", "terminal_quick_row",
+                     "terminal_quick_commands"))
 
 # Older values a setting still accepts, and what they stand for now.
 _ALIASES = {"duplicate_device_action": {"ask": "full"}}
@@ -125,11 +126,23 @@ def _sections() -> list:
                     "plain pipes with an ADB Central prompt, where Stop reopens the shell. A device "
                     "or adb that gives no terminal uses pipes by itself. Applies to shells opened "
                     "afterwards."),
+             _field("terminal_quick_row", "Quick commands above the Android terminal", "bool",
+                    "A slim row of buttons, each running one command in the device's shell. Where "
+                    "the terminal is too low for the row, Quick commands in its toolbar has them."),
+             _field("terminal_quick_commands", "Quick commands", "list",
+                    "The buttons, in order: what each says (blank: its command) and what it runs.",
+                    list_fields=[
+                        _field("name", "Name", "text", "What the button says; blank: its command.",
+                               default=""),
+                        _field("command", "Command", "text",
+                               "One line, run as if it had been typed in the terminal.",
+                               default=""),
+                    ]),
          ]},
         {"key": "window", "title": "Window", "help": "How ADB Central's window is laid out.",
          "fields": [
              _field("layout", "Layout", "choice",
-                    "Standard: each page in the page bar with its name under its icon. Compact: "
+                    "Standard: the pages and actions of a device tab with their names. Compact: "
                     "icons only (the names in their tooltips) and slimmer rows: the most room for "
                     "the pages.",
                     default="standard", choices=_choices(("standard", "Standard"),
