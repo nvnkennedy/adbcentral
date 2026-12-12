@@ -170,6 +170,7 @@ class WelcomeScreen(QScrollArea):
 
         brand = QHBoxLayout()
         brand.setSpacing(10)
+        brand.addStretch(1)  # (the icon and the name centred as one line)
         # ADB Central's own icon (its light-taskbar version on a light theme)
         self.brand_mark = _glyph("smartphone", "accent", 34, 40)
         self._set_brand_icon()
@@ -177,6 +178,7 @@ class WelcomeScreen(QScrollArea):
         logo = QLabel("ADB Central")
         logo.setObjectName("welcomeLogo")
         brand.addWidget(logo, 0, Qt.AlignVCenter)
+        self.logo = logo
         brand.addStretch(1)
         cl.addLayout(brand)
         grid = QGridLayout()
@@ -196,24 +198,26 @@ class WelcomeScreen(QScrollArea):
         keys.setObjectName("welcomeKeys")
         kl = QGridLayout(keys)
         kl.setContentsMargins(0, 8, 0, 0)
-        kl.setHorizontalSpacing(24)
+        kl.setHorizontalSpacing(9)
         kl.setVerticalSpacing(8)
         sec = QLabel("Shortcuts")
         sec.setObjectName("welcomeSection")
-        kl.addWidget(sec, 0, 0, 1, 2)
+        kl.addWidget(sec, 0, 0, 1, 7, Qt.AlignHCenter)
+        self.keys_title = sec
+        # two columns of a key and what it does, centred together: a stretch,
+        # key, name, a gap, key, name, a stretch
+        self.keys = []
         for i, (key, what) in enumerate(self.KEYS):
-            row = QHBoxLayout()
-            row.setSpacing(9)
-            cap = QLabel(key)
+            cap, name = QLabel(key), QLabel(what)
             cap.setObjectName("keyCap")
-            name = QLabel(what)
             name.setObjectName("keyName")
-            name.setWordWrap(True)
-            row.addWidget(cap, 0, Qt.AlignVCenter)
-            row.addWidget(name, 1, Qt.AlignVCenter)
-            kl.addLayout(row, 1 + i // 2, i % 2)
+            column = 1 + 3 * (i % 2)
+            kl.addWidget(cap, 1 + i // 2, column, Qt.AlignLeft | Qt.AlignVCenter)
+            kl.addWidget(name, 1 + i // 2, column + 1, Qt.AlignLeft | Qt.AlignVCenter)
+            self.keys.append((cap, name))
+        kl.setColumnMinimumWidth(3, 22)
         kl.setColumnStretch(0, 1)
-        kl.setColumnStretch(1, 1)
+        kl.setColumnStretch(6, 1)
         self._keys = keys
         cl.addWidget(keys)
 
@@ -257,6 +261,8 @@ class WelcomeScreen(QScrollArea):
 
     def _apply(self, mode: dict) -> None:
         self._arrange(mode["columns"])
+        for column in range(4):
+            self._grid.setColumnMinimumWidth(column, 0)  # (_even_tiles)
         for tile in self.tiles:
             tile.set_compact(mode["compact"])
         self._keys.setHidden(not mode["keys"])
@@ -291,6 +297,18 @@ class WelcomeScreen(QScrollArea):
         tall = max(tall, card.totalMinimumSize().height())
         return least + across, tall + margins.top() + margins.bottom()
 
+    def _even_tiles(self) -> None:
+        """All tiles as wide as the widest needs."""
+        columns = self._columns
+        widest = max(tile.minimumSizeHint().width() for tile in self.tiles)
+        for column in range(columns):
+            self._grid.setColumnMinimumWidth(column, widest)
+        self._grid.invalidate()
+        self._card_layout.invalidate()
+        least = self._card_layout.totalMinimumSize().width()
+        self.card.wide = max(self.card.wide, least)
+        self.card.setMaximumWidth(max(self.card.maximumWidth(), least))
+
     def _fit(self) -> None:
         """Show the fullest arrangement that fits the page's room."""
         if self._fitting:
@@ -300,19 +318,42 @@ class WelcomeScreen(QScrollArea):
             self.card.ensurePolished()  # (the theme's fonts, before measuring)
             room = self.maximumViewportSize()
             over = []
-            for mode in self.MODES:
+            # with equal tiles; an area narrower than those need (the
+            # window's minimum does not count them: least_size) as they come
+            for even, mode in [(even, mode) for even in (True, False) for mode in self.MODES]:
                 self._apply(mode)
+                if even:
+                    self._even_tiles()
                 wide, tall = self._needs(room.width())
                 if wide <= room.width() and tall <= room.height():
                     break
-                over.append((max(0, wide - room.width()) + max(0, tall - room.height()), len(over)))
+                over.append((max(0, wide - room.width()) + max(0, tall - room.height()),
+                             len(over), even, mode))
             else:
                 # nothing fits (a host's area smaller than the window's
                 # minimum): the one that leaves the least of itself out of
                 # sight, rather than always the 2 x 2 (one column in a narrow
                 # area, one row in a low one); the rest scrolls
-                self._apply(self.MODES[min(over)[1]])
-            self.widget().updateGeometry()
+                _out, _nth, even, mode = min(over, key=lambda entry: entry[:2])
+                self._apply(mode)
+                if even:
+                    self._even_tiles()
+            # a page too low for the card scrolls: the bar takes its width at
+            # the right, so the same is left free at the left
+            tall = self._needs(room.width())[1]
+            if tall > room.height():
+                margins = self._outer.contentsMargins()
+                margins.setLeft(margins.left() + self.verticalScrollBar().sizeHint().width())
+                self._outer.setContentsMargins(margins)
+            # now, not on the next turn of the event loop: the widget kept the
+            # width of the arrangement before, and one frame showed the card
+            # off to one side
+            host = self.widget()
+            self.card.updateGeometry()  # (the layouts around it measure it again)
+            for layout in [host.layout()] + host.layout().findChildren(QLayout):
+                layout.invalidate()
+            host.layout().activate()
+            host.resize(self.viewport().size().expandedTo(host.minimumSizeHint()))
         finally:
             self._fitting = False
 
@@ -323,8 +364,8 @@ class WelcomeScreen(QScrollArea):
         self.card.ensurePolished()
         self._apply(self.MODES[self.LEAST])
         wide, tall = self._needs(0)
-        if current is not None and current is not self.MODES[self.LEAST]:
-            self._apply(current)
+        if current is not None:
+            self._fit()  # back to what suits the page (its tiles equal, its margins)
         return QSize(wide, tall)
 
     def resizeEvent(self, event):  # noqa: N802 (Qt's name)
