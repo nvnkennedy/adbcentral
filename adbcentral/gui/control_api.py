@@ -333,7 +333,8 @@ class ControlApi(QObject):
         self._thread = None
         self._tab_ids = {}  # tab widget -> its number in the API
         self._next_tab = 1
-        self._seen = {"devices": {}, "tabs": {}, "current": None, "pages": {}, "min_size": None}
+        self._seen = {"devices": {}, "tabs": {}, "current": None, "pages": {}, "min_size": None,
+                      "sidebar": None}
         self._busy_told = []
         self._busy_soon = QTimer(self)
         self._busy_soon.setSingleShot(True)
@@ -356,6 +357,9 @@ class ControlApi(QObject):
         closing = getattr(window, "closing", None)
         if closing is not None:
             closing.connect(self.say_closing)
+        tree = getattr(window, "sidebar_shown", None)
+        if tree is not None:  # (looked at after the event: how it ends counts)
+            tree.connect(lambda _shown: QTimer.singleShot(0, self, self._notice_sidebar))
         pause = self._host_pause()
         if pause is not None:
             pause.paused.connect(lambda answer: self._pause_changed("paused", answer))
@@ -510,6 +514,7 @@ class ControlApi(QObject):
             "parent": options.parent, "pages": sorted(PAGES), "ui_parts": list(embedding.HIDE_PARTS),
             "device_calls": sorted(DEVICE_CALLS), "dialogs": sorted(DIALOGS),
             "settings_schema": settings_api.SCHEMA_VERSION, "events": self.events.last,
+            "sidebar": bool(self.window.ui_parts().get("sidebar")),
             "busy": busy.current(), **self._pause_state(), "screens": [dict(r) for r, _s in self._screen_list()],
         }
 
@@ -1056,9 +1061,21 @@ class ControlApi(QObject):
         if seen.get("min_size") is not None and seen["min_size"] != minimum:
             self.events.publish("min_size", **minimum)
         seen["min_size"] = minimum
+        self._notice_sidebar()
         self._notice_screens()
         self._remember()
         self._notice_busy()
+
+    def _notice_sidebar(self) -> None:
+        """Publish whether the session tree shows, when that has changed (the
+        first look only notes it; GET /v1/info and /v1/ui have it)."""
+        if self._closing_told:
+            return
+        shown, before = bool(self.window.ui_parts().get("sidebar")), self._seen["sidebar"]
+        self._seen["sidebar"] = shown
+        if before is not None and before != shown:
+            self._remember()
+            self.events.publish("sidebar", shown=shown)
 
     # devices
     def _handler_for(self, serial: str):

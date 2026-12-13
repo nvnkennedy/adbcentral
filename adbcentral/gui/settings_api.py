@@ -45,9 +45,13 @@ NOT_SETTINGS = ("settings_version", "recent_network_hosts", "recent_remote_hosts
 # without saving anything (a preview the host undoes by sending the saved
 # values the same way).  Every other setting is read where it is used, so it
 # takes effect only once saved.
-PREVIEW = frozenset(("theme", "term_font_size", "layout", "sessions_layout", "tree_pinned",
+PREVIEW = frozenset(("theme", "term_font_size", "layout", "sessions_layout", "sessions_shown",
                      "mute_popups_with_log", "apps_view", "terminal_quick_row",
                      "terminal_quick_commands"))
+
+# Settings of earlier releases that mean nothing here: a host program that
+# still sends one is not refused for it.
+RETIRED = ("tree_pinned",)
 
 # Older values a setting still accepts, and what they stand for now.
 _ALIASES = {"duplicate_device_action": {"ask": "full"}}
@@ -157,9 +161,10 @@ def _sections() -> list:
                     "whole.",
                     choices=_choices(("auto", "Automatic (by window size)"),
                                      ("compact", "Never (tabs)"), ("pinned", "Always"))),
-             _field("tree_pinned", "Keep the session tree beside the pages", "bool",
-                    "While a device tab is open. Off: the tree folds away, and Sessions or Ctrl+B "
-                    "brings it back over the page.", default=False),
+             _field("sessions_shown", "Show the session tree beside the pages", "bool",
+                    "As the handle at the tree's edge and Ctrl+B leave it. Where the window is too "
+                    "narrow for both, the tree is out of the way, and the handle lays it over the "
+                    "page."),
              _field("theme", "Theme", "choice",
                     "ADB Central's colours. A host sets it to match its own (also POST /v1/ui "
                     "{\"theme\"}).", scope="host", choices=_theme_choices()),
@@ -623,6 +628,8 @@ def apply_settings(changes, persist: bool = True, live=None) -> dict:
     fields = _fields_by_key()
     checked = {}
     for key, value in changes.items():
+        if key in RETIRED:
+            continue
         field = fields.get(key) if isinstance(key, str) else None
         if field is None:
             errors[str(key)] = "is not a setting of ADB Central (GET /v1/settings/schema lists them)"

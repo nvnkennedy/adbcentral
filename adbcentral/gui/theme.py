@@ -1089,7 +1089,7 @@ def stylesheet(name: str = "dark") -> str:
         padding: 5px; }}
     QToolButton#iconButton:hover {{ background: {c["button_hover"]}; }}
     QToolButton#iconButton:checked {{ background: {c["sel"]}; }}
-    QWidget#sidebarPanel {{ background: {c["chrome"]}; border-right: 1px solid {c["border"]}; }}
+    QWidget#sidebarPanel {{ background: {c["chrome"]}; }}
     QWidget#sidebarPanel QListWidget {{ background: transparent; border: none; }}
     QLabel#sidebarTitle {{ color: {c["text"]}; font-size: 12pt; font-weight: 600; }}
     QLabel#countBadge {{ background: {c["button"]}; color: {c["dim"]}; border-radius: 8px;
@@ -1196,9 +1196,6 @@ def stylesheet(name: str = "dark") -> str:
         font-size: 10pt; }}
     QWidget#sidebarCardHeader {{ background: transparent; border: none;
         border-bottom: 1px solid {c["border"]}; }}
-    QWidget#sidebarHandle {{ background: {c["chrome"]}; border: none;
-        border-right: 1px solid {c["border"]}; }}
-    QWidget#sidebarHandle:hover {{ background: {c["chrome"]}; }}
     QWidget#deviceActions {{ background: transparent; }}
     /* As a corner widget the device actions paint their tab row's colour over
        the native tab-bar base line (see apply_to_app), which Fusion still
@@ -1214,10 +1211,10 @@ def stylesheet(name: str = "dark") -> str:
     QToolBar#ribbon QToolButton {{ padding: 3px 8px; }}
     /* ---- 1.0.0: the tab row, the session tree, the page bar ---- */
     QWidget#ribbon {{ background: transparent; }}
-    QToolButton#sessionsButton {{ background: transparent; border: 1px solid transparent;
-        border-radius: 6px; padding: 3px 6px; margin: 2px 2px 2px 4px; }}
-    QToolButton#sessionsButton:hover {{ background: {c["button_hover"]}; }}
-    QToolButton#sessionsButton:checked {{ background: {c["sel"]}; border-color: {c["accent_text"]}; }}
+    QPushButton#sessionsHandle {{ background: {c["button"]}; border-radius: 0; padding: 0;
+        border: 1px solid {c["border"]}; border-width: 0 1px; }}
+    QPushButton#sessionsHandle:hover {{ background: {c["sel"]}; border-color: {c["accent_text"]}; }}
+    QPushButton#sessionsHandle:focus {{ border: 2px solid {c["accent_text"]}; }}
     QToolButton#newButton {{ background: transparent; color: {c["text"]}; border: none;
         border-radius: 6px; padding: 3px 9px 3px 7px; font-weight: 600; }}
     QToolButton#newButton:hover {{ background: {c["button_hover"]}; }}
@@ -1225,14 +1222,8 @@ def stylesheet(name: str = "dark") -> str:
     QLineEdit#quickConnect {{ background: {c["input"]}; border: 1px solid {c["border"]};
         border-radius: 5px; padding: 2px 6px; font-size: 10.5pt; }}
     QLineEdit#quickConnect:focus {{ border: 1px solid {c["accent_text"]}; }}
-    QWidget#sidebarPanel, QWidget#sessionTree, QFrame#sessionPopup {{
-        background: {tree_background(name)}; }}
-    QWidget#sidebarPanel {{ border-right: 1px solid {c["border"]}; }}
-    QFrame#sessionPopup {{ border: none; border-right: 1px solid {c["border"]}; }}
-    QFrame#sessionPopup QListWidget {{ background: transparent; border: none; }}
-    QFrame#sessionPopup QListWidget::item {{ padding: 2px 4px; border-radius: 0; }}
-    QFrame#sessionPopup QListWidget::item:selected {{ background: {c["sel"]};
-        color: {c["sel_text"]}; border-left: 3px solid {c["accent_text"]}; }}
+    QWidget#sidebarPanel, QWidget#sessionTree {{ background: {tree_background(name)}; }}
+    QWidget#sidebarPanel {{ border: none; }}
     QWidget#sessionHeader {{ background: {c["chrome"]}; border-bottom: 1px solid {c["border"]}; }}
     QLabel#sessionTitle {{ color: {c["text"]}; font-weight: 700; font-size: 12pt; }}
     /* nothing saved yet: the framed prompt for the first session */

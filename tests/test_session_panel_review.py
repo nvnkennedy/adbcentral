@@ -10,7 +10,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt  # noqa: E402
 from PySide6.QtGui import QContextMenuEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
+from PySide6.QtWidgets import QWidget  # noqa: E402
 
 from adbcentral.devices import Device  # noqa: E402
 from adbcentral.gui import icons, main_window as mw  # noqa: E402
@@ -123,11 +123,8 @@ class _Presses(QObject):
         return False
 
 
-@pytest.mark.parametrize("docked", [False, True])
-def test_the_second_press_of_a_double_click_reaches_nothing(sessions_json, window, qapp,  # noqa: F811
-                                                            docked):
+def test_the_second_press_of_a_double_click_reaches_nothing(sessions_json, window, qapp):  # noqa: F811
     window.store.load()
-    window._pinned["tree_pinned"] = docked
     _fill(window, dict(HU, pinned=True))
     _settle(qapp)
     rows, handle = window.pinned_list, window.windowHandle()
@@ -146,12 +143,6 @@ def test_the_second_press_of_a_double_click_reaches_nothing(sessions_json, windo
         other = page.mapTo(window, QPoint(page.width() - 60, page.height() - 60))
         QTest.mouseClick(handle, Qt.LeftButton, Qt.NoModifier, other)
         assert {QEvent.MouseButtonPress, QEvent.MouseButtonRelease} <= set(presses.seen)
-        # and one at the same place, when the double-click is over
-        if not docked:
-            QTest.qWait(QApplication.doubleClickInterval() + 50)
-            presses.seen.clear()
-            QTest.mouseClick(handle, Qt.LeftButton, Qt.NoModifier, at)
-            assert {QEvent.MouseButtonPress, QEvent.MouseButtonRelease} <= set(presses.seen)
     finally:
         qapp.removeEventFilter(presses)
 

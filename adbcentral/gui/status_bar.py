@@ -5,7 +5,9 @@ nothing yet) or the latest message, with an icon and a label in the colour
 of its kind: green for done, amber for warnings, red for errors, blue for
 information. On the right, chips for the ADB server, the devices and the
 version, each with a dot in the colour of its state (a busy state pulses);
-a click opens what belongs to it. Every colour comes from the theme at paint
+a click opens what belongs to it. In a narrow window the message gives way
+first (it ends in "…", its tooltip has all of it), then the chips say it
+shorter. Every colour comes from the theme at paint
 time, so a theme switch needs nothing rebuilt.
 """
 
@@ -13,7 +15,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QStatusBar, QWidget
 
@@ -53,7 +55,8 @@ def _bar_font(widget: QWidget, bold: bool = False) -> QFont:
 
 class StatusChip(QWidget):
     """A pill on the status bar: a dot in the colour of the state and a short
-    text. A busy state (``busy=True``) makes the dot pulse."""
+    text. A busy state (``busy=True``) makes the dot pulse. In a bar with
+    little room it shows its *short* text, the whole one in its tooltip."""
 
     clicked = Signal()
     HEIGHT = 22   # the pill is 18 high, with room around it (7.0.0: a slimmer bar)
@@ -62,6 +65,7 @@ class StatusChip(QWidget):
     def __init__(self, text: str = "", tone: str = "idle", parent=None):
         super().__init__(parent)
         self._text, self._tone, self._busy = text, tone, False
+        self._short, self._tip, self._shortened = "", "", False
         self._hover = self._clickable = False
         self._glow = 1.0
         self._pulse = QVariantAnimation(self)
@@ -71,16 +75,18 @@ class StatusChip(QWidget):
         self._pulse.setDuration(1100)
         self._pulse.setLoopCount(-1)
         self._pulse.valueChanged.connect(self._on_pulse)
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.setAttribute(Qt.WA_Hover)
 
     # ---- state ----------------------------------------------------------------
     def set_state(self, text: str, tone: str, *, tooltip: Optional[str] = None,
-                  busy: bool = False) -> None:
-        changed = text != self._text
-        self._text, self._tone = text, tone
+                  busy: bool = False, short: str = "") -> None:
+        changed = (text, short) != (self._text, self._short)
+        self._text, self._tone, self._short = text, tone, short
         if tooltip is not None:
-            self.setToolTip(tooltip)
+            self._tip = tooltip
+        self.setAccessibleName(text)
+        self._sync_tip()
         if busy != self._busy:
             self._busy = busy
             if busy:
@@ -94,6 +100,25 @@ class StatusChip(QWidget):
 
     def text(self) -> str:
         return self._text
+
+    def shown_text(self) -> str:
+        """What is painted: the text, or the short one, cut with "…" where
+        even that has no room."""
+        text = self._short if self._shortened and self._short else self._text
+        return QFontMetrics(_bar_font(self, bold=True)).elidedText(
+            text, Qt.ElideRight, max(0, self.width() - self._AROUND_TEXT))
+
+    def set_shortened(self, on: bool) -> None:
+        if on != self._shortened:
+            self._shortened = on
+            self.updateGeometry()
+            self._sync_tip()
+            self.update()
+
+    def _sync_tip(self) -> None:
+        whole = self.shown_text() == self._text
+        self.setToolTip("\n".join(part for part in ("" if whole else self._text, self._tip)
+                                  if part))
 
     def tone(self) -> str:
         return self._tone
@@ -110,12 +135,28 @@ class StatusChip(QWidget):
         self.update()
 
     # ---- geometry and painting -------------------------------------------------
+    _AROUND_TEXT = 33 + 2 * MARGIN  # the dot and the room around both
+
+    def width_of(self, text: str) -> int:
+        return (QFontMetrics(_bar_font(self, bold=True)).horizontalAdvance(text)
+                + self._AROUND_TEXT)
+
+    def full_width(self) -> int:
+        return self.width_of(self._text)
+
+    def short_width(self) -> int:
+        return min(self.full_width(), self.width_of(self._short or self._text))
+
     def sizeHint(self) -> QSize:
-        fm = QFontMetrics(_bar_font(self, bold=True))
-        return QSize(fm.horizontalAdvance(self._text) + 33 + 2 * self.MARGIN, self.HEIGHT)
+        return QSize(self.short_width() if self._shortened else self.full_width(), self.HEIGHT)
 
     def minimumSizeHint(self) -> QSize:
-        return self.sizeHint()
+        # (the bar never asks the window, or a host program, for more)
+        return QSize(self.width_of("…"), self.HEIGHT)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_tip()
 
     def paintEvent(self, _event) -> None:
         c = theme.palette()
@@ -143,8 +184,8 @@ class StatusChip(QWidget):
         p.drawEllipse(QRectF(rect.left() + 9, rect.center().y() - 4, 8, 8))
         p.setPen(text)
         p.setFont(_bar_font(self, bold=True))
-        p.drawText(QRectF(rect.left() + 22.5, 0, rect.width() - 28, self.height()),
-                   Qt.AlignVCenter | Qt.AlignLeft, self._text)
+        p.drawText(QRectF(rect.left() + 22.5, 0, rect.width() - 22.5, self.height()),
+                   Qt.AlignVCenter | Qt.AlignLeft | Qt.TextSingleLine, self.shown_text())
 
     def enterEvent(self, event) -> None:
         self._hover = self._clickable
@@ -178,7 +219,8 @@ class StatusMessage(QWidget):
         self._text, self._tone = text, tone
         self._glyph = glyph or _DEFAULT_GLYPHS.get(tone, "info")
         self._label = _LABELS.get(tone, "") if label is None else label
-        self.setToolTip(text if len(text) > 60 else "")
+        self.setAccessibleName(f"{self._label} {text}".strip())
+        self._sync_tip()
         self.update()
 
     def text(self) -> str:
@@ -190,11 +232,37 @@ class StatusMessage(QWidget):
     def label(self) -> str:
         return self._label
 
+    LEAST = 150  # shown before the chips say it shorter: the icon and a few words
+
     def sizeHint(self) -> QSize:
-        return QSize(200, StatusChip.HEIGHT)
+        # (it takes all the room the chips leave)
+        return self.minimumSizeHint()
 
     def minimumSizeHint(self) -> QSize:
         return QSize(40, StatusChip.HEIGHT)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_tip()
+
+    _TEXT_AT, _GAP = 32, 8  # after the icon; after the label
+
+    def shown(self) -> tuple:
+        """The label and the text as painted, each cut with "…" at the room
+        there is."""
+        bold, plain = QFontMetrics(_bar_font(self, bold=True)), QFontMetrics(_bar_font(self))
+        # (a message of several lines: its lines one after the other)
+        label, text = self._label, " ".join(self._text.split())
+        room = max(0, self.width() - self._TEXT_AT - 6)
+        left = room - (bold.horizontalAdvance(label) + self._GAP if label else 0)
+        if label and text and left < plain.horizontalAdvance("…"):
+            return bold.elidedText(label + "…", Qt.ElideRight, room), ""
+        return label, plain.elidedText(text, Qt.ElideRight, left)
+
+    def _sync_tip(self) -> None:
+        whole = self.shown() == (self._label, self._text)
+        self.setToolTip("" if whole else f"{self._label}: {self._text}" if self._label
+                        else self._text)
 
     def paintEvent(self, _event) -> None:
         if not self._text:
@@ -203,32 +271,30 @@ class StatusMessage(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         h = self.height()
+        label, text = self.shown()
         if self._tone in ("error", "warn") and self._label:
             # a problem gets a tinted banner as long as its text
             fm_bold = QFontMetrics(_bar_font(self, bold=True))
             fm = QFontMetrics(_bar_font(self))
-            want = 30 + fm_bold.horizontalAdvance(self._label) + 8 + fm.horizontalAdvance(self._text) + 12
-            banner = QRectF(1.5, 3.5, min(want, self.width() - 3), h - 7)
+            want = 30 + fm_bold.horizontalAdvance(label) + 8 + fm.horizontalAdvance(text) + 12
+            banner = QRectF(1.5, 1.5, min(want, self.width() - 3), h - 3)
             tone = tone_color(self._tone)
             base = QColor(c["chrome"])
             p.setPen(QPen(_blend(base, tone, 0.45), 1))
             p.setBrush(_blend(base, tone, 0.15))
             p.drawRoundedRect(banner, 6, 6)
         icon(self._glyph, _ICON_TONES.get(self._tone, "dim")).paint(p, 8, (h - 16) // 2, 16, 16)
-        x = 32
-        if self._label:
+        x = self._TEXT_AT
+        line = Qt.AlignVCenter | Qt.AlignLeft | Qt.TextSingleLine
+        if label:
             p.setFont(_bar_font(self, bold=True))
             p.setPen(tone_color(self._tone))
-            fm = QFontMetrics(p.font())
-            p.drawText(QRectF(x, 0, fm.horizontalAdvance(self._label) + 2, h),
-                       Qt.AlignVCenter | Qt.AlignLeft, self._label)
-            x += fm.horizontalAdvance(self._label) + 8
+            wide = QFontMetrics(p.font()).horizontalAdvance(label)
+            p.drawText(QRectF(x, 0, wide + 2, h), line, label)
+            x += wide + self._GAP
         p.setFont(_bar_font(self))
         p.setPen(QColor(c["text"]))
-        fm = QFontMetrics(p.font())
-        room = max(0, self.width() - x - 6)
-        p.drawText(QRectF(x, 0, room, h), Qt.AlignVCenter | Qt.AlignLeft,
-                   fm.elidedText(self._text, Qt.ElideRight, room))
+        p.drawText(QRectF(x, 0, max(0, self.width() - x), h), line, text)
 
 
 class StatusBar(QStatusBar):
@@ -245,11 +311,43 @@ class StatusBar(QStatusBar):
         self.setSizeGripEnabled(False)
         self.message = StatusMessage(self)
         self.addWidget(self.message, 1)
+        self._chips = []  # in the order they get shorter
         self._summary = ("", "idle", None, "")
         self._current = ""
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._restore)
+
+    def add_chips(self, *chips, shorten) -> None:
+        """Put *chips* at the right; *shorten*: the same ones, the first to
+        get shorter first."""
+        for chip in chips:
+            self.addPermanentWidget(chip)
+        self._chips = list(shorten)
+        self._fit()
+
+    def _fit(self) -> None:
+        """Give the message the room that is left, and when that is too
+        little, shorter chips, one after the other."""
+        layout = self.layout()
+        if layout is None or not self._chips:
+            return
+        margins = layout.contentsMargins()
+        around = (margins.left() + margins.right() + 4
+                  + len(self._chips) * (max(0, layout.spacing()) + 4))
+        widths = {chip: chip.full_width() for chip in self._chips if not chip.isHidden()}
+        for chip in self._chips:
+            tight = self.width() < around + self.message.LEAST + sum(widths.values())
+            chip.set_shortened(tight)
+            if tight and chip in widths:
+                widths[chip] = chip.short_width()
+        layout.activate()  # at once: no frame with a chip cut
+
+    def event(self, event):
+        done = super().event(event)
+        if event.type() in (QEvent.Resize, QEvent.LayoutRequest) and getattr(self, "_chips", None):
+            self._fit()
+        return done
 
     def set_summary(self, text: str, tone: str = "idle", glyph: Optional[str] = None,
                     label: str = "") -> None:

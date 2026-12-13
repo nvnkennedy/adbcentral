@@ -44,7 +44,7 @@ def _settle(win):
 def _page(win) -> QRect:
     """The page in the window's pixels, from the parts around it."""
     row = win.tabs.tabBar()
-    left = win.centralWidget().mapTo(win, QPoint(0, 0)).x()
+    left = win.tabs.mapTo(win, QPoint(0, 0)).x()  # (after the tree and its handle)
     top = row.mapTo(win, QPoint(0, row.height())).y()
     bar = win.statusBar()
     bottom = win.height() if bar.isHidden() else bar.geometry().top()
@@ -120,14 +120,17 @@ def test_the_card_is_in_the_middle_at_every_size(start_window, layout, saved):  
     for menubar in (False, True):
         win.set_ui_parts(menubar=menubar)
         for panel in (True, False):
+            win.resize(1366, 768)  # (with room for both the choice is the user's)
+            _settle(win)
             win._toggle_devices(panel)
             for size in SIZES:
                 win.resize(*size)
                 _settle(win)
                 what = f"{size} {layout} menu bar {menubar} panel {panel}"
                 _check(win, what)
-                if panel:  # (beside the panel, not under it)
-                    assert _page(win).left() > win._sidebar_dock.geometry().right(), what
+                assert not win._drawer.is_over(), what
+                if win._sessions_open():  # (beside the panel, not under it)
+                    assert panel and _page(win).left() > win._sidebar_dock.geometry().right(), what
                 # (a window kept at its minimum, wider than asked for, has no
                 # room for it: Qt's offscreen fonts are wider than Windows' ones)
                 assert _tiles_are_equal(win) or win.width() > size[0], (
@@ -176,11 +179,11 @@ def test_it_is_there_after_the_last_device_tab_closes(start_window, monkeypatch)
         _check(win, f"{size} after the tab")
 
 
-def test_in_a_hosts_area_with_the_panel_floating(start_window):  # noqa: F811
-    """Narrower than the window with its panel docked: the panel folds, and
-    Sessions opens it over the page, whose middle stays where it is."""
+def test_in_a_hosts_area_with_the_panel_over_it(start_window):  # noqa: F811
+    """No room for the panel beside the page: its handle lays it over the
+    page, whose middle stays where it is."""
     win = start_window
-    for area in (QSize(1049, 562), QSize(704, 379), QSize(win.minimumSize().width() - 100, 420),
+    for area in (QSize(1049, 562), QSize(704, 379), QSize(win.minimumSize().width(), 420),
                  QSize(1366, 768)):
         for _ in range(3):  # (as the embedder does)
             win.fit_host_area(area)
@@ -190,10 +193,9 @@ def test_in_a_hosts_area_with_the_panel_floating(start_window):  # noqa: F811
         if win._sidebar_dock.isHidden():
             win._toggle_devices(True)
             _settle(win)
-            assert not win._sessions_popup.isHidden()
+            assert win._drawer.is_over()
             _check(win, f"host area {area}, the panel over it")
             win._toggle_devices(False)
-            win._sidebar_auto_hidden = True
 
 
 def test_a_page_too_small_for_it_keeps_equal_margins(qapp):

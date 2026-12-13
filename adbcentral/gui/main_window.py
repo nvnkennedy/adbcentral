@@ -39,6 +39,7 @@ from .sessions import (
 from .session_cards import (
     PINNED, SEARCH, STATE, SecondPress, SessionCards, WrappingButton, state_words)
 from .session_dialog import SessionDialog
+from .session_drawer import SessionDrawer
 from .settings_dialog import SettingsDialog
 from .status_bar import StatusBar, StatusChip
 from . import settings as settings_mod
@@ -1024,6 +1025,7 @@ class MainWindow(QMainWindow):
     # This PC's devices whenever their list changes (the sidebar's list): the
     # Connect dialog follows it while it is open.
     devices_changed = Signal(list)
+    sidebar_shown = Signal(bool)  # the session tree shows, or does not
     # The window is closing, and why: "quit", "host_closed" (the window it
     # lives in has gone) or "update" (it starts again after a self-update).
     # Said first of all, before anything is torn down.
@@ -1256,6 +1258,10 @@ class MainWindow(QMainWindow):
         self._theme_toggle_action = m_view.addAction(ico("🌗"), "Toggle dark / light theme",
                                                      self.toggle_theme)
         m_view.addAction(ico("📋"), "Toggle log panel", self.toggle_log)
+        tree = menu_key(m_view.addAction("Sessions", lambda: self._toggle_devices()), "Ctrl+B")
+        tree.setCheckable(True)
+        self._sessions_action = tree
+        m_view.aboutToShow.connect(self._sync_sessions_action)
         m_view.addSeparator()
         self._layout_menu = m_view.addMenu(icons.icon("sliders", "blue"), "Layout")
         self._layout_menu.setToolTipsVisible(True)
@@ -1412,13 +1418,10 @@ class MainWindow(QMainWindow):
     # (device actions live in each device tab)
     def _build_ribbon(self):
         """The commands of the tab row (1.0.0; before it, a toolbar on a row
-        of its own): Sessions at the row's left end, New ▾ right after the
-        device tabs, Quick connect and the work area at its right end.  Their
+        of its own): New ▾ right after the device tabs, Quick connect and the
+        work area at the row's right end.  Their
         part name stays ``ribbon`` (also ``toolbar``) for ``--hide`` and
         ``set_ui``; everything the toolbar had is in the menus too."""
-        self._sessions_btn = _SessionsButton()
-        self._sessions_btn.clicked.connect(lambda: self._toggle_devices())
-
         new = QToolButton()
         new.setObjectName("newButton")
         new.setText("New ▾")
@@ -1455,6 +1458,7 @@ class MainWindow(QMainWindow):
         self.quick.addAction(icons.icon("search", "dim"), QLineEdit.LeadingPosition)
         self.quick.textChanged.connect(self._filter_sessions)
         self.quick.textEdited.connect(self._show_tree_for_search)
+        self.quick.textChanged.connect(lambda text: text or self._drawer.search(False))
         self.quick.returnPressed.connect(self._quick_enter)
 
         work = QToolButton()
@@ -1543,21 +1547,22 @@ class MainWindow(QMainWindow):
                 self._log(f"[WARNING] could not save the layout: {exc}")
 
     def _fit_sessions_width(self, window_width: int) -> None:
-        """The session panel's width, docked or floating: wider in a window
-        with room to spare, so names and addresses stay on one line."""
+        """The session tree's width: wider in a window with room to spare, so
+        names and addresses stay on one line."""
         width = _SESSIONS_COMPACT_WIDTH if self.layout_mode() == "compact" else _SESSIONS_WIDTH
         if window_width >= _SESSIONS_ROOMY_FROM:
             width += _SESSIONS_ROOMY_EXTRA
-        dock = getattr(self, "_sidebar_dock", None)
-        for panel in (dock.widget() if dock is not None else None,
-                      getattr(self, "_sessions_popup", None)):
-            if panel is not None and (panel.minimumWidth(), panel.maximumWidth()) != (width, width):
-                panel.setFixedWidth(width)
+        panel = self._sidebar_dock
+        if (panel.minimumWidth(), panel.maximumWidth()) != (width, width):
+            panel.setFixedWidth(width)
+            self._drawer.place()
 
     def showEvent(self, event):  # noqa: N802 (Qt's name)
         super().showEvent(event)
         if not getattr(self, "_device_pages_queued", False):
             self._device_pages_queued = True
+            if not self._sessions_open() and self.focusWidget() is None:
+                self._leave_tree()  # (Qt starts at the first control, the tree's handle)
             # a moment after the window first paints (see _device_tab_class)
             QTimer.singleShot(250, self._load_device_pages)
             handle = self.windowHandle()
@@ -1579,8 +1584,6 @@ class MainWindow(QMainWindow):
         self._fit_sessions_width(event.size().width())
         super().resizeEvent(event)
         self.side_by_side.look_again()
-        if getattr(self, "_sessions_popup", None) is not None:
-            QTimer.singleShot(0, self._place_sessions_popup)
 
     def _fill_split_menu(self, menu) -> None:
         """The toolbar's Split menu, for the device tab on screen (its own
@@ -1609,14 +1612,13 @@ class MainWindow(QMainWindow):
     # ---- the session tree (the sidebar; "sidebar" stays its part name) ----
     def _build_sidebar(self):
         """The session tree: Pinned, Other saved (in folders), Connected and
-        Recent, each a branch that opens and closes.  With no device
-        tab open it stands beside the start page; once one is open it folds
-        away, unless pinned, and Sessions (the tab row's left end, Ctrl+B)
-        brings it back floating over the page.  Pinned, it stays beside the
-        pages."""
+        Recent, each a branch that opens and closes.  It stands beside the
+        pages as the user left it; its handle and Ctrl+B hide or show it (see
+        session_drawer)."""
         from PySide6.QtGui import QShortcut
 
-        QShortcut(QKeySequence("Ctrl+B"), self, activated=lambda: self._toggle_devices())
+        for keys in ("Ctrl+B", "Ctrl+Shift+B"):
+            QShortcut(QKeySequence(keys), self, activated=lambda: self._toggle_devices())
 
         view = QWidget()
         view.setObjectName("sessionsView")
@@ -1632,26 +1634,8 @@ class MainWindow(QMainWindow):
         head.setSpacing(2)
         title = QLabel("Sessions")
         title.setObjectName("sessionTitle")
-        pin = QToolButton()
-        pin.setObjectName("iconButton")
-        pin.setCheckable(True)
-        pin.setIcon(icons.icon("sidebar", "accent"))  # (a pin is a pinned session)
-        pin.setIconSize(QSize(14, 14))
-        pin.setChecked(bool(settings_mod.get("tree_pinned", False)))
-        pin.setToolTip("Keep the tree beside the pages while a device is open (off: it folds "
-                       "away, and Sessions or Ctrl+B brings it back over the page)")
-        pin.toggled.connect(self._set_tree_pinned)
-        self._tree_pin = pin
-        close = QToolButton()
-        close.setObjectName("iconButton")
-        close.setIcon(icons.icon("chevrons-left", "accent", width=2.4))
-        close.setIconSize(QSize(14, 14))
-        close.setToolTip("Hide the tree (Ctrl+B)")
-        close.clicked.connect(lambda: self._toggle_devices(False))
         head.addWidget(title)
         head.addStretch(1)
-        head.addWidget(pin)
-        head.addWidget(close)
         view_col.addWidget(header)
         self._session_header = header
 
@@ -1670,7 +1654,6 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(tree)
         lay.setContentsMargins(8, 4, 8, 8)
         lay.setSpacing(1)
-        self._sessions_view = view
         self._tree_scroll = tree_scroll
 
         def branch(title, badge=None):
@@ -1779,12 +1762,6 @@ class MainWindow(QMainWindow):
         lay.addStretch(1)
         self._closed_folders = set()
 
-        dock = QDockWidget("Sessions", self)
-        dock.setObjectName("sidebarDock")
-        dock.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
-        # A fixed navigation panel, not a floatable/closable tool window.
-        dock.setFeatures(QDockWidget.NoDockWidgetFeatures)
-        dock.setTitleBarWidget(QWidget())
         panel = QWidget()
         panel.setObjectName("sidebarPanel")
         panel.setFixedWidth(_SESSIONS_WIDTH)
@@ -1792,10 +1769,7 @@ class MainWindow(QMainWindow):
         panel_col.setContentsMargins(0, 0, 0, 0)
         panel_col.setSpacing(0)
         panel_col.addWidget(view)
-        dock.setWidget(panel)
-        self.addDockWidget(Qt.LeftDockWidgetArea, dock)
-        self._sidebar_dock = dock
-        self._sessions_popup = None  # made with the page area (_build_center)
+        self._sidebar_dock = panel  # (6.x name; _build_center puts it beside the pages)
         self.refresh_recent()
 
     def _show_saved_rows(self, *_open) -> None:
@@ -1812,27 +1786,20 @@ class MainWindow(QMainWindow):
         self.session_list.setVisible(self._saved_branch.is_open())
         self._fit_live_list()  # (a closed branch shows no connected device)
 
-    def _set_tree_pinned(self, pinned: bool) -> None:
-        try:
-            settings_mod.update({"tree_pinned": bool(pinned)})
-        except (OSError, ValueError) as exc:
-            self._log(f"[WARNING] could not save the tree's pin: {exc}")
-        if self._sessions_open():
-            self._set_sidebar_visible(True)  # docked when pinned, floating when not
-
     # The server's state while a first launch downloads adb (see __init__).
     _ADB_AWAITS_DOWNLOAD = "waiting for the download of adb"
-    # What the ADB chip says, its colour, and whether it pulses, per server state.
+    # What the ADB chip says, its colour, whether it pulses, and what it says
+    # where the bar is short of room, per server state.
     _ADB_STATES = {
-        "ready": ("ADB ready", "ok", False),
-        _ADB_AWAITS_DOWNLOAD: ("Downloading ADB…", "warn", True),
-        "starting…": ("ADB starting…", "warn", True),
-        "restarting…": ("ADB restarting…", "warn", True),
-        "pausing…": ("ADB Central pausing…", "warn", True),
-        "paused": ("ADB Central paused", "warn", False),
-        "scan issue": ("ADB scan issue", "warn", False),
-        "unavailable": ("ADB unavailable", "error", False),
-        "restart failed": ("ADB restart failed", "error", False),
+        "ready": ("ADB ready", "ok", False, "ADB"),
+        _ADB_AWAITS_DOWNLOAD: ("Downloading ADB…", "warn", True, "ADB…"),
+        "starting…": ("ADB starting…", "warn", True, "ADB…"),
+        "restarting…": ("ADB restarting…", "warn", True, "ADB…"),
+        "pausing…": ("ADB Central pausing…", "warn", True, "Pausing…"),
+        "paused": ("ADB Central paused", "warn", False, "Paused"),
+        "scan issue": ("ADB scan issue", "warn", False, "Scan issue"),
+        "unavailable": ("ADB unavailable", "error", False, "No ADB"),
+        "restart failed": ("ADB restart failed", "error", False, "ADB failed"),
     }
 
     def _build_status_indicators(self):
@@ -1851,8 +1818,8 @@ class MainWindow(QMainWindow):
         self._status_devices.clicked.connect(lambda: self._toggle_devices(True))
         self._status_version.set_clickable()
         self._status_version.clicked.connect(self.upgrade_tools_gui)
-        for chip in (self._status_adb, self._status_devices, self._status_version):
-            bar.addPermanentWidget(chip)
+        bar.add_chips(self._status_adb, self._status_devices, self._status_version,
+                      shorten=(self._status_version, self._status_adb, self._status_devices))
         self._set_adb_indicator(self._adb_state)
         self._set_device_indicator([])
         self._set_version_indicator(None)
@@ -1861,9 +1828,10 @@ class MainWindow(QMainWindow):
         self._adb_state = state
         if not hasattr(self, "_status_adb"):
             return
-        text, tone, working = self._ADB_STATES.get(state, (f"ADB {state}", "info", False))
+        text, tone, working, short = self._ADB_STATES.get(
+            state, (f"ADB {state}", "info", False, "ADB"))
         self._status_adb.set_state(
-            text, tone, busy=working,
+            text, tone, busy=working, short=short,
             tooltip=f"ADB server: {state}. Click for the server's options.")
 
     def _set_device_indicator(self, devices):
@@ -1875,15 +1843,17 @@ class MainWindow(QMainWindow):
         waiting = [f"{getattr(d, 'serial', '?')}: {getattr(d, 'state', '?')}"
                    for d in devices if not getattr(d, "is_online", False)]
         if not total:
-            text, tone = "No devices", "idle"
+            text, tone, short = "No devices", "idle", "None"
         elif online == total:
             text, tone = f"{online} device{'' if online == 1 else 's'} online", "ok"
+            short = f"{online} online"
         else:
-            text, tone = f"{online} of {total} online", "warn"
-        tip = "Click to show the device list."
+            text, tone, short = f"{online} of {total} online", "warn", f"{online} of {total}"
+        # (nothing to click for where a host program leaves the tree out)
+        tip = "" if self._tree_left_out else "Click to show the device list."
         if waiting:
-            tip = "Not ready:\n" + "\n".join(waiting) + "\n\n" + tip
-        self._status_devices.set_state(text, tone, tooltip=tip)
+            tip = "Not ready:\n" + "\n".join(waiting) + ("\n\n" + tip if tip else "")
+        self._status_devices.set_state(text, tone, tooltip=tip, short=short)
 
     def _set_version_indicator(self, latest, blocker=""):
         """The version chip; *latest* is a newer ADB Central when one was found,
@@ -1894,11 +1864,12 @@ class MainWindow(QMainWindow):
         if latest:
             click = "Click for how to get it." if blocker else "Click to update."
             self._status_version.set_state(
-                f"v{version} · {latest} available", "accent",
+                f"v{version} · {latest} available", "accent", short=f"Get {latest}",
                 tooltip=f"ADB Central {latest} is available. {click}")
         else:
             self._status_version.set_state(
-                f"ADB Central v{version}", "idle", tooltip="Click to check for updates.")
+                f"ADB Central v{version}", "idle", short=f"v{version}",
+                tooltip="Click to check for updates.")
 
     def _show_adb_menu(self):
         """The ADB server menu (the ribbon's), opened above the ADB chip."""
@@ -1910,8 +1881,8 @@ class MainWindow(QMainWindow):
 
     def _build_center(self):
         # The open device tab carries a stripe along its top in its device's
-        # colour.  Its row keeps its height with no tab open, so Sessions, New
-        # and Quick connect stay on the start page too.
+        # colour.  Its row keeps its height with no tab open, so New and
+        # Quick connect stay on the start page too.
         self.tabs = AnimatedTabWidget(transition_ms=0, indicator_edge="top", tab_bar=_RowTabBar())
         self.tabs.setObjectName("mainTabs")
         # Paint the stylesheet background (the tab-bar colour) behind the whole
@@ -1933,7 +1904,6 @@ class MainWindow(QMainWindow):
         tb.setContextMenuPolicy(Qt.CustomContextMenu)
         tb.customContextMenuRequested.connect(self._tab_context_menu)
         tb.tabMoved.connect(lambda *_: self.side_by_side.keep_left())
-        self.tabs.setCornerWidget(self._sessions_btn, Qt.TopLeftCorner)
         self.tabs.setCornerWidget(self._ribbon, Qt.TopRightCorner)
         self._ribbon.attach(self.tabs)
         QShortcut(QKeySequence(Qt.Key_F11), self, activated=lambda: self.toggle_work_area())
@@ -1943,20 +1913,16 @@ class MainWindow(QMainWindow):
         self.welcome = WelcomeScreen(self)
         self.welcome.setParent(self.tabs)
         self.tabs.installEventFilter(self)
-        central = QWidget()
-        central.setObjectName("centralArea")
-        central_row = QHBoxLayout(central)
-        central_row.setContentsMargins(0, 0, 0, 0)
-        central_row.setSpacing(0)
-        central_row.addWidget(self.tabs, 1)
+        self._drawer = SessionDrawer(self._sidebar_dock, self.tabs,
+                                     settings_mod.get("sessions_shown", True) is not False)
+        self._drawer.shown_changed.connect(self._on_tree_shown)
+        self._drawer.chosen.connect(self._remember_tree)
+        self._drawer.left.connect(self._leave_tree)
+        self._sidebar_handle = self._drawer.handle
+        self._tree_left_out = False  # by a host program (set_ui_parts)
+        self._sidebar_handle.clicked.connect(lambda: self._toggle_devices())
         self._center = self.tabs
-        self.setCentralWidget(central)
-        # the session tree, floating over the page while not pinned
-        popup = _SessionsPopup(self, central)
-        popup.setFixedWidth(_SESSIONS_WIDTH)
-        popup.hide()
-        self._sessions_popup = popup
-        self._sidebar_handle = self._sessions_btn  # (6.x/7.x name: what brings the tree back)
+        self.setCentralWidget(self._drawer)
         self._update_center()
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt's name)
@@ -2669,8 +2635,6 @@ class MainWindow(QMainWindow):
             it.setFlags(Qt.NoItemFlags)
             it.setData(INDENT, _TREE_INDENT)
             self.live_list.addItem(it)
-            if getattr(self, "_sidebar_handle", None) is not None:
-                self._sidebar_handle.set_devices([])
             if self._seen_serials:
                 self._log("[INFO] All devices disconnected")
                 self._seen_serials = set()
@@ -2687,7 +2651,6 @@ class MainWindow(QMainWindow):
                     )
             self._seen_serials = current_serials
 
-        kinds = _known_kinds()
         for d in devices:
             # The name, and under it the serial and state; the serial in
             # UserRole is the exact session connection.  The dot and the pin
@@ -2704,11 +2667,6 @@ class MainWindow(QMainWindow):
             it.setToolTip(f"{name}\n{d.serial}\nState: {d.state}\nDouble-click to open it")
             self.live_list.addItem(it)
         self._refresh_session_states()
-        handle = getattr(self, "_sidebar_handle", None)
-        if handle is not None:
-            handle.set_devices([(d.serial, d.label or d.model or d.serial,
-                                 kinds.get(d.serial) or _serial_kind(d.serial),
-                                 "ok" if d.is_online else "warn") for d in devices])
         self._update_status()
 
     def _open_live(self, item):
@@ -3351,7 +3309,6 @@ class MainWindow(QMainWindow):
             # A pinned session is a way to its tab, whatever Settings says of
             # opening a device again (its context menu opens another session).
             self.show_page(self.all_pages()[index])
-            self._fold_tree_for_tab()
             return
         self._open_session(s, name)
 
@@ -3510,7 +3467,6 @@ class MainWindow(QMainWindow):
         maximized = getattr(w, "screen_maximized", None)
         if maximized is not None:  # (over: what it held back is judged)
             maximized.connect(lambda _on: self.side_by_side.look_again())
-        w.screen_active.connect(self._on_screen_active)
         # More -> New terminal session / right-click the Terminal tab
         # (a stand-in tab may not have the signal)
         request = getattr(w, "terminal_session_requested", None)
@@ -3545,14 +3501,9 @@ class MainWindow(QMainWindow):
         side = getattr(self, "side_by_side", None)  # (a stand-in window has none)
         if side is not None:
             side.opened(w)  # (one that was side by side goes back there)
-        for hook in ("_remember_recent", "_fold_tree_for_tab"):
-            method = getattr(self, hook, None)
-            if method is None:
-                continue
-            if hook == "_remember_recent":
-                method(session, name, terminal_only)
-            else:
-                method()
+        remember = getattr(self, "_remember_recent", None)
+        if remember is not None:
+            remember(session, name, terminal_only)
         self._log(
             f"Opening terminal session for '{name}'…"
             if terminal_only
@@ -3663,7 +3614,6 @@ class MainWindow(QMainWindow):
     # ---- parts of the window a host program may leave out ----
     def ui_parts(self) -> dict:
         """Which parts of the window show (see :meth:`set_ui_parts`)."""
-        dock = getattr(self, "_sidebar_dock", None)
         log = getattr(self, "_log_dock", None)
         parts = {
             "menubar": not self.menuBar().isHidden(),
@@ -3681,7 +3631,7 @@ class MainWindow(QMainWindow):
     def set_ui_parts(self, **shown) -> dict:
         """Show or hide parts of the window: ``menubar``, ``ribbon`` (the
         toolbar; also ``toolbar``), ``sidebar`` (the session tree; also
-        ``tree``), ``statusbar``, ``log`` and ``settings`` (Tools › Settings…,
+        ``tree``) and its handle, ``statusbar``, ``log`` and ``settings`` (Tools › Settings…,
         the Themes menu and the theme toggle, for a host whose own page shows
         the settings; ``show_settings`` still opens the dialog).  A program
         that holds ADB Central in its own window may want the device pages
@@ -3700,10 +3650,15 @@ class MainWindow(QMainWindow):
             elif part == "ribbon":
                 self._ribbon.setVisible(visible)
             elif part == "sidebar":
-                # a host program's tree stays beside its pages, as before 1.0.0
-                self._host_tree = visible
-                self._sessions_btn.setVisible(visible)
-                self._toggle_devices(visible)
+                # (not remembered: the user's own choice is)
+                self._tree_left_out = not visible
+                self._sidebar_handle.setVisible(visible)
+                if visible:
+                    self._drawer.set_wanted(True)
+                    if self.isVisible():
+                        self._drawer.lay_over()  # (no room beside the page)
+                self._status_devices.set_clickable(visible)
+                self._set_device_indicator(self._live_devices)
             elif part == "statusbar":
                 self.statusBar().setVisible(visible)
             elif part == "log" and getattr(self, "_log_dock", None) is not None:
@@ -4934,7 +4889,7 @@ class MainWindow(QMainWindow):
     def apply_settings_live(self, changes: dict, previous=None) -> list:
         """Show settings that a program holding ADB Central changed through the
         control API (settings_api.apply_settings), where the window can at
-        once: the theme, the terminals' font size, the layout, the tree's pin,
+        once: the theme, the terminals' font size, the layout, the session tree,
         Silent and the Apps pages' view (these also as a preview, unsaved); a
         saved screen renderer or audio choice reaches the open screens, and a
         new adb or scrcpy path is named in the log.  No question is asked:
@@ -4955,15 +4910,9 @@ class MainWindow(QMainWindow):
         if "sessions_layout" in changes:
             self.side_by_side.show_mode(changes["sessions_layout"])
             shown.append("sessions_layout")
-        if "tree_pinned" in changes:
-            pin = getattr(self, "_tree_pin", None)
-            if pin is not None:
-                pin.blockSignals(True)  # its own handler would save it again
-                pin.setChecked(bool(changes["tree_pinned"]))
-                pin.blockSignals(False)
-            if self._sessions_open():
-                self._set_sidebar_visible(True)  # docked when pinned, floating when not
-            shown.append("tree_pinned")
+        if "sessions_shown" in changes:
+            self._drawer.set_wanted(changes["sessions_shown"])
+            shown.append("sessions_shown")
         if "mute_popups_with_log" in changes:
             box = getattr(getattr(self, "log_panel", None), "chk_silent", None)
             if box is not None:
@@ -5187,10 +5136,6 @@ class MainWindow(QMainWindow):
         self._update_center()
         self._update_status()
         self._refresh_session_states()
-        if not self._device_tabs() and getattr(self, "_sidebar_auto_hidden", False):
-            self._sidebar_auto_hidden = False
-            if getattr(self, "_work_area_saved", None) is None:
-                self._set_sidebar_visible(True)
 
     def _close_current_tab(self):
         page = self.current_page()
@@ -5268,111 +5213,44 @@ class MainWindow(QMainWindow):
 
     # ---- the session tree's visibility ----
     def _sessions_open(self) -> bool:
-        dock = getattr(self, "_sidebar_dock", None)
-        popup = getattr(self, "_sessions_popup", None)
-        return bool((dock is not None and not dock.isHidden())
-                    or (popup is not None and not popup.isHidden()))
-
-    def _tree_docks(self) -> bool:
-        """Beside the pages (docked) rather than floating over them: pinned,
-        on the start page (unless a host's area is too narrow for it there:
-        see fit_host_area), or asked for by a host program (set_ui sidebar)."""
-        start_page = not self._device_tabs() and getattr(self, "_host_narrow_at", None) is None
-        return bool(self._tree_pinned() or start_page or getattr(self, "_host_tree", False))
+        return self._drawer.is_open()
 
     def fit_host_area(self, area: QSize) -> None:
         """A host program's area for this window (the embedder asks as it
-        follows it).  Narrower than the window with the session tree docked
-        beside the start page, the window stuck out of the area and the host
-        cut it, the start page's card with it: the tree then floats over the
-        page instead (Sessions opens it), as it does beside a device tab, and
-        docks again once the area is wide enough."""
+        follows it): the sessions side by side go by it."""
         if self.side_by_side.host_area != area:
             self.side_by_side.host_area = QSize(area)
             self.side_by_side.look_again()
-        try:
-            self._fit_sessions_width(area.width())  # (before its width counts below)
-            narrow_at = getattr(self, "_host_narrow_at", None)
-            if narrow_at is None:
-                dock = getattr(self, "_sidebar_dock", None)
-                if (self._device_tabs() or dock is None or dock.isHidden()
-                        or self._tree_pinned() or getattr(self, "_host_tree", False)):
-                    return
-                need = self.minimumSize().width()
-                if area.width() >= need:
-                    return
-                self._host_narrow_at = need  # what the docked tree needs
-                self._set_sidebar_visible(False)
-                self._sidebar_auto_hidden = True
-            elif area.width() >= narrow_at:
-                self._host_narrow_at = None
-                if (not self._device_tabs() and getattr(self, "_sidebar_auto_hidden", False)
-                        and getattr(self, "_work_area_saved", None) is None):
-                    self._sidebar_auto_hidden = False
-                    self._set_sidebar_visible(True)
-        except RuntimeError:
-            pass  # (closing)
 
-    def _tree_pinned(self) -> bool:
-        pin = getattr(self, "_tree_pin", None)
-        return bool((pin is not None and pin.isChecked()) or settings_mod.get("tree_pinned", False))
+    def _sync_sessions_action(self) -> None:
+        self._sessions_action.setChecked(self._sessions_open())
+        self._sessions_action.setEnabled(not self._sidebar_handle.isHidden())
 
-    def _set_sidebar_visible(self, visible: bool) -> None:
-        dock = getattr(self, "_sidebar_dock", None)
-        popup = getattr(self, "_sessions_popup", None)
-        view = getattr(self, "_sessions_view", None)
-        if dock is None or view is None:
-            return
-        if visible and (popup is None or self._tree_docks()):
-            if popup is not None:
-                popup.close_tree()
-            dock.widget().layout().addWidget(view)
-            view.show()
-            dock.setVisible(True)
-        elif visible:
-            dock.setVisible(False)
-            popup.open_tree(view)
-            self._place_sessions_popup()
-        else:
-            dock.setVisible(False)
-            if popup is not None:
-                popup.close_tree()
-        button = getattr(self, "_sessions_btn", None)
-        if button is not None:
-            button.setChecked(self._sessions_open())
+    def _on_tree_shown(self, shown: bool) -> None:
+        self.sidebar_shown.emit(shown)
         QTimer.singleShot(0, self._sync_session_header)
 
-    def _place_sessions_popup(self) -> None:
-        popup = getattr(self, "_sessions_popup", None)
-        tabs = getattr(self, "tabs", None)
-        if popup is None or tabs is None or popup.isHidden():
-            return
-        top = tabs.tabBar().geometry().bottom() + 1
-        parent = popup.parentWidget()
-        popup.setGeometry(0, top, popup.width(), max(120, parent.height() - top))
-        popup.raise_()
+    def _remember_tree(self, shown: bool) -> None:
+        try:
+            settings_mod.update({"sessions_shown": shown})
+        except (OSError, ValueError) as exc:
+            self._log(f"[WARNING] could not save whether the session tree shows: {exc}")
 
     def _show_tree_for_search(self, text: str) -> None:
-        """Typing in Quick connect shows the tree, filtered, if it is closed."""
-        if text and not self._sessions_open() and not self.ui_parts().get("sidebar") is False:
-            if getattr(self, "_sessions_btn", None) is not None and self._sessions_btn.isVisible():
-                self._set_sidebar_visible(True)
+        """Typing in Quick connect shows the tree, filtered, while there is
+        something to look for."""
+        if text:
+            self._drawer.search(True)
 
     def _toggle_devices(self, show=None) -> None:
-        """Show, hide or (``None``) flip the session tree; the user's own
-        choice wins over the automatic hide."""
-        if show is None:
-            show = not self._sessions_open()
-        self._sidebar_auto_hidden = False
-        self._set_sidebar_visible(bool(show))
+        """Show, hide or (``None``) flip the session tree: the user's choice."""
+        self._drawer.ask(show)
 
-    def _fold_tree_for_tab(self) -> None:
-        """A device tab opened: the tree folds away so the page gets the
-        width, unless it is pinned open (its pin, or Settings)."""
-        if not self._sessions_open() or self._tree_pinned() or getattr(self, "_host_tree", False):
-            return
-        self._sidebar_auto_hidden = True
-        self._set_sidebar_visible(False)
+    def _leave_tree(self) -> None:
+        """The keyboard goes from the session tree back to the page (Esc, or
+        the tree is hidden)."""
+        page = self.current_page() or self.welcome
+        getattr(page, "focus_page", page.setFocus)()
 
     def toggle_work_area(self, on=None) -> None:
         """F11 / the ⛶ button: show only the device tabs and their pages (the
@@ -5384,9 +5262,8 @@ class MainWindow(QMainWindow):
         on = bool(on)
         if on and saved is None:
             self._work_area_saved = {"parts": self.ui_parts(),
-                                     "sessions": not self._sessions_btn.isHidden()}
-            self._set_sidebar_visible(False)
-            for widget in (self.menuBar(), self.statusBar(), self._sessions_btn,
+                                     "sessions": not self._sidebar_handle.isHidden()}
+            for widget in (self.menuBar(), self.statusBar(), self._sidebar_handle,
                            self._dev_btn, self.quick):
                 widget.hide()
             if getattr(self, "_log_dock", None) is not None:
@@ -5397,31 +5274,17 @@ class MainWindow(QMainWindow):
             self.menuBar().setVisible(parts["menubar"])
             self._ribbon.setVisible(parts["ribbon"])
             self.statusBar().setVisible(parts["statusbar"])
-            self._sessions_btn.setVisible(saved["sessions"])
+            self._sidebar_handle.setVisible(saved["sessions"])
             self._dev_btn.show()
             self.quick.show()
             if getattr(self, "_log_dock", None) is not None:
                 self._log_dock.setVisible(parts["log"])
-            self._set_sidebar_visible(parts["sidebar"])
             self.side_by_side.look_again()  # (what changed meanwhile is judged)
         button = getattr(self, "_work_button", None)
         if button is not None and button.isChecked() != on:
             button.blockSignals(True)
             button.setChecked(on)
             button.blockSignals(False)
-
-    def _on_screen_active(self, active: bool) -> None:
-        """Give a showing device screen the room; restore the tree afterwards."""
-        if active:
-            if self._sessions_open():
-                self._sidebar_auto_hidden = True
-                self._set_sidebar_visible(False)
-        elif getattr(self, "_sidebar_auto_hidden", False) and (
-                self._tree_pinned() or not self._device_tabs()):
-            # (unpinned, the tree stays folded while a device tab is open)
-            self._sidebar_auto_hidden = False
-            if getattr(self, "_work_area_saved", None) is None:
-                self._set_sidebar_visible(True)
 
     def open_screens(self):
         """Tools › Screens / New › Screens: the screens of chosen connected
@@ -5551,7 +5414,7 @@ class MainWindow(QMainWindow):
             pass
 
 
-# The session tree's width: beside the pages or floating over them.
+# The session tree's width.
 _SESSIONS_WIDTH = 210
 _SESSIONS_COMPACT_WIDTH = 190
 # In a window at least this wide it gets a little more.
@@ -5571,7 +5434,7 @@ def _repolish(widget) -> None:
 
 class _RowTabBar(QTabBar):
     """The device tabs' bar: its row keeps its height with no tab open, so
-    the commands beside it (Sessions, New, Quick connect) stay on the start
+    the commands beside it (New, Quick connect) stay on the start
     page too."""
 
     _last_height = 0
@@ -5597,30 +5460,6 @@ class _RowTabBar(QTabBar):
                 if widget is not None and not widget.isHidden():
                     height = max(height, widget.minimumSizeHint().height())
         return QSize(hint.width(), height)
-
-
-class _SessionsButton(QToolButton):
-    """Sessions, at the tab row's left end: shows or hides the session tree."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("sessionsButton")
-        self.setCheckable(True)
-        self.setIcon(icons.icon("bookmark", "blue"))
-        self.setIconSize(QSize(16, 16))
-        self.setToolTip("Sessions (Ctrl+B): connected devices, saved targets, recent sessions")
-
-    def nextCheckState(self):  # noqa: N802 (Qt's name)
-        pass  # the window says whether the tree is open
-
-    def set_devices(self, devices) -> None:
-        """*devices*: ``(serial, name, kind, state)`` of each connected device."""
-        devices = list(devices)
-        count = len(devices)
-        connected = "" if not count else (
-            f" · {count} device{'' if count == 1 else 's'} connected")
-        self.setToolTip("Sessions (Ctrl+B): connected devices, saved targets, recent sessions"
-                        + connected)
 
 
 class _TabRowCommands(QWidget):
@@ -5661,11 +5500,8 @@ class _TabRowCommands(QWidget):
         tabs = self._tabs
         if tabs is None:
             return 0
-        left = tabs.cornerWidget(Qt.TopLeftCorner)
-        used = left.sizeHint().width() if left is not None and not left.isHidden() else 0
         bar = tabs.tabBar()
-        if bar.count():
-            used += bar.sizeHint().width()
+        used = bar.sizeHint().width() if bar.count() else 0
         return max(0, tabs.width() - used - 2)
 
     def sizeHint(self):  # noqa: N802 (Qt's name)
@@ -5674,59 +5510,6 @@ class _TabRowCommands(QWidget):
 
     def minimumSizeHint(self):  # noqa: N802 (Qt's name)
         return super().sizeHint()
-
-
-class _SessionsPopup(QFrame):
-    """The session tree floating over the page (not pinned, a device open).
-    It closes on a pick, a click elsewhere, or Esc."""
-
-    def __init__(self, window, parent=None):
-        super().__init__(parent)
-        self.setObjectName("sessionPopup")
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self._window = window
-        col = QVBoxLayout(self)
-        col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(0)
-        from PySide6.QtWidgets import QGraphicsDropShadowEffect
-
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(24)
-        shadow.setOffset(6, 0)
-        from PySide6.QtGui import QColor
-
-        shadow.setColor(QColor(0, 0, 0, 110))
-        self.setGraphicsEffect(shadow)
-
-    def open_tree(self, view) -> None:
-        self.layout().addWidget(view)
-        view.show()
-        self.show()
-        self.raise_()
-        QApplication.instance().installEventFilter(self)
-
-    def close_tree(self) -> None:
-        if not self.isHidden():
-            self.hide()
-        app = QApplication.instance()
-        if app is not None:
-            app.removeEventFilter(self)
-
-    def eventFilter(self, watched, event):  # noqa: N802 (Qt's name)
-        kind = event.type()
-        if self.isHidden():
-            return False
-        if kind == QEvent.KeyPress and event.key() == Qt.Key_Escape:
-            self._window._toggle_devices(False)
-            return True
-        if kind == QEvent.MouseButtonPress and isinstance(watched, QWidget):
-            point = event.globalPosition().toPoint()
-            inside = self.rect().contains(self.mapFromGlobal(point))
-            button = self._window._sessions_btn
-            on_button = button.rect().contains(button.mapFromGlobal(point))
-            if not inside and not on_button:
-                self._window._toggle_devices(False)
-        return False
 
 
 class _BranchHeader(QWidget):

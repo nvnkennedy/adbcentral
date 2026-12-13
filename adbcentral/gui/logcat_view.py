@@ -645,6 +645,7 @@ class _EmptyLogHint(QWidget):
         self.glyph.setPixmap(terminal_icon_pixmap("logcat", 40, "amber"))
         self.label = QLabel(_HINT_START)
         self.label.setAlignment(Qt.AlignCenter)
+        self.label.setWordWrap(True)  # (in a narrow page)
         self.label.setObjectName("logcatEmptyHint")  # colour and size: theme.py
         v.addWidget(self.glyph)
         v.addWidget(self.label)
@@ -1441,7 +1442,7 @@ class LogcatPanel(QWidget):
         hint_lay = QVBoxLayout(self.view.viewport())
         hint_lay.setContentsMargins(0, 0, 0, 0)
         hint_lay.addStretch(1)
-        hint_lay.addWidget(self._empty_hint, 0, Qt.AlignHCenter)
+        hint_lay.addWidget(self._empty_hint)  # (its text is centred, and wraps)
         hint_lay.addStretch(1)
         self._sync_start_button()
 
