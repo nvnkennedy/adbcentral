@@ -5546,6 +5546,17 @@ class _ControlView(QWidget):
         return (self._screen_min_width() + narrowest + self.split.handleWidth()
                 + margins.left() + margins.right())
 
+    def minimumSizeHint(self):  # noqa: N802 (Qt's name)
+        """Without the controls' width while they stand beside the screen:
+        they fold where there is none.  Counted, they held the window at a
+        width they would have folded in, with another page on screen too."""
+        least = super().minimumSizeHint()
+        if self.mode == "side" and not self._narrow_forced and self.controls is not None:
+            margins = self.layout().contentsMargins()
+            screen = max(self._screen_min_width(), self.screen_card.minimumSizeHint().width())
+            least.setWidth(min(least.width(), screen + margins.left() + margins.right()))
+        return least
+
     def _set_narrow_forced(self, forced: bool) -> None:
         """Let the screen card get narrower than its minimum while the user
         shows the controls in a view too narrow for both (or stop that)."""
