@@ -59,7 +59,7 @@ HTTP on `127.0.0.1`, protected by a token.
 
    ```json
    {"api": "http://127.0.0.1:52817/v1", "port": 52817, "token": "…", "pid": 18320,
-    "version": "1.3.0", "api_version": 1, "window": 3540230, "embedded": true}
+    "version": "1.4.0", "api_version": 1, "window": 3540230, "embedded": true}
    ```
 
    If it cannot start, the file says why instead: `{"error": "there is no window 5 to go into", "pid": 18320}`.
@@ -182,8 +182,8 @@ ADB Central's settings `settings_schema()`, `settings()`, `apply_settings(change
 settings that changed; also an `event_received` of type `settings_changed`).
 
 Some of ADB Central's pages need more room than others (in a program scaled to 125 %,
-with a phone's tab open and the menu bar hidden, from about 600 × 210 for Phone to
-600 × 370 for Remote Control: see "The minimum size" under
+with a phone's tab open and the menu bar hidden, from about 420 × 180 for Phone to
+420 × 370 for Remote Control: see "The minimum size" under
 [Coming from TurboADB](#coming-from-turboadb)). `minimum_changed` says how big the
 widget must be, in your program's own pixels, so that ADB Central is not cut off (also
 `view.adbcentral_minimum`). With
@@ -404,7 +404,7 @@ busy, for example with a dialog open).
 
 | Request | Body | Result |
 |---|---|---|
-| `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered, and `settings_schema` (the schema version of [Settings](#settings); missing before 1.1.0). Since 1.3.0 also `hosting` (`child`, `owned`, or `""` when it is in no other program's window), `busy` (see [What would be lost](#what-would-be-lost)), `paused`, `pause_reason`, `screens` (see [Pause, resume and screens](#pause-resume-and-screens)). |
+| `GET /v1/info` | | Version, process, window handle, pages, parts, dialogs and the device commands offered, and `settings_schema` (the schema version of [Settings](#settings); missing before 1.1.0). Since 1.3.0 also `hosting` (`child`, `owned`, or `""` when it is in no other program's window), `busy` (see [What would be lost](#what-would-be-lost)), `paused`, `pause_reason`, `screens` (see [Pause, resume and screens](#pause-resume-and-screens)). Since 1.4.0 also `sidebar`: the session tree shows. |
 | `GET /v1/devices` | | Every device adb reports: `serial`, `state`, `online`, `network`, `model`, `open`. |
 | `GET /v1/tabs` | | The open tabs: `tab` (a number), `index`, `title`, `kind`, `serial`, `page`, `connected`, `current`. Since 1.3.0 also `grid`: true for a session shown side by side with others in the Pinned tab. Each of them is listed, and `show`, `open`, `close` and `screen` work on it, like any other; `index` counts them too. |
 | `POST /v1/open` | `{"serial"}` or `{"host", "port"}`, optional `"page"` | Opens the device's tab, or brings the open one up, on that page. A page asked for before the device has connected is shown once it has. |
@@ -460,6 +460,9 @@ POST /v1/device
 | `resumed` | Since 1.3.0. `why`: `request`, `timeout` (nobody ended the pause), `other` (another ADB Central of this account had paused, and goes on) or `failed` (the pause could not be completed; `error` says why) |
 | `screen_started`, `screen_ended` | Since 1.3.0. `serial`, `display`, `pid`, `window`, `embedded`, `page`; `screen_ended` also `exit_code` and `reason` |
 | `busy` | Since 1.3.0. `busy`: the whole list of what would be lost if ADB Central ended now, on every change (see [What would be lost](#what-would-be-lost)) |
+| `sidebar` | Since 1.4.0. `shown`: the session tree shows, or does not |
+| `recording_started` | Since 1.4.0. `serial`, `display`, `file`: a screen is being recorded |
+| `recording_stopped` | Since 1.4.0. The same, and `files` (every part), `saved` (true when they were finished, so a player opens them), `reason` (`stopped`, `closed`, `device-gone`, `hung`, `ended` or `failed`) and `error`. One for every `recording_started` |
 | `closing` | `reason` (since 1.3.0): `quit` (`POST /v1/quit`, its own File > Exit), `host_closed` (the area has gone) or `update` (it starts again as the new version). Said before anything is torn down: a recording may still be saved after it |
 
 ## Pause, resume and screens
@@ -791,10 +794,13 @@ PySide6 the executable of the Windows wheel is started (see
 [Python: PyQt5, PySide6, PyQt6](#python-pyqt5-pyside6-pyqt6)).
 
 - **The parts.** `ribbon` (also `toolbar`) names the tab row's commands: New ▾, Quick
-  connect and ⛶. `sidebar` (also `tree`) is the session tree: it stands beside the start
-  page and folds away while a device tab is open, as a host's `set_ui(sidebar=False)` on
-  `tab_opened` does; `set_ui(sidebar=True)` keeps it beside the pages. `GET /v1/ui`
-  reports `sidebar` true while it shows.
+  connect and ⛶. `sidebar` (also `tree`) is the session tree with the handle beside it, 22
+  px wide, that hides and shows it (Ctrl+B, and Ctrl+Shift+B for a host that keeps Ctrl+B).
+  It stays as the user left it (the setting `sessions_shown`). In an area too narrow for
+  both it opens over the page. `set_ui(sidebar=False)` takes the handle away too;
+  `set_ui(sidebar=True)` brings both back, open. `GET /v1/ui` and `GET /v1/info` report
+  `sidebar` true while the tree shows, and the `sidebar` event says when that changes
+  (since 1.4.0).
 - **The pages.** Inside your area each device tab lists its pages down its left edge
   (124 px with their names, 40 px with icons only in Compact or in a small area), and
   below them its actions: Screen, Split, Reboot and More. A head unit's tab opens
@@ -804,10 +810,10 @@ PySide6 the executable of the Windows wheel is started (see
   Nothing is asked of the host: the minimum size stays a tab's. The setting
   `sessions_layout` (`auto`, `compact` for never, `pinned` for always) is in the
   settings' `window` section.
-- **The minimum size** is the page's on screen. At 125 % with a phone's tab open and the
-  menu bar hidden, in ADB Central's pixels: Terminal 680 × 245, Logcat 680 × 306, Files
-  680 × 318, Remote Control 597 × 368, Apps 597 × 328, Phone 597 × 208 (the menu bar adds
-  29; TurboADB 7.1.1 asked 676 × 340 for every page). The height is the one at the width
+- **The minimum size** is the page's on screen. With a phone's tab open and the menu bar
+  hidden, in ADB Central's pixels: 420 wide for every page, and Terminal 210 high, Logcat
+  241, Files 284, Remote Control 366, Apps 295, Phone 178 (the menu bar adds 29; before
+  1.4.0 the width was 597 to 680, TurboADB 7.1.1 asked 676 × 340 for every page). The height is the one at the width
   ADB Central has: in a narrower area a page's toolbar wraps onto more rows and needs
   more, and the `min_size` event says so. Where the pages need the width, or the area
   is too low for the names, the list shows icons only (and scrolls where even they do

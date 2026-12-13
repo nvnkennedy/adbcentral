@@ -6,9 +6,9 @@ nothing else does: not a device that opens, not a screen that starts.  (Typing
 in Quick connect shows it while there is something to look for.)
 
 Where the window is too narrow for both, the tree is out of the way and the
-handle (or Ctrl+B) lays it over the page instead, until the same again.  That is not the user's
-choice of how the window looks, so it is not remembered, and the choice comes
-back with the room.  The tree therefore never counts in the window's minimum.
+handle (or Ctrl+B) lays it over the page instead, until the same again.  That
+is not the user's choice of how the window looks, so it is not remembered, and
+the choice comes back with the room.  The tree therefore never counts in the window's minimum.
 
 Without its handle there is no tree either: a host program that leaves the
 part "sidebar" out, the work area (F11) and a maximized screen hide the handle.
@@ -16,11 +16,16 @@ part "sidebar" out, the work area (F11) and a maximized screen hide the handle.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPointF, QSize, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 
 from . import embedding, theme
+
+
+# Sent to the drawer when the tree covers another part of it than before, for
+# what follows the widgets around it (scrcpy's window).
+COVER_CHANGED = QEvent.Type(QEvent.registerEventType())
 
 
 class DrawerHandle(QPushButton):
@@ -66,7 +71,6 @@ class DrawerHandle(QPushButton):
         painter.drawPolyline(QPolygonF([QPointF(x - half, y - high), QPointF(x + half, y),
                                         QPointF(x - half, y + high)]))
         painter.end()
-
 
 
 class _Row(QHBoxLayout):
@@ -125,6 +129,12 @@ class SessionDrawer(QWidget):
         """The tree lies over the page."""
         return self.is_open() and not self._row.spare
 
+    def free_part(self) -> QRect:
+        """What neither the tree nor its handle covers.  scrcpy's window is
+        cut to it: it lies over everything of ours, the tree too."""
+        left = self._handle_width() + (self.tree.width() if self.is_open() else 0)
+        return QRect(left, 0, max(0, self.width() - left), self.height())
+
     def _handle_width(self) -> int:
         return 0 if self.handle.isHidden() else self.handle.WIDTH
 
@@ -174,6 +184,12 @@ class SessionDrawer(QWidget):
             self._over = True
             self.place()
 
+    def uncover(self) -> None:
+        """Another page is shown: a tree that lies over it gets out of its way."""
+        if self._over:
+            self._over = False
+            self.place()
+
     def search(self, on: bool) -> None:
         """Quick connect has text: the tree shows what matches.  What the
         user left shows again once it is empty."""
@@ -213,6 +229,7 @@ class SessionDrawer(QWidget):
         if shown != self._told:
             self._told = shown
             self.shown_changed.emit(shown)
+            QCoreApplication.sendEvent(self, QEvent(COVER_CHANGED))  # (free_part is another)
 
     def event(self, event):
         done = super().event(event)

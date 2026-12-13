@@ -2005,6 +2005,9 @@ class MainWindow(QMainWindow):
         every other tab first, then let the current one re-apply its own."""
         self._sync_workspaces()
         self._update_status()
+        drawer = getattr(self, "_drawer", None)
+        if drawer is not None:
+            drawer.uncover()
 
     def _sync_workspaces(self) -> None:
         """Tell each device tab whether it is on screen: the open tab, or with

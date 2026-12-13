@@ -297,3 +297,46 @@ def test_a_maximized_screen_hides_the_drawer_and_gives_it_back(make):
     tab.mirror_tab.act_max.setChecked(False)
     _wait()
     assert _beside(win)
+
+
+def test_a_running_screen_leaves_the_tree_its_place(make):
+    """scrcpy's window lies over everything of ours: in a narrow window the
+    tree opened behind the picture."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QWidget
+
+    win = make(size=(700, 560))
+    tab = _open(win, "Pixel", "R58M12345")
+    tab.show_subtab("mirror")
+    _wait()
+    panel = tab.mirror_tab
+    host = QWidget(win)
+    panel._video_host, panel._child_hwnd = host, 1  # as if scrcpy were embedded
+    panel._fit = panel._place_video_host  # (the rest moves scrcpy's own window)
+    panel._place_timer.timeout.disconnect()
+    panel._place_timer.timeout.connect(panel._place_video_host)
+    try:
+        host.show()
+        panel._place_video_host()
+        assert not win._drawer.is_open() and host.mask().isEmpty()
+        win._sidebar_handle.click()
+        assert win._drawer.is_over()
+        edge = win._sidebar_handle.mapTo(win, QPoint(22, 0)).x()
+        assert _until(lambda: host.isHidden() or not host.mask().isEmpty())
+        if not host.isHidden():
+            assert host.x() + host.mask().boundingRect().left() == edge
+        win._sidebar_handle.click()
+        assert _until(lambda: not host.isHidden() and host.mask().isEmpty())
+    finally:
+        panel._video_host, panel._child_hwnd = None, 0
+        host.deleteLater()
+
+
+def test_the_tree_over_the_page_gives_way_to_the_next_page(make):
+    win = make(size=(700, 560))
+    _open(win, "Pixel", "R58M12345")
+    win._sidebar_handle.click()
+    assert win._drawer.is_over()
+    _open(win, "Head unit", "HU0001")
+    assert _until(lambda: not win._drawer.is_open())
+    assert win._drawer.wanted  # (beside the page, with room: the user's choice stays)

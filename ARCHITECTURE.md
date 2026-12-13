@@ -316,12 +316,13 @@ app.py            QApplication bootstrap, theme, excepthook, app-user-model-id
   embedding.py      --embed-into / --api-port / --hide: living inside a host window, its size and DPI
   control_api.py    the control API: HTTP + JSON on 127.0.0.1 with a token, events, device commands
   taskbar.py        the taskbar icon for Windows' light/dark mode, live; what a pin starts
-main_window.py    menu bar, the tab row (Sessions, device tabs, New ▾, Quick connect,
+main_window.py    menu bar, the tab row (device tabs, New ▾, Quick connect,
                   the work area; `ribbon` is its commands' part name), the session
-                  tree (`sidebar`: docked, or floating over a device tab), log dock,
+                  tree (`sidebar`), log dock,
                   View › Layout (Standard / Compact), upgrade/self-update, shortcuts,
                   share/deploy actions
   welcome.py        the start page: Connect, Save a target, Discover, Pair, and the shortcuts
+  session_drawer.py the session tree as a drawer: its handle, beside the page or over it
   session_cards.py  the session tree's rows: state dot, name, address and state, pin
   status_bar.py     the coloured status bar: state, messages by kind, ADB/devices/version chips
   session_grid.py   sessions side by side: the Pinned tab, its cells, and when it shows

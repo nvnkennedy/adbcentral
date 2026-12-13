@@ -108,9 +108,8 @@ A tabbed, multi-device workspace:
   connected. Right-click menu (New / Open / Pin / Edit / Duplicate… / Move to folder /
   Delete). Double-click a live device to
   open it. Connected devices are saved as targets automatically (Settings →
-  Startup). It stands beside the start page and folds away while a device tab is
-  open: **Sessions** (or Ctrl+B) brings it over the page, the panel button in its
-  header keeps it beside the pages.
+  Startup). The handle beside it (or Ctrl+B) hides and shows it, and it stays as
+  you left it.
 - **Device pages** — listed down the left edge of each device tab, with the
   device's actions in a group of their own below them: **Screen** (opens Remote
   Control and starts the screen), **Split ▾** (pages side by side, stacked or in a

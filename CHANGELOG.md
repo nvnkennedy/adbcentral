@@ -3,6 +3,47 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.4.0
+
+### Added
+
+- **A red line above the picture for the whole recording**: the running time, the file and Stop
+  and save. It stays until the file is written. In a narrow window the file name goes first.
+- **The session tree is a drawer**: a click on the handle beside it, or Ctrl+B, hides or shows
+  it, and it stays as you left it, also after a restart. View › Sessions does the same. In a
+  window too narrow for both, the tree opens over the page.
+- A program that holds ADB Central learns when a recording starts and stops
+  (`recording_started`, `recording_stopped` with the files and whether they were saved) and
+  whether the session tree shows (`sidebar`).
+
+### Changed
+
+- **One device is one entry in the session tree.** A saved file with a device in it twice comes
+  out with one entry: it keeps the name, the pin and the folder, and a copy of the old file stays
+  beside it (`sessions.json.before-merge-…`). Saving a device again, importing targets and
+  `adbcentral targets add` change its entry. A device saved under its serial gets its name
+  once it tells it.
+- Every row shows the serial under the name, and Recent calls a device by its name.
+- Duplicate opens the copy for editing first, as it is meant for another device.
+- The status bar shortens its texts instead of cutting them: the message first, with the whole
+  text as its hint.
+- The window can be narrower: the controls of Remote Control fold instead of holding it wide.
+- Downloads that go out through Windows' own network settings (a company proxy) no longer use
+  an encoded PowerShell command line, which virus scanners stop. ADB Central for a remote PC
+  without internet access is fetched the same way.
+
+### Fixed
+
+- **In a narrow window the session tree opened behind a running screen.** The picture leaves the
+  tree its place.
+- A recording whose recorder was ended while it saved was called saved. It is reported as cut
+  short, and that a player may not open it.
+
+### Removed
+
+- The pin that kept the tree beside the pages, its « button and the Sessions button in the tab
+  row: the handle does all three. The setting `tree_pinned` is ignored.
+
 ## 1.3.0
 
 ### Added

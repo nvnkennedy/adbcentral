@@ -160,8 +160,8 @@ abort a run.
 
 ## The app at a glance
 
-- **Menu bar and tab row** — the menus, and under them one row: **Sessions** (the
-  session tree), the device tabs, **New ▾** (connect a device, save a target,
+- **Menu bar and tab row** — the menus, and under them one row: the
+  device tabs, **New ▾** (connect a device, save a target,
   discover Wi-Fi devices, pair, restart the ADB server), **Quick connect** and
   **⛶**. **F11** (or **⛶**) leaves only the device tabs and their pages until you
   press it again. Everything else is in the menus: **Device** (screen, screenshot,
@@ -178,13 +178,13 @@ abort a run.
   right-click → **Pin**; one click opens them, or goes to the open tab), then the **Other saved** ones,
   **Connected** devices that are not saved yet and **Recent** sessions. Each row
   shows its state as a dot, and under its name where it is and whether it is
-  connected. Every branch opens and closes. Every device you connect
-  is saved as a target automatically (named after the device, never twice; turn
+  connected. Every branch opens and closes. One device is one entry. Every device you connect
+  is saved as a target automatically (named after the device; turn
   this off in **Settings → Startup**); right-click a target → **Move to folder** to
-  sort targets into folders. The tree stands beside the start page; while a device
-  tab is open it folds away, and **Sessions** (or Ctrl+B) brings it over the page
-  (Esc or a click elsewhere puts it away). The panel button in its header keeps it
-  beside the pages.
+  sort targets into folders. A click on the handle between the tree and
+  the page (or Ctrl+B, or **View → Sessions**) hides and shows the tree, and it stays as
+  you left it, also after a restart. In a window too narrow for both, the tree opens
+  over the page.
 - **Device tabs** — a tab's icon says what the device is (phone, head unit,
   tablet, TV, emulator, terminal session) with a dot for its state. Its pages are
   listed down the left edge, under **Pages**: **Terminal**, **Logcat**,
@@ -633,6 +633,8 @@ Recording is scrcpy's own `--record`: Record starts the screen again with
 `--record <file>.mp4` (video and sound in one MP4, as scrcpy records; with no
 screen running it starts the screen recording), and **Stop recording** closes
 that scrcpy, so the MP4 is finished, and starts the screen again without it.
+While it records, a red line above the picture shows the running time and the
+file, with **Stop and save**.
 One scrcpy, one encoder on the device. With the ADB screencap renderer the
 device records instead (`screenrecord`, no sound). Closing ADB Central while
 a recording runs or is still being saved waits for it: a dialog names the

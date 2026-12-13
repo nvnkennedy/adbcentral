@@ -41,6 +41,7 @@ from .flowlayout import ToolbarFlowLayout
 from .icons import icon as _icon
 from .qtutil import FunctionThread, park_thread, thread_running
 from .record_bar import RecordBar
+from .session_drawer import COVER_CHANGED
 from .session_grid import frame_cell_of
 
 _log = logging.getLogger(__name__)
@@ -1452,9 +1453,9 @@ class _VideoHost(QWidget):
 
 
 class _LayoutWatcher(QObject):
-    """Reports when a widget the screen sits in may have moved it."""
+    """Reports when a widget the screen sits in may have moved or covered it."""
 
-    _KINDS = frozenset((QEvent.Move, QEvent.Resize, QEvent.ParentChange))
+    _KINDS = frozenset((QEvent.Move, QEvent.Resize, QEvent.ParentChange, COVER_CHANGED))
 
     def __init__(self, on_change, parent=None):
         super().__init__(parent)
@@ -2505,11 +2506,15 @@ class MirrorPanel(QWidget):
     def shown_part(self) -> QRect:
         """The part of the container that shows, in its own coordinates: all
         of it, unless a page that scrolls (the IVI Displays tab) has moved
-        some of it out of sight."""
+        some of it out of sight, or the session tree lies over it (scrcpy's
+        window would hide the tree: see SessionDrawer.free_part)."""
         rect = QRect(QPoint(0, 0), self.container.size())
         widget = self.container.parentWidget()
         while widget is not None and not widget.isWindow():
-            rect = rect.intersected(QRect(self.container.mapFrom(widget, QPoint(0, 0)), widget.size()))
+            free = getattr(widget, "free_part", None)
+            room = free() if free is not None else QRect(QPoint(0, 0), widget.size())
+            rect = rect.intersected(
+                QRect(self.container.mapFrom(widget, room.topLeft()), room.size()))
             widget = widget.parentWidget()
         return rect
 
