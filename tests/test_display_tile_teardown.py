@@ -142,7 +142,7 @@ class _Signal:
             slot(*args)
 
 
-_VIDEO = b"\x00\x00\x00\x20ftypisom" + b"video" * 20
+_VIDEO = b"\x00\x00\x00\x08ftyp\x00\x00\x00\x08moov" + b"video" * 20
 
 
 def _destroyed(qapp, widget):

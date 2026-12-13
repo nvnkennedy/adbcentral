@@ -254,7 +254,7 @@ def test_a_tab_closed_mid_recording_waits_for_the_scrcpy_that_records(
     assert workers["stops"] == []
     _free_deleted(qapp)
     assert not (not shiboken6.isValid(tab))
-    (tmp_path / "clip.mp4").write_bytes(b"\x00\x00\x00\x20ftypisom")
+    (tmp_path / "clip.mp4").write_bytes(b"\x00\x00\x00\x08ftyp\x00\x00\x00\x08moov")
     closing.done.emit(True)
     assert any(line.startswith("[OK] recording saved") for line in logs)  # still reported
     assert _pump(qapp, lambda: (not shiboken6.isValid(tab)))
@@ -315,7 +315,7 @@ def test_a_tab_whose_own_close_failed_still_has_its_screen_closed(qapp, window, 
 # --------------------------------------------------------------------------- #
 # quitting while a recording is still being saved
 # --------------------------------------------------------------------------- #
-_VIDEO = b"\x00\x00\x00\x20ftypisom" + b"video" * 100
+_VIDEO = b"\x00\x00\x00\x08ftyp\x00\x00\x00\x08moov" + b"video" * 100
 
 
 class _Recorder:
