@@ -225,3 +225,20 @@ def test_a_name_nobody_knows_is_said_as_such(monkeypatch):
 
     monkeypatch.setattr(rd.socket, "create_connection", unknown)
     assert "no PC with that name" in _REAL_NO_ANSWER("lab-pcc", 5985)
+
+
+def test_the_wheel_is_fetched_as_the_tools_are(monkeypatch):
+    """Behind a company's proxy script only Windows' own way goes out, and
+    the Windows app has no installed copy to send."""
+    from adbcentral import toolsdl
+
+    asked = []
+
+    def download(url, dest, **_kw):
+        asked.append(url)
+        with open(dest, "wb") as fh:
+            fh.write(b"the wheel")
+
+    monkeypatch.setattr(toolsdl, "_download", download)
+    assert rd._download_wheel("6.1.0") == b"the wheel"
+    assert asked == [rd.wheel_url("6.1.0")]

@@ -511,3 +511,33 @@ def test_only_the_newest_scrcpy_logs_are_kept(monkeypatch, tmp_path):
     assert len([n for n in names if n.startswith("scrcpy-")]) == mp.KEPT_SCRCPY_LOGS
     assert "other.txt" in names and kept and kept.endswith(".log")
     assert "scrcpy-old-0.log" not in names  # the oldest went
+
+
+def test_no_powershell_gets_a_long_or_encoded_command_line(monkeypatch):
+    """Virus scanners stop long encoded command lines, and the download
+    through Windows' network settings failed with them."""
+    import importlib.util
+
+    from adbcentral import netfetch as guarded  # (conftest lets no test out)
+
+    spec = importlib.util.spec_from_file_location("adbcentral._netfetch_itself", guarded.__file__)
+    netfetch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(netfetch)
+    ran = []
+
+    class NoRun:
+        DEVNULL, TimeoutExpired = -3, TimeoutError
+
+        @staticmethod
+        def run(argv, **kw):
+            ran.append((argv, kw))
+            raise OSError("stop here")
+
+    monkeypatch.setattr(netfetch, "_powershell", lambda: "powershell.exe")
+    monkeypatch.setattr(netfetch, "system_fetch_supported", lambda: True)
+    monkeypatch.setattr(netfetch, "subprocess", NoRun)
+    with pytest.raises(netfetch.FetchError):
+        netfetch.system_fetch("https://example.com/x")
+    (argv, kw), = ran
+    assert sum(map(len, argv)) < 200 and not any("encoded" in a.lower() for a in argv)
+    assert kw["input"].endswith(b"\n\n") and b"GetSystemWebProxy" in kw["input"]

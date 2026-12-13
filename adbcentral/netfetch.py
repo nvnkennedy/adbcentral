@@ -253,14 +253,12 @@ def system_fetch(url: str, dest: str | None = None, *, headers: dict | None = No
         "ADBCENTRAL_FETCH_ACCEPT": headers.get("Accept", ""),
         "ADBCENTRAL_FETCH_ETAG": headers.get("If-None-Match", ""),
     })
-    import base64
-
-    encoded = base64.b64encode(_PS_SCRIPT.encode("utf-16-le")).decode("ascii")
     try:
+        # The script goes to standard input: virus scanners stop long encoded
+        # command lines.  (The blank line ends its last block.)
         done = subprocess.run(
-            [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-EncodedCommand", encoded],
-            env=env, stdin=subprocess.DEVNULL, capture_output=True,
+            [exe, "-NoProfile", "-NonInteractive", "-Command", "-"],
+            env=env, input=(_PS_SCRIPT.strip() + "\n\n").encode("ascii"), capture_output=True,
             timeout=total_timeout or (timeout + 30),
             creationflags=0x08000000,  # CREATE_NO_WINDOW
         )

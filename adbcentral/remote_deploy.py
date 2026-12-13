@@ -313,11 +313,17 @@ def _own_wheel(version: str) -> bytes:
 
 
 def _download_wheel(version: str) -> bytes:
-    import urllib.request
+    import tempfile
 
-    request = urllib.request.Request(wheel_url(version), headers={"User-Agent": "adbcentral"})
-    with urllib.request.urlopen(request, timeout=30) as answer:
-        return answer.read()
+    from . import toolsdl
+
+    # As adb and scrcpy are downloaded: Python's own connection first, then
+    # the way Windows goes out (a company's proxy script or sign-in).
+    with tempfile.TemporaryDirectory(prefix="adbcentral-wheel-") as folder:
+        path = os.path.join(folder, "wheel")
+        toolsdl._download(wheel_url(version), path)
+        with open(path, "rb") as fh:
+            return fh.read()
 
 
 def _packed_wheel(version: str) -> bytes | None:
