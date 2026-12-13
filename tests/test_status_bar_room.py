@@ -47,7 +47,7 @@ def _problems(bar, chips, width, what=""):
             found.append(f"{left} overlaps {right}")
     for chip in chips:
         shown = chip.shown_text()
-        needs = chip.width_of(shown)
+        needs = chip.width_of(shown) - 1  # (the pixel to spare may go)
         if needs > chip.width() or chip.sizeHint().height() > chip.height():
             found.append(f"{shown!r} needs {needs} in {chip.width()}")
         if shown not in (chip.text(), chip._short) and not shown.endswith("…"):
@@ -165,3 +165,35 @@ def test_the_same_at_other_scales(scale):
         env=env, capture_output=True, text=True, timeout=600,
         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-2000:]
+
+
+class _Fractional:
+    """Font metrics as at 125 %: a text is a fraction wider than its width in
+    whole pixels, and elidedText goes by the fraction."""
+
+    def horizontalAdvance(self, text):  # noqa: N802
+        return int(len(text) * 6.9)
+
+    def elidedText(self, text, _mode, width):  # noqa: N802
+        return text if len(text) * 6.9 <= width else text[:-3] + "…"
+
+
+def test_a_text_is_not_cut_in_the_room_measured_for_it():
+    """"ADB rea…" stood in the bar with free room beside it."""
+    from PySide6.QtCore import Qt
+
+    from adbcentral.gui.qtutil import elided
+
+    metrics = _Fractional()
+    for text in ("ADB ready", "2 devices online", "ADB unavailable"):
+        room = metrics.horizontalAdvance(text)
+        assert elided(metrics, text, Qt.ElideRight, room) == text
+        assert elided(metrics, text, Qt.ElideRight, room - 1).endswith("…")
+
+
+def test_every_shortened_text_goes_that_way():
+    folder = os.path.dirname(status_bar.__file__)
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".py") and name != "qtutil.py":
+            with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                assert "elidedText(" not in fh.read(), f"{name}: use qtutil.elided"

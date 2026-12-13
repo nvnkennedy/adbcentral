@@ -337,3 +337,22 @@ def test_the_tree_over_the_page_gives_way_to_the_next_page(make):
     _open(win, "Head unit", "HU0001")
     assert _until(lambda: not win._drawer.is_open())
     assert win._drawer.wanted  # (beside the page, with room: the user's choice stays)
+
+
+def test_a_resize_while_the_window_is_built_is_no_error(make, monkeypatch):
+    """On a small or highly scaled screen the window gets its size before its
+    parts are there, and the first resize looked for them."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QResizeEvent
+
+    from adbcentral.gui import main_window as mw
+
+    real, sized = mw.MainWindow._build_menubar, []
+
+    def build(window):
+        window.resizeEvent(QResizeEvent(QSize(900, 500), QSize(1200, 700)))
+        sized.append(hasattr(window, "_drawer"))
+        real(window)
+
+    monkeypatch.setattr(mw.MainWindow, "_build_menubar", build)
+    assert make()._sessions_open() and sized == [False]

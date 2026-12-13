@@ -21,6 +21,7 @@ from PySide6.QtWidgets import QSizePolicy, QStatusBar, QWidget
 
 from . import theme
 from .icons import icon
+from .qtutil import elided
 
 # The kinds of state and message, and the theme colour each one is shown in.
 TONE_TOKENS = {
@@ -105,8 +106,8 @@ class StatusChip(QWidget):
         """What is painted: the text, or the short one, cut with "…" where
         even that has no room."""
         text = self._short if self._shortened and self._short else self._text
-        return QFontMetrics(_bar_font(self, bold=True)).elidedText(
-            text, Qt.ElideRight, max(0, self.width() - self._AROUND_TEXT))
+        return elided(QFontMetrics(_bar_font(self, bold=True)), text, Qt.ElideRight,
+                      max(0, self.width() - self._AROUND_TEXT))
 
     def set_shortened(self, on: bool) -> None:
         if on != self._shortened:
@@ -138,7 +139,8 @@ class StatusChip(QWidget):
     _AROUND_TEXT = 33 + 2 * MARGIN  # the dot and the room around both
 
     def width_of(self, text: str) -> int:
-        return (QFontMetrics(_bar_font(self, bold=True)).horizontalAdvance(text)
+        # (a whole pixel more: at 125 % a text is a fraction wider than it says)
+        return (QFontMetrics(_bar_font(self, bold=True)).horizontalAdvance(text) + 1
                 + self._AROUND_TEXT)
 
     def full_width(self) -> int:
@@ -256,8 +258,8 @@ class StatusMessage(QWidget):
         room = max(0, self.width() - self._TEXT_AT - 6)
         left = room - (bold.horizontalAdvance(label) + self._GAP if label else 0)
         if label and text and left < plain.horizontalAdvance("…"):
-            return bold.elidedText(label + "…", Qt.ElideRight, room), ""
-        return label, plain.elidedText(text, Qt.ElideRight, left)
+            return elided(bold, label + "…", Qt.ElideRight, room), ""
+        return label, elided(plain, text, Qt.ElideRight, left)
 
     def _sync_tip(self) -> None:
         whole = self.shown() == (self._label, self._text)

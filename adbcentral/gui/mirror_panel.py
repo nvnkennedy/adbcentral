@@ -39,7 +39,7 @@ from .device_commands import DeviceCommandDispatcher, command_error, input_displ
 from .fileutil import download_dir, saved_dialog
 from .flowlayout import ToolbarFlowLayout
 from .icons import icon as _icon
-from .qtutil import FunctionThread, park_thread, thread_running
+from .qtutil import FunctionThread, elided, park_thread, thread_running
 from .record_bar import RecordBar
 from .session_drawer import COVER_CHANGED
 from .session_grid import frame_cell_of
@@ -1114,7 +1114,7 @@ class _ElidingCombo(QComboBox):
         # last letters to a fraction.
         if metrics.horizontalAdvance(text) <= available:
             return text
-        return metrics.elidedText(text, Qt.ElideRight, available)
+        return elided(metrics, text, Qt.ElideRight, available)
 
     def showPopup(self):
         widest = max(

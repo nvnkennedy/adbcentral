@@ -16,6 +16,8 @@ from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPalette
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy
 
+from .qtutil import elided
+
 
 def clock(seconds) -> str:
     """A running time: 0:42, 12:05, 1:02:03."""
@@ -34,7 +36,7 @@ class _MiddleElided(QLabel):
     def paintEvent(self, _event):  # noqa: N802 (Qt's name)
         painter = QPainter(self)
         rect = self.contentsRect()
-        text = self.fontMetrics().elidedText(self.text(), Qt.ElideMiddle, rect.width())
+        text = elided(self.fontMetrics(), self.text(), Qt.ElideMiddle, rect.width())
         self.style().drawItemText(painter, rect, int(Qt.AlignLeft | Qt.AlignVCenter),
                                   self.palette(), self.isEnabled(), text, QPalette.WindowText)
         painter.end()

@@ -538,6 +538,16 @@ def close_jobs(jobs, names=("done", "fail")) -> None:
 
 
 # ---- two-line list rows (the sidebar's devices and saved targets) ----------
+def elided(metrics, text: str, mode, width: int) -> str:
+    """*text*, cut with "…" where it is wider than *width*.
+
+    A width is measured in whole pixels, and at 125 or 150 % a text is some
+    fraction wider than that: ``elidedText`` then cut a text in the very room
+    that was measured for it ("ADB rea…" with space beside it)."""
+    return text if metrics.horizontalAdvance(text) <= width else metrics.elidedText(
+        text, mode, int(width))
+
+
 # The second, smaller and dimmer line of a list row (a device's serial and
 # state, a saved target's address): item.setData(SECOND_LINE, "...").
 SECOND_LINE = 0x0100 + 1  # Qt.UserRole + 1
@@ -627,7 +637,7 @@ def make_two_line_delegate(parent, *, one_line: bool = False):
             if one_line:
                 second = str(second)
                 room = int(rect.width() * 0.38)
-                tail = small_metrics.elidedText(second, Qt.ElideRight, room)
+                tail = elided(small_metrics, second, Qt.ElideRight, room)
                 tail_w = small_metrics.horizontalAdvance(tail) if tail else 0
                 head_w = max(0, rect.width() - tail_w - (8 if tail else 0))
                 painter.save()
@@ -635,7 +645,7 @@ def make_two_line_delegate(parent, *, one_line: bool = False):
                 painter.setPen(colour)
                 painter.drawText(QRect(rect.left(), rect.top(), head_w, rect.height()),
                                  int(Qt.AlignLeft | Qt.AlignVCenter),
-                                 big_metrics.elidedText(first, Qt.ElideRight, head_w))
+                                 elided(big_metrics, first, Qt.ElideRight, head_w))
                 if tail:
                     painter.setFont(small)
                     painter.setPen(dim)
@@ -650,14 +660,14 @@ def make_two_line_delegate(parent, *, one_line: bool = False):
             painter.setPen(colour)
             painter.drawText(QRect(rect.left(), top, rect.width(), big_metrics.height()),
                              int(Qt.AlignLeft | Qt.AlignVCenter),
-                             big_metrics.elidedText(first, Qt.ElideRight, rect.width()))
+                             elided(big_metrics, first, Qt.ElideRight, rect.width()))
             painter.setFont(small)
             painter.setPen(dim)
             painter.drawText(
                 QRect(rect.left(), top + big_metrics.height() + 2, rect.width(),
                       small_metrics.height()),
                 int(Qt.AlignLeft | Qt.AlignVCenter),
-                small_metrics.elidedText(str(second), Qt.ElideRight, rect.width()))
+                elided(small_metrics, str(second), Qt.ElideRight, rect.width()))
             painter.restore()
 
     return TwoLineDelegate(parent)

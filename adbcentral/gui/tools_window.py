@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFrame, QHBoxLa
 from . import settings as settings_mod
 from . import theme
 from .icons import icon
-from .qtutil import FunctionThread, park_thread, thread_running
+from .qtutil import FunctionThread, elided, park_thread, thread_running
 
 TOOLS = ("adb", "scrcpy")
 # The state pill of a tool: text and colour (statePill's state property).
@@ -122,7 +122,7 @@ class _ToolCard(QFrame):
 
     def _short(self, path: str, width: int = 520) -> str:
         metrics = QFontMetrics(self.lines.font())
-        return metrics.elidedText(path or "", Qt.ElideMiddle, width)
+        return elided(metrics, path or "", Qt.ElideMiddle, width)
 
     def show_report(self, r: dict, server: dict | None) -> None:
         import html

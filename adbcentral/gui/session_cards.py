@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QListWidget, QListWidgetIte
                                QToolTip, QWidget)
 
 from . import icons, theme
-from .qtutil import INDENT, SECOND_LINE, make_two_line_delegate
+from .qtutil import INDENT, SECOND_LINE, elided, make_two_line_delegate
 
 # Qt.UserRole + 1..5 are taken (qtutil, the folders of main_window).
 STATE = 0x0100 + 6  # "ok" connected, "warn" seen but not usable, "" neither
@@ -74,7 +74,7 @@ class _CardDelegate(QStyledItemDelegate):
         layout.endLayout()
         lines = [text[at:at + length].strip() for at, length in starts]
         last = starts[-1][0]
-        lines[-1] = metrics.elidedText(text[last:].strip(), Qt.ElideRight, width)
+        lines[-1] = elided(metrics, text[last:].strip(), Qt.ElideRight, width)
         return lines
 
     def _padding(self) -> tuple:

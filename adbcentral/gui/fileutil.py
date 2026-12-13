@@ -463,8 +463,10 @@ def _fit_note(toast, host, *, body, message: str = "", rich: bool = False, elide
             label.setText(_breakable(text, metrics, room))
             width = max(width, _one_line_width(label, limit))
     if elide is not None:
-        body.setText(body.fontMetrics().elidedText(elide, Qt.ElideMiddle,
-                                                   width - _label_extra(body)))
+        from .qtutil import elided
+
+        body.setText(elided(body.fontMetrics(), elide, Qt.ElideMiddle,
+                            width - _label_extra(body)))
     for label in labels:
         label.setFixedWidth(width)
     _fit_toast(toast, chrome + width)

@@ -33,7 +33,7 @@ from . import screen_registry
 from .device_commands import DeviceCommandDispatcher
 from .display_controls import DisplayControls
 from .display_wall import DisplayTile, TileWall, glyph
-from .qtutil import close_jobs, park_thread, run_job, thread_running
+from .qtutil import close_jobs, elided, park_thread, run_job, thread_running
 
 # The keys under a tile's screen, in order (names from ADBHandler.KEYS).
 QUICK_KEYS = ("back", "home", "recents", "power", "vol_down", "vol_up")
@@ -168,7 +168,7 @@ class _ElidedLabel(QLabel):
     def paintEvent(self, _event):
         painter = QPainter(self)
         rect = self.contentsRect()
-        text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, rect.width())
+        text = elided(self.fontMetrics(), self.text(), Qt.ElideRight, rect.width())
         self.style().drawItemText(painter, rect, int(Qt.AlignLeft | Qt.AlignVCenter),
                                   self.palette(), self.isEnabled(), text, QPalette.WindowText)
         painter.end()

@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QMenu, QSplitt
 
 from . import embedding, icons, theme
 from . import settings as settings_mod
-from .qtutil import exec_menu, menu_key, smart_minimum
+from .qtutil import elided, exec_menu, menu_key, smart_minimum
 
 MOST = 4
 MODES = ("auto", "compact", "pinned")
@@ -153,13 +153,13 @@ class _Head(QWidget):
         buttons = [b.x() for b in self.findChildren(QToolButton) if not b.isHidden()]
         room = min(buttons, default=self.width()) - 8 - left
         metrics = QFontMetrics(name_font)
-        name = metrics.elidedText(self.name, Qt.ElideRight, max(0, room))
+        name = elided(metrics, self.name, Qt.ElideRight, max(0, room))
         wide = metrics.horizontalAdvance(name)
         painter.setFont(name_font)
         painter.setPen(QColor(colours["text"]))
         painter.drawText(QRect(left, 0, wide + 2, self.height()), Qt.AlignVCenter, name)
         room -= wide + 9
-        place = QFontMetrics(place_font).elidedText(self.place, Qt.ElideRight, max(0, room))
+        place = elided(QFontMetrics(place_font), self.place, Qt.ElideRight, max(0, room))
         if place and place != "…":
             painter.setFont(place_font)
             painter.setPen(QColor(colours["dim"]))

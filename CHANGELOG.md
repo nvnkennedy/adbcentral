@@ -26,7 +26,7 @@ All notable changes are recorded here. Versions follow
 - Every row shows the serial under the name, and Recent calls a device by its name.
 - Duplicate opens the copy for editing first, as it is meant for another device.
 - The status bar shortens its texts instead of cutting them: the message first, with the whole
-  text as its hint.
+  text as its hint. At 125 and 150 % no text is cut in a place that has room for it any more.
 - The window can be narrower: the controls of Remote Control fold instead of holding it wide.
 - Downloads that go out through Windows' own network settings (a company proxy) no longer use
   an encoded PowerShell command line, which virus scanners stop. ADB Central for a remote PC
@@ -34,6 +34,8 @@ All notable changes are recorded here. Versions follow
 
 ### Fixed
 
+- **1.3.0 did not open its window on smaller screens**: 1366 x 768, or Full HD at 150 %, where
+  less than about 800 pixels of height are left. An error box was all that showed.
 - **In a narrow window the session tree opened behind a running screen.** The picture leaves the
   tree its place.
 - A recording whose recorder was ended while it saved was called saved. It is reported as cut

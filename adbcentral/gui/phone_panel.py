@@ -28,7 +28,7 @@ from ..results import OperationResult
 from . import theme
 from .icons import svg as icon_svg
 from .fileutil import copy_to_clipboard
-from .qtutil import cached_icon, close_jobs, exec_menu, run_job, unwrap
+from .qtutil import cached_icon, close_jobs, elided, exec_menu, run_job, unwrap
 
 # Item data role holding a row's display dict (kind, label, icon, tone, ...).
 ROW_ROLE = Qt.UserRole + 1
@@ -345,7 +345,7 @@ class _ElidedLabel(QLabel):
     def paintEvent(self, _event):
         painter = QPainter(self)
         rect = self.contentsRect()
-        text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, rect.width())
+        text = elided(self.fontMetrics(), self.text(), Qt.ElideRight, rect.width())
         self.style().drawItemText(
             painter, rect, int(self.alignment()), self.palette(), self.isEnabled(), text,
             self.foregroundRole(),
@@ -528,7 +528,7 @@ class _RowDelegate(QStyledItemDelegate):
         painter.drawText(
             title_rect,
             Qt.AlignLeft | Qt.AlignVCenter,
-            fm_title.elidedText(row.get("title") or "", Qt.ElideRight, title_w),
+            elided(fm_title, row.get("title") or "", Qt.ElideRight, title_w),
         )
 
         painter.setFont(small_font)
@@ -551,7 +551,7 @@ class _RowDelegate(QStyledItemDelegate):
             painter.drawText(
                 rest,
                 Qt.AlignLeft | Qt.AlignVCenter,
-                fm_small.elidedText(detail, Qt.ElideRight, int(rest.width())),
+                elided(fm_small, detail, Qt.ElideRight, int(rest.width())),
             )
         painter.restore()
 

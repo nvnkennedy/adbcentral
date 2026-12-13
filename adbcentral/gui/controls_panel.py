@@ -27,6 +27,7 @@ from ..results import CommandResult, OperationResult
 from . import theme
 from .device_commands import DeviceCommandDispatcher
 from .icons import icon
+from .qtutil import elided
 
 _NAV_H = 44            # Back / Home / Recents bar
 _TILE_H = 60           # quick-setting tiles and icon-over-label tiles
@@ -230,11 +231,11 @@ class _QuickTile(QWidget):
         p.setFont(name_font)
         p.setPen(QColor(c["text"]))
         p.drawText(text_x, y + name_fm.ascent(),
-                   name_fm.elidedText(self.name, Qt.ElideRight, text_w))
+                   elided(name_fm, self.name, Qt.ElideRight, text_w))
         p.setFont(cap_font)
         p.setPen(QColor(c["dim"]))
         p.drawText(text_x, y + name_fm.height() + cap_fm.ascent(),
-                   cap_fm.elidedText(self.caption, Qt.ElideRight, text_w))
+                   elided(cap_fm, self.caption, Qt.ElideRight, text_w))
         p.end()
 
 

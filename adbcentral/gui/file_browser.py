@@ -46,6 +46,7 @@ from .file_icons import file_icons
 from .fileutil import _alive, desktop_dir, download_dir, write_text_file
 from .icons import icon
 from .qtutil import (
+    elided,
     cached_icon, close_jobs, disconnect_signals, exec_menu, fit_on_screen, icon_only,
     park_thread, receiver_count, run_job, thread_running,
 )
@@ -693,7 +694,7 @@ class _PaneCount(QLabel):
         selection = text.rpartition(self.SEPARATOR)[2]
         if selection != text and metrics.horizontalAdvance(selection) <= width:
             return selection
-        return metrics.elidedText(text, Qt.ElideRight, width)
+        return elided(metrics, text, Qt.ElideRight, width)
 
 
 class _PaneNotice(QFrame):

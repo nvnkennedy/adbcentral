@@ -1581,6 +1581,9 @@ class MainWindow(QMainWindow):
             _log.exception("could not load the device pages")
 
     def resizeEvent(self, event):  # noqa: N802 (Qt's name)
+        if getattr(self, "_drawer", None) is None:
+            super().resizeEvent(event)  # (sized while it is still being built: __init__)
+            return
         self._fit_sessions_width(event.size().width())
         super().resizeEvent(event)
         self.side_by_side.look_again()
