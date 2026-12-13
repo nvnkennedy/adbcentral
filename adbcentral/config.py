@@ -185,7 +185,7 @@ class ADBConfig:
             if h and p is not None:
                 self.host, self.port = h, p
         # Normalise a remote adb-server host given WITH a port (e.g. the user
-        # typed "10.232.10.199:5037" or "[::1]:5037"): split the port out so we never build a
+        # typed "192.168.1.50:5037" or "[::1]:5037"): split the port out so we never build a
         # doubled "host:port:port" address that scrcpy/adb rejects with
         # "no host in '…:5037:5037'". Surrounding whitespace is always removed.
         if self.adb_server_host is not None:
