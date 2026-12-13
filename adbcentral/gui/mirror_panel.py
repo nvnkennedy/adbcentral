@@ -838,6 +838,17 @@ def _mp4_is_finalised(path) -> bool:
     return False
 
 
+def _mp4_is_cut_short(path) -> bool:
+    """True when the file began as an MP4 and has no index: its recorder was
+    killed, and a player may not open it."""
+    try:
+        with open(path, "rb") as fh:
+            begins = fh.read(8)[4:] == b"ftyp"
+    except OSError:
+        return False
+    return begins and not _mp4_is_finalised(path)
+
+
 def _file_stamp(path):
     """``(size, modified)`` of the file at *path*, or None when there is none.
 
@@ -5275,6 +5286,19 @@ class MirrorPanel(QWidget):
                 + "Some head units block screenrecord (secure "
                 "surface). Try a screenshot instead.",
             )
+            return
+        short = [p for p in parts if _mp4_is_cut_short(p)]
+        if short:
+            names = ", ".join(os.path.basename(p) for p in short)
+            self.log.emit("[WARNING] the recording was cut short, a player may not open it → "
+                          + ", ".join(short))
+            if not self._closing and not self._tile_notice(
+                    f"The recording was cut short → {names}"):
+                QMessageBox.warning(
+                    self, "Recording",
+                    "The recording was cut short: the recorder ended before it could finish "
+                    "the file. What was written is kept, but a player may not open it:\n\n"
+                    + "\n".join(parts))
             return
         if len(parts) == 1:
             self.log.emit(f"[OK] recording saved → {parts[0]}")

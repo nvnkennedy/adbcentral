@@ -406,3 +406,18 @@ def test_a_wait_for_a_save_that_was_given_up_is_told(rec, panel):
     assert not told["saved"] and told["reason"] == "closed" and "not waited for" in told["error"]
     rec.closes[0].done.emit(True)
     assert len(rec.events) == 2  # (said once)
+
+
+@pytest.mark.parametrize("data, saved", [(FINISHED, True), (CUT, False)])
+def test_a_file_that_was_cut_short_is_not_called_saved(rec, panel, monkeypatch, data, saved):
+    """scrcpy killed while it saved: "Saved recording" stood over a file no
+    player opens."""
+    said, warned, logged = [], [], []
+    monkeypatch.setattr(mp, "saved_dialog", lambda _p, path, _what: said.append(path))
+    monkeypatch.setattr(mp.QMessageBox, "warning", lambda *a, **_k: warned.append(a[2]))
+    panel.log.connect(logged.append)
+    with open(rec.path, "wb") as fh:
+        fh.write(data)
+    panel._record_finished([rec.path])
+    assert (said, len(warned)) == (([rec.path], 0) if saved else ([], 1))
+    assert logged[-1].startswith("[OK]" if saved else "[WARNING]") and rec.path in logged[-1]
