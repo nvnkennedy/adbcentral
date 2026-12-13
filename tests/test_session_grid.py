@@ -16,7 +16,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QToolButton  # noqa: E402
 
 import cutcheck  # noqa: E402
-from test_small_slot import _Handler, _NoAdb, _Quiet  # noqa: E402
+from test_small_slot import _Handler, _NoAdb, _Quiet, record  # noqa: E402
 from adbcentral.gui import embedding, screen_registry, session_grid as sg  # noqa: E402
 from adbcentral.gui import settings as settings_mod, split_workspace as sw  # noqa: E402
 from adbcentral.gui.control_api import ControlApi  # noqa: E402
@@ -361,6 +361,32 @@ def test_a_shell_that_comes_back_leaves_the_keyboard_where_it_is(window, qapp):
     _wait()
     assert window._current_tab() is b
     assert QApplication.focusWidget() is b.shell.android_widget.term  # (Terminal: its button)
+
+
+def test_a_recording_shows_in_its_cell_and_maximized(window):
+    """Side by side, and with the cell maximized: the bar in the recorded
+    session only, above its picture; the cells keep their sizes."""
+    tabs = _open_some(window, 4)
+    for tab in tabs:
+        tab.show_subtab("controls")
+    _pin(window, *tabs)
+    _wait(200)
+    grid, panel = window.side_by_side.grid, tabs[1].mirror_tab
+    sizes = [grid.cell(tab).size() for tab in tabs]
+    record(panel)
+    _wait(200)
+    bar = panel._rec_bar
+    assert [tab.mirror_tab._rec_bar.isVisible() for tab in tabs] == [False, True, False, False]
+    assert [grid.cell(tab).size() for tab in tabs] == sizes
+    for maximized in (None, tabs[1]):
+        grid.maximize(maximized)
+        _wait(200)
+        assert bar.isVisible() and bar.btn_stop.isVisible() and bar.width() == panel.width()
+        assert bar.geometry().bottom() < panel.container.mapTo(panel, QPoint(0, 0)).y()
+        assert panel.container.geometry().bottom() <= panel.rect().bottom()
+    grid.maximize(None)
+    panel._reset_record_state()
+    assert not bar.isVisible()
 
 
 def test_a_cell_is_maximized_and_esc_brings_the_others_back(window, qapp):

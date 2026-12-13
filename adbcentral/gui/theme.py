@@ -1105,6 +1105,15 @@ def stylesheet(name: str = "dark") -> str:
     QLabel#statePill[state="warn"] {{ color: {c["warn_text"]}; }}
     QLabel#statePill[state="error"] {{ color: {c["danger_text"]}; }}
     QWidget#pageToolbar {{ background: {c["win"]}; border-bottom: 1px solid {c["border"]}; }}
+    /* the bar over a screen that is recorded (gui/record_bar.py) */
+    QFrame#recordBar {{ background: {_mix(c["win"], c["danger"], 0.16 if is_light(name) else 0.36)}; border: none;
+        border-top: 1px solid {c["danger"]}; border-bottom: 1px solid {c["danger"]}; }}
+    QFrame#recordBar QLabel {{ background: transparent; color: {c["text"]}; font-size: 10.5pt; }}
+    QFrame#recordBar QLabel#recordDot {{ background: {hue("red", name)}; border-radius: 6px; }}
+    QFrame#recordBar QLabel#recordTitle {{ font-weight: 700; }}
+    QFrame#recordBar QLabel#recordTime {{ font-weight: 600; }}
+    QFrame#recordBar QLabel#recordFile {{ color: {c["dim"]}; }}
+    QFrame#recordBar QPushButton#recordStop {{ padding: 4px 12px; }}
     QFrame#card {{ background: {c["panel"]}; border: 1px solid {c["border"]}; border-radius: 8px; }}
     QWidget#cardHeader {{ background: transparent; border-bottom: 1px solid {c["border"]}; }}
     QLabel#cardTitle {{ color: {c["section_text"]}; font-size: 10pt; font-weight: 600; }}

@@ -481,6 +481,46 @@ def _remote_control_cut(window) -> str:
     return ""
 
 
+def test_a_recording_is_shown_whole_in_a_small_area_and_asks_for_no_more_room(qapp, window):
+    problem = _recording_cut(window)
+    del window  # (a failure's traceback must not keep the window past its teardown)
+    assert not problem, problem
+
+
+def record(panel, path="C:/videos/recording-disp2-20261213-101500.mp4"):
+    """As if *panel*'s screen were recorded (no scrcpy, no device)."""
+    panel._rec_path, panel._recording, panel._rec_mode = path, True, "device"
+    panel._refresh_buttons()
+    panel._record_runs()
+
+
+def _recording_cut(window) -> str:
+    window.phone.show_subtab("controls")
+    _wait(300)
+    panel = window.phone.mirror_tab
+    for slot in ((617, 420), SLOTS["125%"]) + HOST_SLOTS:
+        _in_slot(window, slot)
+        before = embedding.minimum_report(window)
+        record(panel)
+        _settle(window)
+        names = not _names_shown(window)  # (see _cut)
+        now, bar = embedding.minimum_report(window), panel._rec_bar
+        picture = panel.container.mapTo(panel, panel.container.rect().topLeft())
+        if now["min_height"] > before["min_height"] or now["min_width"] > before["min_width"]:
+            return f"{slot}: needs {now} for the recording, {before} before"
+        if not bar.isVisible() or bar.geometry().bottom() >= picture.y():
+            return f"{slot}: the bar at {bar.geometry()}, the picture at {picture}"
+        if panel.container.geometry().bottom() > panel.rect().bottom():
+            return f"{slot}: the picture reaches out of its card"
+        if _cut(window, page_list=names):
+            return f"{slot}: " + _cut(window, page_list=names)
+        panel._reset_record_state()
+        _settle(window)
+        if bar.isVisible():
+            return "the bar stayed"
+    return ""
+
+
 def test_a_head_units_displays_show_whole_in_a_small_area(qapp, window):
     problem = _head_unit_cut(window)
     del window  # (a failure's traceback must not keep the window past its teardown)

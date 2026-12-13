@@ -280,7 +280,7 @@ class ScreenTile(DisplayTile):
         container = self.panel.container
         if self.panel.isHidden() or container.height() <= 0 or self.height() <= 0:
             return 0
-        return max(0, self.height() - container.height())
+        return max(0, self.height() - container.height() - self.panel.record_bar_height())
 
     def sync_device(self) -> None:
         """The device turned out to be a car, a tablet…: its icon follows."""

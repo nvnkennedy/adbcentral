@@ -40,6 +40,7 @@ from .fileutil import download_dir, saved_dialog
 from .flowlayout import ToolbarFlowLayout
 from .icons import icon as _icon
 from .qtutil import FunctionThread, park_thread, thread_running
+from .record_bar import RecordBar
 from .session_grid import frame_cell_of
 
 _log = logging.getLogger(__name__)
@@ -2046,6 +2047,11 @@ class MirrorPanel(QWidget):
         self._rec_overwrites = None  # _file_stamp of a file already at _rec_path
         self._rec_error = ""  # why the last recording failed, for the exit's report
         self._rec_abandoned = False  # the exit was told not to wait for its save
+        self._rec_began = None  # when the recording really ran (time.monotonic())
+        self._rec_display_id = None
+        self._rec_part = 1  # of a recording on the device: the file it is at
+        self._rec_told = None  # what a host was told of it (recording_started)
+        self._rec_why = ""  # what ended it: "stopped", "closed", "device-gone"
         self._rec_thread = None
         self._rec_stop = None
         self._rec_mode = None  # "integrated" (the screen's scrcpy) | "device" (screenrecord)
@@ -2319,6 +2325,13 @@ class MirrorPanel(QWidget):
         self.status.linkActivated.connect(self._on_status_link)
         lay.addWidget(self.status)
 
+        # While the screen is recorded: directly above the picture, in a row
+        # of its own (scrcpy's window hides whatever lies under it).
+        self._rec_bar = RecordBar()
+        self._rec_bar.hide()
+        self._rec_bar.stop_requested.connect(self._toggle_record)
+        lay.addWidget(self._rec_bar)
+
         self._key_batcher = None
         # A click on the embedded video arrives as WM_PARENTNOTIFY while SDL is
         # still handling it; take the keyboard a moment later (see
@@ -2351,7 +2364,7 @@ class MirrorPanel(QWidget):
             on_key_release=self._release_key,
             on_paste=lambda text: self.log.emit(device_paste_message(text)),
         )
-        self.container.setMinimumHeight(200)
+        self.container.setMinimumHeight(self._PICTURE_MIN_H)
         self.container.installEventFilter(self)  # click margins -> focus mirror
         # Idle state shown over the video area: a device-shaped frame with the
         # same Start / Separate window actions as the toolbar. The area turns
@@ -4036,6 +4049,7 @@ class MirrorPanel(QWidget):
         self._sync_renderer_controls()
         self._sync_video_surface(active)
         self._sync_zoom_controls()
+        self._sync_record_bar()
         self._note_toolbar_width()
 
     def _popout_mirror(self):
@@ -4493,8 +4507,8 @@ class MirrorPanel(QWidget):
         return float(empty.aspect) if empty is not None else 16.0 / 9.0
 
     def chrome_height(self, width=None) -> int:
-        """Height taken above the video area (toolbar, status line): as laid out
-        now, or — given a panel *width* — what it would be at that width (the
+        """Height taken above the video area (toolbar, status line, the bar of
+        a recording): as laid out now, or — given a panel *width* — what it would be at that width (the
         toolbar wraps onto more rows when the panel is narrower than
         :meth:`toolbar_width`)."""
         container = getattr(self, "container", None)
@@ -4510,7 +4524,12 @@ class MirrorPanel(QWidget):
             status = self.status.heightForWidth(max(1, int(width)))
             if status <= 0:
                 status = self.status.sizeHint().height()
-        return bar + status
+        return bar + status + self.record_bar_height()
+
+    def record_bar_height(self) -> int:
+        """The height of the bar over a screen that is recorded (0: none shows)."""
+        bar = self.__dict__.get("_rec_bar")
+        return bar.sizeHint().height() if bar is not None and not bar.isHidden() else 0
 
     def toolbar_width(self, names: bool = False) -> int:
         """Width the screen toolbar needs to fit on ONE row (its shown items,
@@ -4916,6 +4935,70 @@ class MirrorPanel(QWidget):
             self.status.setText("")
             self.status.hide()
 
+    # The picture's least height.  The bar of a recording takes its row from
+    # it: a page that just fits its window, or a host's area, still does.
+    _PICTURE_MIN_H = 200
+
+    def _sync_record_bar(self) -> None:
+        """The red bar above the picture: from the moment the recording really
+        runs until its file is saved."""
+        bar = self.__dict__.get("_rec_bar")
+        if bar is None:
+            return
+        height, saving = self.record_bar_height(), self._record_finalizing
+        running = self._recording and self._rec_began is not None
+        state = "saving" if saving else (self._rec_part if running else None)
+        if state == self.__dict__.get("_rec_bar_state"):
+            return
+        self._rec_bar_state = state
+        if saving:
+            bar.show_saving(self._rec_path)
+        elif running:
+            bar.show_recording(self._rec_path, time.monotonic() - self._rec_began, self._rec_part)
+        else:
+            bar.end()
+        if state is not None:
+            bar.show()
+            if self._rec_status_text and self.status.text() == self._rec_status_text:
+                self.status.hide()  # (the same once more)
+        now = self.record_bar_height()
+        self.container.setMinimumHeight(self._PICTURE_MIN_H - now)
+        if now != height:
+            self.toolbar_changed.emit()  # (the picture's room changed: the owner plans again)
+
+    def _record_runs(self) -> None:
+        """The recording really runs now: show it, and tell a host."""
+        if self._rec_began is None and self._recording:
+            self._rec_began = time.monotonic()
+            self._tell_record_started()
+            self._sync_record_bar()
+
+    def _tell_record_started(self) -> None:
+        if self._rec_told is None:
+            self._rec_told = {"serial": str(getattr(self.handler, "serial", None) or ""),
+                              "display": int(self._rec_display_id or 0),
+                              "file": self._rec_path or ""}
+            busy.tell("recording_started", **self._rec_told)
+
+    def _tell_record_stopped(self, files, error="", why="") -> None:
+        """``recording_stopped``, once for every ``recording_started``: the
+        *files* there are, and whether they can be played."""
+        if self._rec_told is None:
+            if not files:
+                return  # it never ran
+            self._tell_record_started()
+        told, self._rec_told = self._rec_told, None
+        if files and not error and not all(_mp4_is_finalised(path) for path in files):
+            error = "the file was not finished: a player may not open it"
+        busy.tell("recording_stopped", **{**told, "file": files[0] if files else told["file"]},
+                  files=list(files), saved=bool(files) and not error,
+                  reason=self._rec_why or why or ("failed" if error else "ended"), error=error)
+
+    def abandon_recording(self) -> None:
+        """The exit does not wait any longer for this recording's save."""
+        self._rec_abandoned = True
+        self._tell_record_stopped([], "the save was not waited for", "closed")
+
     def _toggle_record(self):
         if self._record_finalizing:
             self._set_record_status("Saving the previous recording to your PC…")
@@ -4951,6 +5034,7 @@ class MirrorPanel(QWidget):
         self._rec_overwrites = _file_stamp(path)
         self._rec_error, self._rec_abandoned = "", False
         self._rec_display_id = disp_id
+        self._rec_began, self._rec_part, self._rec_told, self._rec_why = None, 1, None, ""
         self._recording = True
         self._record_finalizing = False
         busy.changed()
@@ -5045,14 +5129,16 @@ class MirrorPanel(QWidget):
         self._rec_thread.part.connect(self._record_part)
         self._rec_thread.start()
         self._set_record_status(f"● Recording{disp_str} the device screen → {path}")
+        self._record_runs()
         self.log.emit(
             f"[OK] recording{disp_str} at {br} (device-side; auto-continues past "
             f"the ~3-min Android cap) → {path}"
         )
 
-    def _stop_record(self, *, restore_view=True):
+    def _stop_record(self, *, restore_view=True, why="stopped"):
         if not self._recording:
             return
+        self._rec_why = why
         self._recording = False
         self._record_finalizing = True
         self._rec_restore_after_finish = bool(restore_view)
@@ -5113,6 +5199,8 @@ class MirrorPanel(QWidget):
             QTimer.singleShot(0, lambda spec=dict(restore): self.start(**spec))
 
     def _record_part(self, n):
+        self._rec_part = int(n)
+        self._sync_record_bar()
         self._set_record_status(
             f"● Recording — part {n} (Android caps each clip at "
             f"~3 min; the previous part was saved)…"
@@ -5124,6 +5212,7 @@ class MirrorPanel(QWidget):
         self._record_finalizing = False
         self._rec_integrated_starting = False
         self._rec_mode = None
+        self._rec_began = None
         self._rec_stop = None
         thread, self._rec_thread = self._rec_thread, None
         park_thread(thread)
@@ -5161,6 +5250,7 @@ class MirrorPanel(QWidget):
         # on a display tile, as its own status line below).
         self._clear_record_status()
         parts = [p for p in (parts or []) if p and self._recording_written(p)]
+        self._tell_record_stopped(parts, "" if parts else "the recording saved no data")
         if not parts:
             bad = self._rec_path or ""
             old_kept = (
@@ -5208,6 +5298,7 @@ class MirrorPanel(QWidget):
         self._reset_record_state()
         self._clear_record_status()
         self._rec_error = str(msg)
+        self._tell_record_stopped([], str(msg), "failed")
         self.log.emit(f"[ERROR] recording: {msg}")
         if self._closing:
             return
@@ -5841,14 +5932,17 @@ class MirrorPanel(QWidget):
         self._rec_restore_after_finish = False
         self._reset_record_state()
         self._clear_record_status()
-        if not self._recording_written(path):
+        written = self._recording_written(path)
+        if not written:
             text = "The recording saved no data."
         elif _mp4_is_finalised(path):
+            self._tell_record_stopped([path], why="hung")
             return f"The recording is saved: {path}"
         else:
             text = (f"The recording was cut short: what was written is kept in {path}, but "
                     "a player may not open it, as scrcpy could not finish the file.")
         self._rec_error = text
+        self._tell_record_stopped([path] if written else [], text, "hung")
         return text
 
     def _on_device_gone(self, device) -> None:
@@ -5872,7 +5966,7 @@ class MirrorPanel(QWidget):
         if not coming and not (self._embed_on and self._scrcpy is not None):
             return False
         if self._recording and self._rec_mode == "integrated" and self._scrcpy is not None:
-            self._stop_record(restore_view=False)
+            self._stop_record(restore_view=False, why="device-gone")
             self._how_ended = "device-gone"
             return True
         if coming:
@@ -5915,6 +6009,9 @@ class MirrorPanel(QWidget):
             self._became_ready = True
             self._dismiss_next_step()
             self.screen_ready.emit()
+        if (self._rec_began is None and self._recording and self._rec_mode == "integrated"
+                and (self._became_ready or self._recording_written(self._rec_path))):
+            self._record_runs()  # (scrcpy records from the picture it shows first)
         if not self._video_reported:
             self._report_video_size()
             if self._picture_overdue():
@@ -6675,9 +6772,9 @@ class MirrorPanel(QWidget):
             # stop path (WM_CLOSE / Ctrl+Break, then a long wait).  The plain
             # viewer stop (5 s, then kill) truncated the MP4 when a tab was
             # closed mid-recording.
-            self._stop_record(restore_view=False)
+            self._stop_record(restore_view=False, why="closed")
             return
-        self._recording = False
+        self._recording, self._rec_why = False, "closed"
         if self._rec_stop is not None:
             self._rec_stop.set()
 
@@ -6930,7 +7027,7 @@ def finish_recordings(window) -> bool:
     dialog.deleteLater()
     if dialog.skipped:
         for panel, _path in saves:
-            panel._rec_abandoned = True  # (not waited for again by a second close)
+            panel.abandon_recording()  # (not waited for again by a second close)
         _log.warning("closed without waiting for %d recording(s) to be saved", len(saves))
         return False
     lost = [(panel, path) for panel, path in saves if not panel._recording_written(path)]
