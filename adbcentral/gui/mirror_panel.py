@@ -4889,6 +4889,7 @@ class MirrorPanel(QWidget):
             self._video_aspect = None
             self._shape_stamp = None  # (a running screen's log tells it again)
         self._fixed_display = True
+        self.container.setMinimumHeight(self._least_picture())
         self._displays = [display]
         self._displays_loaded = True
         self.cmb_display.blockSignals(True)
@@ -4953,7 +4954,12 @@ class MirrorPanel(QWidget):
 
     # The picture's least height.  The bar of a recording takes its row from
     # it: a page that just fits its window, or a host's area, still does.
-    _PICTURE_MIN_H = 200
+    _PICTURE_MIN_H = 160
+    _TILE_PICTURE_MIN_H = 200  # a page of tiles scrolls
+
+    def _least_picture(self) -> int:
+        least = self._TILE_PICTURE_MIN_H if self._fixed_display else self._PICTURE_MIN_H
+        return least - self.record_bar_height()
 
     def _sync_record_bar(self) -> None:
         """The red bar above the picture: from the moment the recording really
@@ -4978,7 +4984,7 @@ class MirrorPanel(QWidget):
             if self._rec_status_text and self.status.text() == self._rec_status_text:
                 self.status.hide()  # (the same once more)
         now = self.record_bar_height()
-        self.container.setMinimumHeight(self._PICTURE_MIN_H - now)
+        self.container.setMinimumHeight(self._least_picture())
         if now != height:
             self.toolbar_changed.emit()  # (the picture's room changed: the owner plans again)
 

@@ -183,7 +183,7 @@ settings that changed; also an `event_received` of type `settings_changed`).
 
 Some of ADB Central's pages need more room than others (in a program scaled to 125 %,
 with a phone's tab open and the menu bar hidden, from about 420 × 180 for Phone to
-420 × 370 for Remote Control: see "The minimum size" under
+420 × 330 for Remote Control: see "The minimum size" under
 [Coming from TurboADB](#coming-from-turboadb)). `minimum_changed` says how big the
 widget must be, in your program's own pixels, so that ADB Central is not cut off (also
 `view.adbcentral_minimum`). With
@@ -812,7 +812,7 @@ PySide6 the executable of the Windows wheel is started (see
   settings' `window` section.
 - **The minimum size** is the page's on screen. With a phone's tab open and the menu bar
   hidden, in ADB Central's pixels: 420 wide for every page, and Terminal 210 high, Logcat
-  241, Files 284, Remote Control 366, Apps 295, Phone 178 (the menu bar adds 29; before
+  241, Files 284, Remote Control 326, Apps 295, Phone 178 (the menu bar adds 29; before
   1.4.0 the width was 597 to 680, TurboADB 7.1.1 asked 676 × 340 for every page). The height is the one at the width
   ADB Central has: in a narrower area a page's toolbar wraps onto more rows and needs
   more, and the `min_size` event says so. Where the pages need the width, or the area

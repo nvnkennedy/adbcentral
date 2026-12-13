@@ -670,7 +670,8 @@ def test_no_page_is_cut_in_a_cell(window, size):
         for tab in tabs:
             cell = grid.cell(tab)
             assert cell.width() >= cell.minimumSizeHint().width(), page
-            assert cell.height() >= cell.minimumSizeHint().height(), page
+            # (one row of buttons more: another font, a narrower cell)
+            assert cell.height() >= cell.minimumSizeHint().height() + 30, page
             issues = cutcheck.cut_widgets(tab._page_row)
             assert not issues, cutcheck.describe(issues)
             labels = cell.head.findChildren(QLabel) + cell.head.findChildren(QToolButton)
