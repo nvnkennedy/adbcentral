@@ -98,6 +98,9 @@ DEFAULTS = {
     "sessions_layout": "auto",
     "grid_sessions": [],
     "grid_shares": [],
+    # Whether the session tree stands beside the pages: as the user left it
+    # (its handle, Ctrl+B).  Older files hold "tree_pinned": read, and ignored.
+    "sessions_shown": True,
     # How the Apps page lays out the packages: "list" (one column) or
     # "columns" (top to bottom, then across the page).
     "apps_view": "list",

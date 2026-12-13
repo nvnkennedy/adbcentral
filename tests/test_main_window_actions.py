@@ -1229,6 +1229,7 @@ def test_check_for_updates_asks_whether_pip_can_update_off_the_ui_thread(
 # the window's keys, and what each one runs
 KEYS = {"Ctrl+N": "new_session", "Ctrl+T": "open_connect", "Ctrl+S": "save_active_output",
         "Ctrl+Q": "close", "Ctrl+W": "_close_current_tab", "Ctrl+B": "_toggle_devices",
+        "Ctrl+Shift+B": "_toggle_devices",
         "Ctrl+Return": "open_selected", "F1": "_open_docs", "F11": "toggle_work_area"}
 
 

@@ -110,12 +110,11 @@ def test_a_device_on_another_pc_is_connected_while_its_tab_is(win):
 
 def test_the_panel_is_wider_in_a_wide_window_only(win):
     """A host's small area keeps the narrow panel (its minimum counts it)."""
-    panel = win._sidebar_dock.widget()
+    panel = win._sidebar_dock
     for width, want in ((1366, mw._SESSIONS_WIDTH + mw._SESSIONS_ROOMY_EXTRA),
                         (930, mw._SESSIONS_WIDTH)):
         win._fit_sessions_width(width)
         assert panel.minimumWidth() == panel.maximumWidth() == want
-        assert win._sessions_popup.minimumWidth() == want
 
 
 def test_while_the_devices_are_unknown_no_row_claims_a_state(win):
@@ -186,7 +185,7 @@ def test_a_pinned_session_that_is_open_comes_to_the_front(tabs, qapp, monkeypatc
         tabs.quick.setText("bench 2")
         tabs._quick_enter()
     assert tabs.tabs.count() == 2 and tabs.tabs.currentIndex() == 0
-    assert tabs._sessions_popup.isHidden()  # the floating tree closes on a pick
+    assert tabs._sessions_open()  # the tree stays as it was
 
 
 def test_another_session_that_is_not_pinned_follows_the_setting(tabs, monkeypatch):

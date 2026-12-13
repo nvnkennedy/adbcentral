@@ -109,6 +109,9 @@ def window(qapp, tmp_path, monkeypatch):
                                               "manufacturer": "Google", "model": "Pixel 8 Pro"})
     _wait(300)
     win.phone = tab
+    # the pages at the width of the area (beside the tree they have less, and
+    # the stand-in font of these tests is far wider than Windows')
+    win._drawer.set_wanted(False)
     yield win
     win.close()
     win.deleteLater()
@@ -193,7 +196,7 @@ def _cut(win, *, page_list=True):
     too: at 1100 x 600 it shows the pages' names, and the offscreen test
     platform's stand-in font is far wider than Windows' (Terminal: 94 px,
     where the real list shows it whole in 68)."""
-    skip = [w for w in (win.findChild(QWidget, "sidebarDock"),) if w is not None]
+    skip = [w for w in (win.findChild(QWidget, "sidebarPanel"),) if w is not None]
     if not page_list:
         skip += win.findChildren(QWidget, "pageBar")
     issues = cutcheck.cut_widgets(win, skip=skip)
@@ -581,37 +584,31 @@ def test_the_start_pages_card_sits_in_the_middle(qapp, start_window):
         assert abs(dx) <= 2 and abs(dy) <= 2, f"the card {dx}, {dy} px from the middle at {slot}"
 
 
-def test_a_host_area_narrower_than_the_window_floats_the_session_tree(qapp, start_window):
-    """The window stayed at its minimum, wider than the area, and the host
-    cut it, the start page's card with it.  Now the tree floats over the
-    page (Sessions opens it) and the window fits the area, the card whole and
-    in its middle; with room again the tree docks beside the page."""
+def test_a_host_area_with_no_room_for_the_tree_shows_the_page_whole(qapp, start_window):
+    """The window fits the area, the start page's card whole and in its
+    middle, the tree out of the way until its handle lays it over the page;
+    with room again the tree is beside the page.  The minimum the host is told
+    never counts the tree."""
     win = start_window
     _in_slot(win, (1049, 562))
-    docked = win.minimumSize().width()
-    assert not win._sidebar_dock.isHidden()
-    narrow = QSize(docked - 120, 480)
-    for _ in range(3):  # as the embedder does, every time it follows the area
-        win.fit_host_area(narrow)
-        _in_slot(win, (narrow.width(), narrow.height()))
-    assert win._sidebar_dock.isHidden() and not win._sessions_open()
+    least = win.minimumSize().width()
+    beside = win._drawer
+    assert not win._sidebar_dock.isHidden() and not beside.is_over()
+    both = max(least, 22 + beside.PAGE_LEAST) + win._sidebar_dock.width()
+    narrow = QSize(max(least, both - 100), 480)
+    win.fit_host_area(narrow)
+    _in_slot(win, (narrow.width(), narrow.height()))
+    assert not win._sessions_open() and not win._sidebar_handle.isHidden()
     assert win.width() == narrow.width(), f"{win.width()} wide in an area of {narrow.width()}"
     assert win.welcome.isVisible() and not _cut(win), _cut(win)
     dx, dy = _card_centre_offset(win)
     assert abs(dx) <= 2 and abs(dy) <= 2
-    win.fit_host_area(QSize(docked - 10, 480))  # (not yet: no back and forth at the edge)
-    assert win._sidebar_dock.isHidden()
-    win.fit_host_area(QSize(docked + 40, 562))
-    _in_slot(win, (docked + 40, 562))
-    assert not win._sidebar_dock.isHidden()  # docked again
-    # narrow again: Sessions opens the tree over the page; closed by hand, it
-    # stays closed when the room comes back (the user's choice)
-    win.fit_host_area(narrow)
-    _in_slot(win, (narrow.width(), narrow.height()))
-    win._toggle_devices(True)
-    _wait(100)
-    assert win._sessions_open() and win._sidebar_dock.isHidden()
-    win._toggle_devices(False)
-    win.fit_host_area(QSize(docked + 40, 562))
-    _in_slot(win, (docked + 40, 562))
+    page = win.tabs.geometry()
+    win._sidebar_handle.click()
+    assert beside.is_over() and win.tabs.geometry() == page  # (the page stays as it is)
+    assert win._sidebar_handle.geometry().left() == win._sidebar_dock.geometry().right() + 1
+    win._sidebar_handle.click()
     assert not win._sessions_open()
+    _in_slot(win, (both + 40, 562))
+    assert win._sessions_open() and not beside.is_over()
+    assert win.minimumSize().width() == least

@@ -594,7 +594,7 @@ if Signal is not None:
             area = QSize(max(1, round(size[0] / ratio)), max(1, round(size[1] / ratio)))
             fit = getattr(window, "fit_host_area", None)
             if callable(fit):
-                fit(area)  # (a narrow area: the session tree floats, see MainWindow)
+                fit(area)  # (the sessions side by side go by it, see MainWindow)
             # What Qt can set: never smaller than the window's minimum.  Asked
             # for the area itself, a window clamped to its minimum never
             # equalled it, and was resized again every POLL_MS, for ever.

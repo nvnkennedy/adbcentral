@@ -205,7 +205,7 @@ def test_the_values_are_those_adb_central_uses_and_a_password_is_never_read_back
     assert values["duplicate_device_action"] == "full"  # 1.1.0: "ask" reads as full
     assert values["logcat_format"] == "threadtime"  # not a format: the default
     assert values["layout"] == "compact" and values["adb_path"] == r"C:\old\adb.exe"
-    assert values["tree_pinned"] is False and values["history_limit_mb"] == 1024
+    assert values["sessions_shown"] is True and values["history_limit_mb"] == 1024
     assert values["deploy_password"] == {"set": True}
     assert "hunter2" not in json.dumps(values)
     settings.set_deploy_password("")
@@ -643,13 +643,13 @@ def test_the_window_shows_a_change_without_saving_it(window, settings_file):
     console = AnsiConsole()
     try:
         shown = window.apply_settings_live(
-            {"term_font_size": 21, "layout": "compact", "tree_pinned": True,
+            {"term_font_size": 21, "layout": "compact", "sessions_shown": False,
              "mute_popups_with_log": False, "theme": "light"}, {})
-        assert set(shown) == {"term_font_size", "layout", "tree_pinned",
+        assert set(shown) == {"term_font_size", "layout", "sessions_shown",
                               "mute_popups_with_log", "theme"}
         assert console._font_size == 21
         assert window.layout_mode() == "compact"
-        assert window._tree_pin.isChecked()
+        assert not window._sessions_open() and not window._drawer.wanted
         assert window.log_panel.chk_silent.isChecked() is False
         assert theme._ACTIVE_NAME == "light"
         assert not settings_file.exists()  # shown only: the API saved (or not) already

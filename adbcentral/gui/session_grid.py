@@ -671,8 +671,11 @@ class GridKeeper(QObject):
                      window.height() - sum(row.sizeHint().height() for row in rows))
 
     def page_room(self) -> QSize:
-        tabs = self.window.tabs
-        return QSize(tabs.width(), tabs.height() - tabs.tabBar().sizeHint().height())
+        """A tab's page, with the session tree out of the way: where both do
+        not fit, the sessions side by side come before the tree."""
+        window = self.window
+        return QSize(window._drawer.page_width(),
+                     window.tabs.height() - window.tabs.tabBar().sizeHint().height())
 
     def _holds_still(self) -> bool:
         """The work area (F11) or a maximized screen is on: they hide the
@@ -879,6 +882,8 @@ class GridKeeper(QObject):
                 self._into_cells(show)
             else:
                 self._back_to_tabs(show)
+            window._drawer.need_for_page(
+                room_for(len(self.sessions)).width() if self.grid is not None else 0)
         finally:
             tabs.blockSignals(False)
             tabs.setUpdatesEnabled(True)

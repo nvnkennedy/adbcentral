@@ -13,7 +13,6 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QThread, Qt, Signal  # noqa: E402
 
 import adbcentral.gui.main_window as mw  # noqa: E402
-from adbcentral.devices import Device  # noqa: E402
 from adbcentral.gui import embedding, icons, theme  # noqa: E402
 from adbcentral.gui.qtutil import BRANCH_OPEN, INDENT  # noqa: E402
 
@@ -78,16 +77,13 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(mw, "DeviceTab", _stand_in_tab_class())
     monkeypatch.setattr(mw, "user_path", lambda name: str(tmp_path / name))
     monkeypatch.setattr(mw.settings_mod, "update", lambda changes: None)
-    pinned = {"tree_pinned": False}
-    real_get = mw.settings_mod.get
-    monkeypatch.setattr(mw.settings_mod, "get",
-                        lambda key, default=None: pinned[key] if key in pinned
-                        else real_get(key, default))
     monkeypatch.setattr(mw.MainWindow, "_log", lambda self, text: None)
     win = mw.MainWindow()
-    win._pinned = pinned
+    win.setWindowState(Qt.WindowNoState)  # (maximized, it is as big as the test's screen)
     win.resize(1366, 768)
     win.show()
+    qapp.processEvents()
+    win.resize(1366, 768)
     qapp.processEvents()
     yield win
     win.close()
@@ -111,15 +107,15 @@ def test_the_new_part_names_are_aliases_of_the_old_ones(window):
 
 
 def test_the_menu_bar_and_the_tab_row_hold_everything(window):
-    """1.0.0: the menu bar on its row, then one tab row: Sessions, the device
-    tabs, New ▾, Quick connect and the work area.  No toolbar row; its part
+    """1.0.0: the menu bar on its row, then one tab row: the device tabs,
+    New ▾, Quick connect and the work area.  No toolbar row; its part
     name (ribbon / toolbar) now names the tab row's commands."""
     assert window.menuWidget() is window.menuBar()
     from PySide6.QtWidgets import QToolBar
 
     assert window.findChildren(QToolBar) == []  # no toolbar row
     tabs = window.tabs
-    assert tabs.cornerWidget(Qt.TopLeftCorner) is window._sessions_btn
+    assert tabs.cornerWidget(Qt.TopLeftCorner) is None  # (the tree has its handle)
     assert tabs.cornerWidget(Qt.TopRightCorner) is window._ribbon
     # the row keeps its height with no tab open (the start page has the commands too)
     assert tabs.count() == 0 and tabs.tabBar().sizeHint().height() >= 20
@@ -181,44 +177,6 @@ def test_view_layout_switches_standard_and_compact(window, qapp):
 
 
 # ---- the session tree ------------------------------------------------------------------
-def test_the_tree_stands_beside_the_start_page_and_folds_for_a_device(window, qapp):
-    assert not window._sidebar_dock.isHidden()  # the start page: docked
-    window._add_device_tab({"name": "Pixel", "type": "usb", "serial": "S1"}, "Pixel")
-    qapp.processEvents()
-    assert window._sidebar_dock.isHidden() and window._sessions_popup.isHidden()
-    assert not window._sessions_btn.isHidden()  # Sessions brings it back
-    window._close_tab(window.tabs.indexOf(window.tabs.widget(0)))
-    qapp.processEvents()
-    assert not window._sidebar_dock.isHidden()
-
-
-def test_sessions_floats_over_a_device_and_closes_on_esc(window, qapp):
-    from PySide6.QtCore import QEvent
-    from PySide6.QtGui import QKeyEvent
-
-    window._add_device_tab({"name": "Pixel", "type": "usb", "serial": "S1"}, "Pixel")
-    qapp.processEvents()
-    window._sessions_btn.click()
-    qapp.processEvents()
-    popup = window._sessions_popup
-    assert not popup.isHidden() and window._sidebar_dock.isHidden()
-    assert window._sessions_btn.isChecked() and window.ui_parts()["sidebar"] is True
-    assert window._sessions_view.parentWidget() is popup
-    assert popup.width() == mw._SESSIONS_WIDTH
-    qapp.sendEvent(window.live_list, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
-    assert popup.isHidden() and not window._sessions_btn.isChecked()
-
-
-def test_a_pinned_tree_stays_beside_the_pages(window, qapp):
-    window._pinned["tree_pinned"] = True
-    window._add_device_tab({"name": "Pixel", "type": "usb", "serial": "S1"}, "Pixel")
-    qapp.processEvents()
-    assert not window._sidebar_dock.isHidden() and window._sessions_popup.isHidden()
-    window._toggle_devices(False)
-    window._toggle_devices(True)  # pinned: docked, not floating
-    assert not window._sidebar_dock.isHidden()
-
-
 def test_the_tree_header_is_level_with_the_tabs(window, qapp):
     window._add_device_tab({"name": "Pixel", "type": "usb", "serial": "S1"}, "Pixel")
     window._toggle_devices(True)
@@ -226,12 +184,6 @@ def test_the_tree_header_is_level_with_the_tabs(window, qapp):
         qapp.processEvents()
     window._sync_session_header()
     assert window._session_header.height() == max(window.tabs.tabBar().height(), 24)
-
-
-def test_sessions_tells_how_many_devices_are_connected(window, qapp):
-    window._on_devices([Device(serial="R58M123", state="device", model="Pixel"),
-                        Device(serial="HU77", state="unauthorized", model="HU")])
-    assert "2 devices connected" in window._sessions_btn.toolTip()
 
 
 def test_a_narrow_area_keeps_the_minimum_the_page_list_shows_icons(qapp, monkeypatch):
@@ -388,13 +340,13 @@ def test_the_work_area_hides_everything_but_the_tabs_and_brings_it_back(window, 
     before = window.ui_parts()
     window.toggle_work_area()
     assert window.menuBar().isHidden() and window.statusBar().isHidden()
-    assert window._dev_btn.isHidden() and window.quick.isHidden() and window._sessions_btn.isHidden()
+    assert window._dev_btn.isHidden() and window.quick.isHidden()
     assert not window._work_button.isHidden()  # ⛶ brings it all back
-    assert window._sidebar_dock.isHidden() and window._sessions_popup.isHidden()
+    assert window._sidebar_dock.isHidden() and window._sidebar_handle.isHidden()
     assert window._work_button.isChecked()
     window.toggle_work_area()
     assert window.ui_parts() == before and not window._work_button.isChecked()
-    assert not window._sessions_btn.isHidden() and not window._dev_btn.isHidden()
+    assert not window._sidebar_handle.isHidden() and not window._dev_btn.isHidden()
 
 
 def test_a_host_asking_for_parts_leaves_the_work_area(window, qapp):
