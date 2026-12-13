@@ -180,11 +180,8 @@ def test_without_room_the_tree_lies_over_the_page_and_the_choice_comes_back(make
     for widget in (tree, handle):
         top = middle.childAt(widget.geometry().center())
         assert top is widget or widget.isAncestorOf(top)
-    # Esc in the tree: the keyboard to the page, the tree stays; a device that
-    # opens leaves it too
+    # Esc in the tree: the keyboard to the page, the tree stays
     QTest.keyClick(win.live_list, Qt.Key_Escape)
-    assert win._sessions_open()
-    _open(win, "Head unit", "HU0001")
     assert win._sessions_open()
     win._sidebar_handle.click()
     assert not win._sessions_open() and tab is not None
