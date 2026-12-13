@@ -458,7 +458,7 @@ def test_a_recording_saved_over_an_old_file_is_reported_as_saved(rec, app, monke
     panel.log.connect(logs.append)
     try:
         with open(rec.path, "wb") as fh:
-            fh.write(b"\x00\x00\x00\x20ftypisom")
+            fh.write(b"\x00\x00\x00\x08ftyp\x00\x00\x00\x08moov")  # (finished)
         panel._toggle_record()
         rec.record_closes[0].done.emit(True)
         assert saved == [rec.path]
