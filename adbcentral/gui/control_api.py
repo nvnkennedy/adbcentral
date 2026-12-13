@@ -342,6 +342,7 @@ class ControlApi(QObject):
         self._busy_changed.connect(self._look_at_busy, Qt.QueuedConnection)
         self._tell_busy = self._busy_changed.emit
         busy.on_change(self._tell_busy)
+        busy.on_event(self.events.publish)  # recording_started, recording_stopped
         self._screens_seen = {}  # (panel id, pid) -> what /v1/events knows of it
         self._closing_told = False
         self._snapshot = {}  # what the window showed at the last look (_notice)
@@ -383,6 +384,7 @@ class ControlApi(QObject):
         settings_mod.remove_listener(self._settings_saved)
         self.say_closing("quit")  # (said already when the window closed)
         busy.off_change(self._tell_busy)
+        busy.off_event(self.events.publish)
         self._busy_soon.stop()
         self.events.close()
         self.events.drain(1.0)

@@ -89,6 +89,28 @@ def current() -> list:
     return sorted(found, key=lambda entry: (entry["since"], entry["kind"], entry["detail"]))
 
 
+_event_listeners: list = []
+
+
+def on_event(call) -> None:
+    """*call(event, **data)* for what is told as it happens (a recording that
+    runs, or is saved), not found at a look: on the window's thread."""
+    _event_listeners.append(call)
+
+
+def off_event(call) -> None:
+    if call in _event_listeners:
+        _event_listeners.remove(call)
+
+
+def tell(event: str, /, **data) -> None:
+    for call in list(_event_listeners):
+        try:
+            call(event, **data)
+        except RuntimeError:  # (its object is gone)
+            off_event(call)
+
+
 def on_change(call) -> None:
     """*call* (from any thread) when the list may have changed."""
     _listeners.append(call)

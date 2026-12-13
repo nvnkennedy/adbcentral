@@ -251,13 +251,16 @@ class DisplayTile(QFrame):
 
     def header_height(self) -> int:
         """Height above (and below) this tile's video: its title row plus the
-        panel's own toolbar. 0 until the tile has been laid out at least once."""
+        panel's own toolbar. 0 until the tile has been laid out at least once.
+        Without the bar of a recording: the wall's columns stay as they are
+        when one tile records."""
         if self.panel.isHidden():
             return 0  # (another page runs its screen: nothing to measure)
         chrome = self.panel.chrome_height()
         if chrome <= 0 or self.panel.height() <= 0:
             return 0
-        return max(0, self.height() - self.panel.height()) + chrome
+        return max(0, self.height() - self.panel.height()) + max(
+            0, chrome - self.panel.record_bar_height())
 
     def minimum_width(self) -> int:
         """The narrowest this tile shows whole at: its title, its keys and
