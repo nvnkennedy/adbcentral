@@ -30,7 +30,10 @@ _INDEX = {"usb": 0, "network": 1, "remote": 2}
 
 
 class SessionDialog(QDialog):
-    def __init__(self, parent=None, existing: dict | None = None):
+    def __init__(self, parent=None, existing: dict | None = None,
+                 copy_of: dict | None = None):
+        """*existing*: the target to edit.  *copy_of*: what a target of its
+        own starts with (Duplicate)."""
         super().__init__(parent)
         self.setWindowTitle("Edit target" if existing else "Save a target")
         self._adb_path = gui_adb_path()
@@ -140,8 +143,10 @@ class SessionDialog(QDialog):
         parts.keep_text_whole(self)
         btns.rejected.connect(self.reject)
 
-        if existing:
-            self._load(existing)
+        if existing or copy_of:
+            self._load(existing or copy_of)
+            if copy_of:
+                self._original_name = None
         self._sync()
         self.setMinimumWidth(max(520, body.minimumSizeHint().width()
                                  + scroll.verticalScrollBar().sizeHint().width()))
@@ -281,6 +286,16 @@ class SessionDialog(QDialog):
                 f"A saved target named '{name}' already exists. Replace it?",
             ) != QMessageBox.Yes:
                 return
+        try:
+            same = SessionStore().find_device(normalized)
+        except Exception:  # an unreadable store must not block saving
+            same = None
+        if same and same["name"] not in (name, self._original_name) and QMessageBox.question(
+            self,
+            "Device target",
+            f"This device is saved already, as '{same['name']}'. Name it '{name}' instead?",
+        ) != QMessageBox.Yes:
+            return
         super().accept()
 
     def done(self, result):

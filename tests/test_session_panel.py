@@ -81,14 +81,14 @@ def test_each_saved_row_says_where_it_is_and_whether_it_is_connected(win):
           devices=DEVICES)
     assert _seconds(win.pinned_list) == {
         "Head unit, bench 2": "192.168.1.40:5555 · connected",
-        "Pixel 8 Pro": "USB · connected",
-        "Cluster": "USB · not connected"}
+        "Pixel 8 Pro": "R58M12345 · USB · connected",
+        "Cluster": "7d2f91c0 · USB · not connected"}
     # this PC's adb knows nothing of a device on another PC: no word about it
     assert _seconds(win.session_list) == {
         "Passenger screen": "192.168.1.41:5555 · not connected",
         "Lab PC": "lab-pc:5037 → X1"}
     win._on_devices([Device(serial="R58M12345", state="unauthorized", model="Pixel_8_Pro")])
-    assert _seconds(win.pinned_list)["Pixel 8 Pro"] == "USB · unauthorized"
+    assert _seconds(win.pinned_list)["Pixel 8 Pro"] == "R58M12345 · USB · unauthorized"
     assert _seconds(win.pinned_list)["Head unit, bench 2"].endswith("not connected")
 
 
@@ -262,8 +262,14 @@ def test_the_context_menu_pins_and_the_other_commands_reach_pinned_rows(win, mon
     assert _shown(win.pinned_list) == ["Head unit, bench 2", "Pixel 8 Pro"]
     actions = menu_of(win.pinned_list)
     assert win._selected_name() == "Head unit, bench 2"
-    assert {"Open / Connect", "Edit…", "Duplicate", "Move to folder", "Delete"} <= set(actions)
-    actions["Duplicate"].trigger()
+    assert {"Open / Connect", "Edit…", "Duplicate…", "Move to folder", "Delete"} <= set(actions)
+
+    def another(dialog):
+        dialog.host.setText("192.168.1.77")
+        return mw.QDialog.Accepted
+
+    monkeypatch.setattr(mw.SessionDialog, "exec", another)
+    actions["Duplicate…"].trigger()
     assert "pinned" not in win.store.get("Head unit, bench 2 (copy)")  # (its copy is not pinned)
     menu_of(win.pinned_list)["Unpin"].trigger()
     assert _shown(win.pinned_list) == ["Pixel 8 Pro"]

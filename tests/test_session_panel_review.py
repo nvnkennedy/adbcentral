@@ -69,7 +69,7 @@ def _menu(win, rows, row, monkeypatch):  # noqa: F811
     return {a.text(): a for a in menus[-1].actions() if a.text()}
 
 
-@pytest.mark.parametrize("entry", ["Open / Connect", "Edit…", "Duplicate", "Delete"])
+@pytest.mark.parametrize("entry", ["Open / Connect", "Edit…", "Duplicate…", "Delete"])
 def test_a_menu_open_during_a_refresh_acts_on_its_own_session(win, qapp, monkeypatch,  # noqa: F811
                                                               entry):
     _fill(win, dict(HU, pinned=True), dict(PIXEL, pinned=True), PASSENGER)
@@ -80,8 +80,8 @@ def test_a_menu_open_during_a_refresh_acts_on_its_own_session(win, qapp, monkeyp
     monkeypatch.setattr(mw.QMessageBox, "information", lambda *a: said.append(a[2]))
 
     class Dialog:
-        def __init__(self, _parent, existing=None):
-            edited.append(existing["name"])
+        def __init__(self, _parent, existing=None, copy_of=None):
+            edited.append((existing or copy_of)["name"])
 
         def exec(self):
             return mw.QDialog.Rejected
@@ -92,7 +92,7 @@ def test_a_menu_open_during_a_refresh_acts_on_its_own_session(win, qapp, monkeyp
     names = win.store.names()
     actions[entry].trigger()
     assert {"Open / Connect": [n for n, _s in win.opened], "Edit…": edited,
-            "Duplicate": [n for n in win.store.names() if n not in names],
+            "Duplicate…": edited,
             "Delete": [n for n in names if n not in win.store.names()]}[entry] in (
         ["Pixel 8 Pro"], ["Pixel 8 Pro (copy)"])
     if entry == "Delete":
@@ -222,7 +222,7 @@ def test_usb_is_said_of_usb_devices_only(win):  # noqa: F811
                    Device(serial=MDNS, state="device", model="P")])
     assert _seconds(win.session_list) == {
         "By address": "192.168.1.40:5555 · connected", "Paired": "Wi-Fi · connected",
-        "Pixel 8 Pro": "USB · not connected"}
+        "Pixel 8 Pro": "R58M12345 · USB · not connected"}
 
 
 def test_no_claim_about_an_address_while_a_paired_device_hides_its_own(win):  # noqa: F811
@@ -230,7 +230,7 @@ def test_no_claim_about_an_address_while_a_paired_device_hides_its_own(win):  # 
     the one a saved address means."""
     _fill(win, HU, PIXEL, devices=[Device(serial=MDNS, state="device", model="HU")])
     assert _seconds(win.session_list) == {HU["name"]: "192.168.1.40:5555",
-                                          "Pixel 8 Pro": "USB · not connected"}
+                                          "Pixel 8 Pro": "R58M12345 · USB · not connected"}
     win._on_devices([Device(serial="Z", state="device", model="Z")])
     assert _seconds(win.session_list)[HU["name"]] == "192.168.1.40:5555 · not connected"
 
@@ -246,7 +246,7 @@ def test_a_tab_that_learns_its_kind_leaves_the_states(win):  # noqa: F811
     for kind in list(icons.DEVICE_KINDS)[:3]:
         win._on_tab_kind(tab, kind)
         win._on_tab_state(tab, "ok")
-        assert _seconds(win.pinned_list) == {"Pixel 8 Pro": "USB · not connected"}
+        assert _seconds(win.pinned_list) == {"Pixel 8 Pro": "R58M12345 · USB · not connected"}
 
 
 # ---- 9: Connected knows what is pinned, and has a menu ----------------------------------

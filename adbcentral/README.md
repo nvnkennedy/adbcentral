@@ -105,7 +105,7 @@ A tabbed, multi-device workspace:
 - **Session tree** — **Pinned** sessions first (one click opens them), the other saved
   targets in folders, a LIVE list of the connected devices that are not saved, and
   **Recent** sessions; a dot and a second line say where each is and whether it is
-  connected. Right-click menu (New / Open / Pin / Edit / Duplicate / Move to folder /
+  connected. Right-click menu (New / Open / Pin / Edit / Duplicate… / Move to folder /
   Delete). Double-click a live device to
   open it. Connected devices are saved as targets automatically (Settings →
   Startup). It stands beside the start page and folds away while a device tab is

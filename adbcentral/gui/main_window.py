@@ -34,7 +34,8 @@ from . import busy, embedding, icons, theme
 from .connect_dialog import firewall_warning
 from .log_panel import LogPanel, classify as classify_log_line
 from .session_grid import MOST as GRID_MOST, PIN_TIP, UNPIN_TIP, GridKeeper
-from .sessions import SessionStore, session_identity
+from .sessions import (
+    _NUMBERED, SessionStore, device_key, names_the_device, session_identity)
 from .session_cards import (
     PINNED, SEARCH, STATE, SecondPress, SessionCards, WrappingButton, state_words)
 from .session_dialog import SessionDialog
@@ -220,16 +221,23 @@ def _target_address(s) -> str:
 
 
 def _target_place(s) -> str:
-    """Where *s* is, as its row in the session panel says it: "USB" for a
-    device on this PC (its serial is in the hint), else its address.  A serial
-    may be a network one: an address, or the long service name adb gives a
-    paired device ("Wi-Fi")."""
+    """Where *s* is, in a word: "USB" for a device on this PC, else its
+    address.  A serial may be a network one: an address, or the long service
+    name adb gives a paired device ("Wi-Fi")."""
     if (s.get("type") or "usb") != "usb":
         return _target_address(s)
     serial = s.get("serial") or ""
     if is_mdns_serial(serial):
         return "Wi-Fi"
     return serial if is_network_serial(serial) else "USB"
+
+
+def _row_place(s, title="") -> str:
+    """The same for a row of the session panel, with the serial before "USB":
+    two phones of one model differ in nothing else.  Not again where the
+    row's *title* is the serial."""
+    place, serial = _target_place(s), s.get("serial") or ""
+    return f"{serial} · {place}" if place == "USB" and serial and serial != title else place
 
 
 def _discard_dialog(dialog) -> None:
@@ -2687,7 +2695,8 @@ class MainWindow(QMainWindow):
             # outlived a theme switch).
             name = self._live_session(d.serial)[1]  # (what its tab is called)
             it = QListWidgetItem(name)
-            second = state_words(d.serial, "connected" if d.is_online else d.state)
+            place = _row_place({"type": "usb", "serial": d.serial}, name)
+            second = state_words(place, "connected" if d.is_online else d.state)
             it.setData(SECOND_LINE, second)
             it.setData(STATE, "ok" if d.is_online else "warn")
             it.setData(Qt.AccessibleTextRole, f"{name}, {second}")
@@ -2788,6 +2797,7 @@ class MainWindow(QMainWindow):
         self._show_saved_rows()
         self._refresh_session_states()
         self._filter_sessions(self.quick.text())
+        self.refresh_recent()  # (it calls a device as its saved target)
         if scrolled:
             # the panel stays where it was: at its full height now, not once
             # the event loop has laid it out
@@ -2852,7 +2862,7 @@ class MainWindow(QMainWindow):
                 if s is None:  # a folder
                     continue
                 state, words = self._session_state(s, own, known)
-                second = state_words(_target_place(s), words)
+                second = state_words(_row_place(s, it.text()), words)
                 if it.data(STATE) != state or it.data(SECOND_LINE) != second:
                     it.setData(STATE, state)
                     it.setData(SECOND_LINE, second)
@@ -3058,7 +3068,7 @@ class MainWindow(QMainWindow):
                            lambda: self._set_session_pinned(name, not pinned))
             menu.addAction(icons.icon("edit", "blue"), "Edit…",
                            lambda: self.edit_session(name))
-            menu.addAction(icons.icon("copy", "blue"), "Duplicate",
+            menu.addAction(icons.icon("copy", "blue"), "Duplicate…",
                            lambda: self._duplicate_session(name))
             move = menu.addMenu(icons.icon("folder", "amber"), "Move to folder")
             self._fill_move_menu(move, item.data(Qt.UserRole), item.data(IN_FOLDER) or "")
@@ -3159,9 +3169,10 @@ class MainWindow(QMainWindow):
                                              pinned=False))  # (the saved target's own)
         except (ValueError, TypeError):
             return
-        key = (_kind_key(session), bool(terminal_only))
+        name = _NUMBERED.sub("", name)  # (a second tab of the device: "HU (2)")
+        key = (device_key(session), bool(terminal_only))
         entries = [e for e in self._load_recent_sessions()
-                   if (_kind_key(e["session"]), e["terminal"]) != key]
+                   if (device_key(e["session"]), e["terminal"]) != key]
         entries.insert(0, {"name": name, "session": session, "terminal": bool(terminal_only),
                            "at": time.time()})
         try:
@@ -3172,18 +3183,36 @@ class MainWindow(QMainWindow):
             pass  # Recent is a convenience; a read-only profile must not stop a tab
         self.refresh_recent()
 
+    def _recent_name(self, entry) -> str:
+        """What a Recent row calls its device: as its saved target is called,
+        else the name it was opened with, or its model while that says no more
+        than the serial."""
+        session = entry["session"]
+        saved = self.store.find_device(session)
+        if saved is not None:
+            return saved["name"]
+        name = _NUMBERED.sub("", entry["name"])
+        if not names_the_device(dict(session, name=name)) and session.get("serial"):
+            return self._live_session(session["serial"])[1]
+        return name
+
     def refresh_recent(self) -> None:
         recent = getattr(self, "recent_list", None)
         if recent is None:
             return
         recent.clear()
         kinds = _known_kinds()
-        entries = self._load_recent_sessions()
+        entries, shown = [], set()
+        for entry in self._load_recent_sessions():
+            key = (device_key(entry["session"]), entry["terminal"])
+            if key not in shown:  # (an older list may hold a device twice)
+                shown.add(key)
+                entries.append(dict(entry, name=self._recent_name(entry)))
         for entry in entries:
             session = entry["session"]
             label = entry["name"] + (" · Terminal" if entry["terminal"] else "")
             it = QListWidgetItem(label)
-            second = state_words(_target_address(session), _when(entry["at"]))
+            second = state_words(_row_place(session, entry["name"]), _when(entry["at"]))
             it.setData(SECOND_LINE, second)
             it.setData(STATE, "")
             it.setData(Qt.AccessibleTextRole, f"{label}, {second}")
@@ -3232,16 +3261,22 @@ class MainWindow(QMainWindow):
         if not s:
             return
         s.pop("pinned", None)
-        # "HU (copy)", then "HU (copy) (2)": a second Duplicate replaced the
-        # first copy, and any change made to it since.
+        # One device is one entry, so the copy is saved once it points at
+        # another device: the dialog opens with it.
         s["name"] = self.store.unique_name(f"{s.get('name') or 'device'} (copy)")
+        dlg = SessionDialog(self, copy_of=s)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        changed = dlg.result_session()
+        if s.get("folder"):
+            changed["folder"] = s["folder"]  # the dialog does not show folders
         try:
-            self.store.save(s)
+            self.store.save(changed)
         except (OSError, ValueError) as exc:
             self._targets_error(f"duplicate '{name}'", exc)
             return
         self.refresh_sessions()
-        self._log(f"[OK] Duplicated '{name}' as '{s['name']}'")
+        self._log(f"[OK] Duplicated '{name}' as '{changed['name']}'")
 
     def new_session(self, *_, prefill_host=None, pinned=False):
         dlg = SessionDialog(self)

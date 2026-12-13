@@ -1918,13 +1918,18 @@ def _targets(args) -> int:
             if not host:
                 raise ValueError("a remote target needs the adb server HOST[:PORT]")
             target.update(adb_host=host, adb_port=port, serial=args.remote_serial or "")
+        before = store.find_device(target)
         store.save(target)
-        return _report(True, f"Saved target {args.name!r} — use it with: adbcentral -s @{args.name} …", "")
+        was = (f" (the device was saved as {before['name']!r}; one device is one entry)"
+               if before and before["name"] != args.name else "")
+        return _report(True, f"Saved target {args.name!r}{was} — use it with: "
+                             f"adbcentral -s @{args.name} …", "")
     if action == "remove":
-        if store.get(args.name) is None:
+        found = store.get(args.name)
+        if found is None:
             raise ValueError(f"no saved target named {args.name!r}")
-        store.delete(args.name)
-        return _report(True, f"Removed target {args.name!r}", "")
+        store.delete(found["name"])
+        return _report(True, f"Removed target {found['name']!r}", "")
     if action == "export":
         count = store.export_to(args.file)
         return _report(True, f"Exported {count} target(s) to {args.file}", "")

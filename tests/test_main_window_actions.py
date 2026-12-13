@@ -664,14 +664,27 @@ def test_a_name_typed_in_connect_does_not_replace_another_device_unasked(window,
     assert opened == [(phone, "Bench")]
 
 
-def test_duplicating_twice_keeps_both_copies(window):
+def test_duplicate_opens_the_copy_and_saves_it_for_another_device(window, monkeypatch):
+    """One device is one entry: a copy is worth something once its address is
+    another one, so the dialog opens with it."""
     window.store.save({"name": "HU", "type": "network", "host": "10.0.0.5", "port": 5555})
     window.refresh_sessions()
+    hosts = ["10.0.0.6", "10.0.0.7"]
+
+    def typed(dialog):
+        assert dialog._original_name is None and dialog.host.text() == "10.0.0.5"
+        dialog.host.setText(hosts.pop(0))
+        return mw.QDialog.Accepted
+
+    monkeypatch.setattr(mw.SessionDialog, "exec", typed)
     for _ in range(2):
         window.session_list.setCurrentRow(0)  # the original
         window._duplicate_session()
     assert window.store.names() == ["HU", "HU (copy)", "HU (copy) (2)"]
     assert window.logged[-1] == "[OK] Duplicated 'HU' as 'HU (copy) (2)'"
+    monkeypatch.setattr(mw.SessionDialog, "exec", lambda _d: mw.QDialog.Rejected)
+    window._duplicate_session()
+    assert len(window.store.names()) == 3  # cancelled
 
 
 def test_a_theme_that_cannot_be_saved_still_applies(window, monkeypatch):

@@ -74,7 +74,7 @@ def window(qapp, tmp_path, monkeypatch):
 def test_a_connected_device_shows_its_serial_under_its_name(window):
     window._on_devices([Device(serial="R58M12345", state="device", model="i4_Head_Unit")])
     item = window.live_list.item(0)
-    assert item.data(SECOND_LINE) == "R58M12345 · connected"
+    assert item.data(SECOND_LINE) == "R58M12345 · USB · connected"
     assert "R58M12345" not in item.text()  # the name alone on the first line
     assert item.data(Qt.UserRole) == "R58M12345"
 
@@ -95,7 +95,7 @@ def test_a_saved_target_shows_where_it_points(window):
     window.refresh_sessions()
     items = [window.session_list.item(i) for i in range(window.session_list.count())]
     assert {it.text(): it.data(SECOND_LINE) for it in items} == {
-        "Bench HU": "USB", "Lab tablet": "192.168.1.50:5555"}
+        "Bench HU": "7d2f91c0 · USB", "Lab tablet": "192.168.1.50:5555"}
     assert "7d2f91c0" in items[0].toolTip()  # a USB device's serial
 
 

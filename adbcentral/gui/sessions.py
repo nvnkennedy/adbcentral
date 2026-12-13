@@ -9,11 +9,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import time
 import warnings
 from typing import Optional
 
-from ..config import user_dir, user_path, validate_port
+from ..config import format_host_port, parse_host_port, user_dir, user_path, validate_port
 from .settings import _atomic_write_json, _file_lock, keep_unreadable
 
 _DIR = user_dir()
@@ -118,6 +119,77 @@ def session_identity(session) -> Optional[tuple]:
     if kind == "network" or host:
         return ("network", host, str(session.get("port") or 5555))
     return ("usb", serial)
+
+
+# ---- one device, one entry ---------------------------------------------------
+def device_key(session) -> Optional[tuple]:
+    """:func:`session_identity`, with a USB target whose serial is a network
+    address (``host:port``) as the network device it is."""
+    identity = session_identity(session)
+    if identity and identity[0] == "usb" and ":" in identity[1]:
+        try:
+            host, port = parse_host_port(identity[1], None)
+        except ValueError:
+            return identity
+        if host and port is not None:
+            return ("network", host.strip("[]").lower(), str(port))
+    return identity
+
+
+def names_the_device(session: dict) -> bool:
+    """Whether the target's name says which device it is, rather than
+    repeating its serial or address (numbered or not)."""
+    name = _NUMBERED.sub("", str(session.get("name") or "")).strip().casefold()
+    host, port = session.get("host"), session.get("port")
+    addresses = {"", str(session.get("serial") or "").casefold()}
+    if host:
+        addresses |= {str(host).casefold(), f"[{host}]".casefold(),
+                      format_host_port(str(host), int(port or 5555)).casefold()}
+    return name not in addresses
+
+
+def _merged(first: dict, second: dict) -> dict:
+    """One entry of two for the same device: *first*, with the name of the one
+    that has a name and the pin and the folder of either."""
+    named = first if names_the_device(first) or not names_the_device(second) else second
+    out = dict(first, name=named["name"])
+    if not names_the_device(out):
+        out["name"] = _NUMBERED.sub("", out["name"])
+    if second.get("folder") and not out.get("folder"):
+        out["folder"] = second["folder"]
+    if second.get("pinned"):
+        out["pinned"] = True
+    return out
+
+
+def one_per_device(targets: list) -> list:
+    """*targets* with one entry per device, at the place of its first one."""
+    places, out = {}, []
+    for target in targets:
+        key = device_key(target)
+        if key in places:
+            out[places[key]] = _merged(out[places[key]], target)
+        else:
+            places[key] = len(out)
+            out.append(target)
+    # (a name taken over may be another device's: names are unique)
+    taken = set()
+    for target in out:
+        name, number = target["name"], 2
+        while target["name"].casefold() in taken:
+            target["name"] = f"{name} ({number})"
+            number += 1
+        taken.add(target["name"].casefold())
+    return out
+
+
+def _keep_before_merging(path: str) -> None:
+    """A copy of *path* as ``.before-merge-<time>``; OSError when it failed."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup, number = f"{path}.before-merge-{stamp}", 2
+    while os.path.exists(backup):
+        backup, number = f"{path}.before-merge-{stamp}-{number}", number + 1
+    shutil.copy2(path, backup)
 
 
 def _read_file(path: str, *, io_errors: bool = False):
@@ -265,6 +337,16 @@ class SessionStore:
         sessions, error = _read_file(path)
         pins = _read_pins(path)
         _pin_again(sessions, pins)
+        merged = one_per_device(sessions)
+        if len(merged) < len(sessions):
+            self.sessions, self.load_error = merged, error
+            if not error:
+                try:
+                    self._update(lambda targets: None)  # (it merges them in the file)
+                    return
+                except (OSError, ValueError):
+                    pass  # shown once all the same, and tried again at the next start
+        sessions = merged
         if not error and pins - {_pin_key(target) for target in sessions}:
             _forget_gone_pins(path)
         self.sessions = sessions
@@ -302,9 +384,20 @@ class SessionStore:
             _keep_before_writing(path, unreadable or invalid)
             pins = _read_pins(path)
             _pin_again(disk, pins)
+            disk = self._one_per_device(path, disk)
             change(disk)
+            disk = one_per_device(disk)
             _write_targets(path, disk, pins)
             self.sessions = disk
+
+    @staticmethod
+    def _one_per_device(path: str, disk: list) -> list:
+        """The targets just read, each device once.  Two entries become one
+        with the next write, so the file is copied aside before."""
+        merged = one_per_device(disk)
+        if len(merged) < len(disk):
+            _keep_before_merging(path)
+        return merged
 
     def names(self) -> list:
         return [s["name"] for s in self.sessions]
@@ -313,7 +406,17 @@ class SessionStore:
         for session in self.sessions:
             if session["name"] == name:
                 return dict(session)
+        # A device saved twice had an entry named by its serial: a script
+        # that uses that name still gets the device.
+        for session in self.sessions:
+            if name and name == session.get("serial") and session["type"] == "usb":
+                return dict(session)
         return None
+
+    def find_device(self, session) -> Optional[dict]:
+        """The saved target of the device *session* points at, or None."""
+        key = device_key(session)
+        return next((dict(s) for s in self.sessions if device_key(s) == key), None)
 
     def save(self, session: dict, previous_name: Optional[str] = None):
         """Create or replace a target.
@@ -322,6 +425,9 @@ class SessionStore:
         ``SessionDialog.result_session()`` for an edited target) names a
         different existing target, the target is RENAMED in place instead of
         leaving the old entry behind as an accidental copy.
+
+        One device is one entry: an entry of the same device under another
+        name gives its place, pin and folder to this one and goes.
         """
         if previous_name is None and isinstance(session, dict):
             previous_name = session.get("previous_name")
@@ -342,6 +448,14 @@ class SessionStore:
                 session = targets[index] = _keep_pin(session, targets[index])
             # A rename onto another existing name replaces that target.
             targets[:] = [s for s in targets if s is session or s["name"] != name]
+            key = device_key(session)
+            for other in [s for s in targets if s is not session and device_key(s) == key]:
+                place, mine = targets.index(other), targets.index(session)
+                session.update({k: v for k, v in _merged(session, other).items() if k != "name"})
+                targets.remove(other)
+                if place < mine:
+                    targets.remove(session)
+                    targets.insert(place, session)
 
         self._update(change)
 
@@ -417,6 +531,8 @@ class SessionStore:
         """Save a connected device as a target unless one already points at it.
 
         Returns ``(outcome, target)``: ``"known"`` with the existing target,
+        ``"renamed"`` when that one was named by its serial or address and the
+        device has told its name since,
         ``"updated"`` when a network target of the same device (same host and
         name) only had another port — Android's wireless debugging picks a new
         port each time, and one phone must not pile up as "(2)", "(3)"… — or
@@ -453,9 +569,16 @@ class SessionStore:
                 )
             pins = _read_pins(path)
             _pin_again(disk, pins)
-            self.sessions = disk
+            self.sessions = disk = one_per_device(disk)
+            keys = {device_key(session)} | identities
             for existing in disk:
-                if session_identity(existing) in identities:
+                if session_identity(existing) in identities or device_key(existing) in keys:
+                    if (not invalid and device_key(existing) == device_key(session)
+                            and names_the_device(session) and not names_the_device(existing)):
+                        self._one_per_device(path, _read_for_update(path)[0])
+                        existing["name"] = self.unique_name(session["name"])
+                        _write_targets(path, disk, pins)
+                        return "renamed", dict(existing)
                     return "known", dict(existing)
             if session["type"] == "network":
                 name = session["name"].casefold()
@@ -517,6 +640,9 @@ class SessionStore:
                 for index, existing in enumerate(targets):
                     if existing["name"] == session["name"]:
                         targets[index] = _keep_pin(session, existing)
+                        break
+                    if device_key(existing) == device_key(session):
+                        targets[index] = _merged(existing, session)
                         break
                 else:
                     targets.append(session)
