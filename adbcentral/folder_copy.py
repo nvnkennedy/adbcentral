@@ -425,7 +425,9 @@ def finish_push(handler, local: str, remote: str, tree: Tree, *, said: str = "",
 # --------------------------------------------------------------------------- #
 # what the PC's drive kept
 # --------------------------------------------------------------------------- #
-FLUSH_FOR_S = 30.0
+FLUSH_FOR_S = 30.0  # on a built-in drive; one that can be pulled out gets all the time
+FLUSH_LOOSE_S = 600.0
+STAGE = ".adbcentral-pull-"  # a pull into a drive root goes through a folder of this name
 
 
 def drive_of(path: str) -> Tuple[str, bool]:
@@ -446,24 +448,64 @@ def drive_of(path: str) -> Tuple[str, bool]:
     return root.upper(), kind == 2 or system.value.upper() in ("FAT", "FAT32", "EXFAT")
 
 
-def settle(files: Dict[str, int]) -> Dict[str, str]:
-    """Have Windows write *files* (``{path: bytes}``) to their drive now, sizes
-    included, and look at them again: ``{path: what is wrong}``.
+def _flush_file(path: str) -> None:
+    with open(long_path(path), "r+b") as held:
+        os.fsync(held.fileno())
 
-    On exFAT a file's size is in its folder's entry, which Windows writes
-    later: a stick pulled out before that shows the file with 0 bytes although
-    all of it is there."""
-    wrong, until = {}, time.monotonic() + FLUSH_FOR_S
-    for path, size in files.items():
+
+def _flush_folder(path: str) -> None:
+    """Have Windows write a folder's entries (names and sizes) to the drive."""
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.FlushFileBuffers.argtypes = k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    # GENERIC_WRITE, shared with everyone, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS
+    handle = k32.CreateFileW(long_path(path), 0x40000000, 7, None, 3, 0x02000000, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return  # (a drive's root may refuse it: the files were flushed themselves)
+    try:
+        k32.FlushFileBuffers(handle)
+    finally:
+        k32.CloseHandle(handle)
+
+
+def settle(files: Dict[str, int], limit: float = FLUSH_FOR_S) -> Dict[str, str]:
+    """Have Windows write *files* (``{path: bytes}``) and their folders to
+    the drive now, and look at their sizes again: ``{path: what is wrong}``.
+
+    A file's size is in its folder's entry, which Windows writes later: a
+    stick pulled out before that shows the file with 0 bytes although all of
+    it is there.  Call it once the files are at their final place.  After
+    *limit* seconds the rest is only looked at."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    until = time.monotonic() + limit
+
+    def one(row):
+        path, size = row
         try:
             if time.monotonic() < until:
-                with open(long_path(path), "r+b") as held:
-                    os.fsync(held.fileno())
+                try:
+                    _flush_file(path)
+                except PermissionError:
+                    pass  # (read-only, or another program has it open already)
             now = os.stat(long_path(path)).st_size
-            if now < size:
-                wrong[path] = f"{now} of {size} bytes are there"
-        except PermissionError:
-            continue  # (read-only, or another program has it open already)
+            return "" if now >= size else f"{now} of {size} bytes are there"
         except OSError as exc:
-            wrong[path] = exc.strerror or str(exc)
-    return wrong
+            return exc.strerror or str(exc)
+
+    # eight at a time: 5,000 small files in 2 to 6 s instead of 6 to 12
+    with ThreadPoolExecutor(8, thread_name_prefix="adbcentral-flush") as pool:
+        found = list(pool.map(one, files.items()))
+    if os.name == "nt":
+        folders = {os.path.dirname(path) for path in files}
+        folders |= {os.path.dirname(folder) for folder in folders}
+        for folder in sorted(filter(None, folders), key=len, reverse=True):
+            if time.monotonic() >= until:
+                break
+            _flush_folder(folder)
+    return {path: words for path, words in zip(files, found) if words}

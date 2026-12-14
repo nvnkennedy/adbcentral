@@ -20,9 +20,11 @@ All notable changes are recorded here. Versions follow
   both sides after a folder, copies what is missing by name, and names only the files that were
   refused, each with the reason. Names Windows cannot store are saved as ones it can, "Readme" and
   "README" both arrive, and paths longer than 260 characters work.
-- **Files pulled to a USB stick are written to it before the copy counts as done** (removable
-  drives, FAT and exFAT), and their sizes are checked. A drive that did not keep a file is named,
-  and the finished copy says to eject the drive before it is unplugged.
+- **A pulled file is written to the drive before the copy counts as done.** Windows keeps a
+  folder's entries, the file sizes among them, in memory for a while: a USB stick unplugged soon
+  after a pull showed the files with 0 bytes. Every pull ends with writing the files and folders
+  out and checking their sizes. A drive that did not keep a file is named, and for a drive that
+  can be unplugged the finished copy says to eject it first.
 - **A copy stood at 0 % until it was over** when the device's shell did not tell the sizes of
   files. On Windows the progress is what adb itself has read or written, so it moves for files
   and folders on any device, and a small file does not wait for it. The size of a pull also

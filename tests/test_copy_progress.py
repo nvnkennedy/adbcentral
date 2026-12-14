@@ -77,7 +77,8 @@ def test_a_pull_of_unknown_size_tells_its_bytes_and_no_made_up_percent(fake_adb,
     handler.pull("/sdcard/a.bin", str(target), on_progress=seen.append,
                  on_bytes=lambda done, total: moved.append((done, total)))
     assert seen == [100]
-    assert len(moved) >= 3 and all(done > 0 and total is None for done, total in moved)
+    assert len(moved) >= 3 and all(done > 0 and total is None for done, total in moved[:-1])
+    assert moved[-1] == (2_000_000, 2_000_000)  # known once it is over
 
 
 def test_a_pulls_total_comes_from_adb_ls_when_the_shell_has_no_stat(fake_adb, monkeypatch,

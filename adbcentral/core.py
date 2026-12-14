@@ -5457,14 +5457,14 @@ class ADBHandler:
         # whole into the folder of its own, and only the move out of it failed
         # (naming that folder).  Asked first, it fails at once, naming the place.
         try:
-            handle, trial = tempfile.mkstemp(prefix=".adbcentral-pull-", dir=parent)
+            handle, trial = tempfile.mkstemp(prefix=folder_copy.STAGE, dir=parent)
             os.close(handle)
             os.remove(trial)
         except OSError as exc:
             raise ADBTransferError(
                 f"adb pull failed: cannot create files in {parent} "
                 f"({exc.strerror or exc}); pick another folder") from exc
-        stage = tempfile.mkdtemp(prefix=".adbcentral-pull-", dir=parent)
+        stage = tempfile.mkdtemp(prefix=folder_copy.STAGE, dir=parent)
         # adb gets the folder (and names the copy, a name Windows can store)
         # or the name asked for, inside the folder of its own
         given = stage if into else os.path.join(stage, os.path.basename(wanted))
@@ -5500,14 +5500,17 @@ class ADBHandler:
                                 in folder_copy.local_tree(final).files.items())
                 elif os.path.isfile(final):
                     kept[final] = os.path.getsize(final)
-            self._settle("pull", kept)
+            if on_bytes is not None and kept:
+                size = sum(kept.values())
+                on_bytes(size, size)  # (all is copied: the drive writes it)
+            eject = self._settle("pull", kept)
         finally:
             shutil.rmtree(folder_copy.long_path(stage), ignore_errors=True)
         if partly is not None:
             raise partly
         final = finals[0] if len(finals) == 1 else wanted
         try:
-            return dataclasses.replace(result, dest=final)
+            return dataclasses.replace(result, dest=final, eject=eject)
         except (TypeError, ValueError):
             return result
 
@@ -5813,6 +5816,8 @@ class ADBHandler:
             if direction == "pull" and watch.total and size < watch.total:
                 watch.total = watch._total()  # (a log that was cut meanwhile is whole)
             whole = max(size, watch.total or 0)
+            if on_bytes is not None:
+                on_bytes(size, size)  # (all is copied: the drive writes it)
             eject = self._settle(direction, {lp: whole})
         src, dst = (local, remote) if direction == "push" else (remote, local)
         return TransferResult(src, dst, direction, size, time.monotonic() - start, files, eject)
@@ -5824,10 +5829,12 @@ class ADBHandler:
         eject before it is unplugged, or ""."""
         if direction != "pull" or not files:
             return ""
-        drive, loose = folder_copy.drive_of(next(iter(files)))
-        if not loose:
-            return ""
-        wrong = folder_copy.settle(files)
+        first = next(iter(files))
+        if os.name != "nt" or folder_copy.STAGE in first:
+            return ""  # (on its way to a drive's root: done there, after the move)
+        drive, loose = folder_copy.drive_of(first)
+        wrong = folder_copy.settle(files, folder_copy.FLUSH_LOOSE_S if loose
+                                   else folder_copy.FLUSH_FOR_S)
         if wrong:
             path, why = next(iter(wrong.items()))
             more = f" and {len(wrong) - 1} more" if len(wrong) > 1 else ""
@@ -5835,7 +5842,7 @@ class ADBHandler:
                                      f"{os.path.basename(path)}{more} ({why})")
             error.copied, error.refused = len(files) - len(wrong), wrong
             raise error
-        return drive
+        return drive if loose else ""
 
     def _finish_folder(self, direction, a, b, args, measure, watch, rc, reason, said,
                        on_progress, on_bytes, cancel, start) -> TransferResult:
@@ -5876,6 +5883,9 @@ class ADBHandler:
                                      f"{len(got)} of {len(tree.files)} files were copied")
             error.copied = len(got)
             raise error
+        if on_bytes is not None and got:
+            size = sum(got.values())
+            on_bytes(size, size)
         eject = self._settle(direction, got)
         if refused:
             count = len(refused)

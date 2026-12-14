@@ -166,9 +166,12 @@ def test_files_are_flushed_and_a_drive_that_lost_one_is_caught(tmp_path, monkeyp
     monkeypatch.setattr(fc.os, "fsync", flushed.append)
     wrong = fc.settle({str(good): 5, str(bad): 9, str(tmp_path / "gone"): 1})
     assert len(flushed) == 2 and str(good) not in wrong
+    flushed.clear()
+    assert fc.settle({str(good): 5}, limit=0) == {} and not flushed  # (out of time: looked at only)
     assert wrong[str(bad)] == "0 of 9 bytes are there" and str(tmp_path / "gone") in wrong
 
 
+@pytest.mark.skipif(os.name != "nt", reason="drives")
 def test_a_pull_to_a_removable_drive_says_to_eject_it(monkeypatch, tmp_path):
     from adbcentral.core import ADBHandler
     from adbcentral.exceptions import ADBTransferError
@@ -181,7 +184,7 @@ def test_a_pull_to_a_removable_drive_says_to_eject_it(monkeypatch, tmp_path):
     with pytest.raises(ADBTransferError, match="the PC's drive F: did not keep a"):
         ADBHandler._settle("pull", {str(path): 4})
     monkeypatch.setattr(fc, "drive_of", lambda _path: ("C:", False))
-    assert ADBHandler._settle("pull", {str(path): 4}) == ""
+    assert ADBHandler._settle("pull", {str(path): 3}) == ""  # (written all the same)
 
 
 def test_a_folder_with_a_refused_file_keeps_the_others_in_a_drive_root(monkeypatch, tmp_path):
@@ -206,3 +209,38 @@ def test_a_folder_with_a_refused_file_keeps_the_others_in_a_drive_root(monkeypat
     with pytest.raises(ADBTransferError, match="1 of 2 files"):
         ADBHandler(ADBConfig(serial="x")).pull("/sdcard/rec", str(tmp_path))
     assert fc.local_tree(str(tmp_path)).files == {"rec/a.txt": 3}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drives")
+def test_every_file_is_flushed_at_its_final_place_after_the_move(monkeypatch, tmp_path):
+    # a stick pulled out after a pull into its root showed the files inside
+    # the pulled folder with 0 bytes: only the folder itself had been renamed
+    import adbcentral.core as core
+    from adbcentral import ADBConfig, ADBHandler
+    from adbcentral.results import TransferResult
+
+    steps = []
+    move, flush = core._move_into_place, fc._flush_file
+    monkeypatch.setattr(core, "_in_drive_root", lambda path: True)
+    monkeypatch.setattr(core, "_move_into_place",
+                        lambda src, dst: (move(src, dst), steps.append(("moved", dst))))
+    monkeypatch.setattr(fc, "_flush_file", lambda path: (flush(path), steps.append(("file", path))))
+    monkeypatch.setattr(fc, "_flush_folder", lambda path: steps.append(("folder", path)))
+    monkeypatch.setattr(fc, "drive_of", lambda _path: ("F:", True))
+
+    def transfer(self, direction, remote, local, *_rest):
+        folder = os.path.join(local, "rec", "sub")
+        os.makedirs(folder)
+        for name in ("a.txt", "b.txt"):
+            with open(os.path.join(folder, name), "wb") as fh:
+                fh.write(b"123")
+        return TransferResult(remote, local, "pull", 6, 0.1, 2)
+
+    monkeypatch.setattr(ADBHandler, "_transfer", transfer)
+    result = ADBHandler(ADBConfig(serial="x")).pull("/sdcard/rec", str(tmp_path))
+    place = str(tmp_path / "rec")
+    assert steps[0] == ("moved", place) and result.eject == "F:"
+    assert {
+        os.path.normpath(path) for kind, path in steps if kind == "file"} == {
+        os.path.join(place, "sub", name) for name in ("a.txt", "b.txt")}
+    assert any(kind == "folder" for kind, _path in steps[3:])

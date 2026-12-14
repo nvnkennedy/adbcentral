@@ -3950,6 +3950,8 @@ class FileBrowser(QWidget):
             self.bar.setRange(0, 0 if unknown else 100)
         what, waiting = self._bar_words
         self.bar.setFormat(f"{what}: {human_bytes(done)} copied, size not known{waiting}" if unknown
+                           else f"{what}: writing it to the drive…{waiting}"
+                           if t.direction == "pull" and total and done >= total
                            else f"{what}: %p%{waiting}")
         self._tell_work()
         stats = self.transfers.stats()
