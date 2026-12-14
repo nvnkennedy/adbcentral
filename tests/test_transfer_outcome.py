@@ -71,7 +71,8 @@ def test_every_error_adb_printed_is_in_the_message(fake_adb, monkeypatch, tmp_pa
     with pytest.raises(ADBTransferError) as failed:
         _handler().pull("/data/", str(tmp_path / "out"))
     assert str(failed.value) == (
-        "adb pull failed (exit 1): adb: error: cannot create 'out/a.txt': Permission denied; "
+        "adb pull failed (exit 1): adb: error: cannot create 'out/a.txt': Permission denied "
+            "(on this PC: the folder is not there on this PC); "
         "error: failed to copy '/data/b.txt' to 'out/b.txt': remote Permission denied")
 
 

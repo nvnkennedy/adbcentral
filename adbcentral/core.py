@@ -5836,7 +5836,8 @@ class ADBHandler:
                     proc.stdout.close()
             except Exception:
                 pass
-        reason = "; ".join(errors) or tail or "(no output)"
+        # (each line with what this PC says of its file, behind that line)
+        reason = "; ".join(map(look_here, errors)) or look_here(tail) or "(no output)"
         if os.path.isdir(measure) and not (rc and reason_kind(reason) in folder_copy.ENDS_ALL):
             # a folder: adb ends at the first file that is refused
             return self._finish_folder(direction, a, b, args, measure, watch, rc, reason, "\n".join(errors),
@@ -5849,7 +5850,7 @@ class ADBHandler:
                     pass
             self._emit(logging.DEBUG, f"  -> {direction}: exit {rc} "
                                       f"({time.monotonic() - start:.2f}s): {reason[:240]}")
-            raise ADBTransferError(f"adb {direction} failed (exit {rc}): {look_here(reason)}")
+            raise ADBTransferError(f"adb {direction} failed (exit {rc}): {reason}")
         self._emit(logging.DEBUG, f"  -> {direction}: ok, exit 0 ({time.monotonic() - start:.2f}s)")
         if on_progress:
             try:
