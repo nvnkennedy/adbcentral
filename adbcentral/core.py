@@ -7161,7 +7161,7 @@ class ADBHandler:
         Returns ``[{"id": int, "size": "WxH", "name": str}, …]``. *method*
         ``"adb"`` asks Android itself (``cmd display get-displays``, else
         ``dumpsys display``): fast, and it never starts scrcpy. ``"scrcpy"`` runs
-        ``scrcpy --list-displays`` (no names). ``"auto"`` (the default) tries adb
+        ``scrcpy --list-displays`` (names from scrcpy 5.1 on). ``"auto"`` (the default) tries adb
         first and falls back to scrcpy.
         """
         def _do():

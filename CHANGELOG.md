@@ -12,6 +12,11 @@ All notable changes are recorded here. Versions follow
   and requests to press a card's button or cancel a copy (EMBEDDING.md, Toasts and progress).
 - `push` and `pull` take `on_bytes`: the bytes copied so far, and how many there are in all.
 
+### Changed
+
+- Tested with scrcpy 5.1 and adb 37.0.4. `list_displays(method="scrcpy")` reads the new form of
+  scrcpy's display list and gives the names in it; the terminal offers scrcpy's current options.
+
 ### Fixed
 
 - **One file that could not be copied cost the rest of its folder.** adb ends a folder at the first

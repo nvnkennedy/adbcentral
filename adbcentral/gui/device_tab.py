@@ -1935,9 +1935,9 @@ class _LocalShellWidget(_TerminalWidgetBase):
         "remote", "tag", "show", "init",
     )
     _SCRCPY_SUBCOMMANDS = (
-        "--max-size", "--bit-rate", "--record", "--stay-awake",
-        "--turn-screen-off", "--display", "--list-displays", "--select-usb",
-        "--tcpip", "--audio", "--no-audio", "--camera-id", "--window-title",
+        "--max-size", "--video-bit-rate", "--record", "--stay-awake",
+        "--turn-screen-off", "--display-id", "--list-displays", "--select-usb",
+        "--tcpip", "--audio-source", "--no-audio", "--camera-id", "--window-title",
     )
     # CMD's own commands (cmd.exe has no file for them); everything else it
     # runs is found on its PATH

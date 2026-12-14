@@ -76,7 +76,7 @@ print("ScrcpyOptions args OK")
 _sample = (
     "[server] INFO: List of displays:\n"
     "    --display-id=0    (1920x1080)\n"
-    "    --display-id=2    (1280x720)\n"
+    '    --display-id=2    (1280x720 160dpi, external, "Cluster (left)")\n'
 )
 _ids = [int(m.group(1)) for m in re.finditer(r"--display(?:-id)?[= ](\d+)", _sample)]
 assert _ids == [0, 2], _ids
