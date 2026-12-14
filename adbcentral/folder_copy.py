@@ -422,6 +422,29 @@ def finish_push(handler, local: str, remote: str, tree: Tree, *, said: str = "",
     return got, rest.refused, rest.ended
 
 
+def drop_unfinished(stage: str) -> int:
+    """After a pull into *stage* that broke off: remove the file adb was
+    writing, the newest one.  Returns how many finished files are left when a
+    folder was pulled; a single file leaves nothing."""
+    files = []
+    for name in local_tree(stage).files:
+        path = long_path(os.path.join(stage, *name.split("/")))
+        try:
+            files.append((os.stat(path).st_mtime_ns, path))
+        except OSError:
+            continue
+    if len(files) < 2:
+        return 0
+    newest = max(files)[1]
+    for _attempt in range(10):
+        try:
+            os.remove(newest)
+            return len(files) - 1
+        except OSError:
+            time.sleep(0.1)  # (adb's handle may close a moment later)
+    return 0
+
+
 # --------------------------------------------------------------------------- #
 # what the PC's drive kept
 # --------------------------------------------------------------------------- #

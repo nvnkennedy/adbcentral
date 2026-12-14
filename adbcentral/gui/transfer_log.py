@@ -316,6 +316,8 @@ class TransferLog:
         item = self._items.get(item_id)
         if item is None or item.status != RUNNING:
             return
+        if done and item.size == 0:
+            item.size = None  # (a /proc file says 0 and holds something all the same)
         if total and (item.size is None or not item.size_exact):
             self.set_size(item_id, total)
         item.counted = True
@@ -332,6 +334,8 @@ class TransferLog:
         if item is None or size is None:
             return
         size = max(0, int(size))
+        if not size and item.status == RUNNING and item.transferred:
+            return  # (bytes came already: it is not empty)
         was_unknown = item.size is None
         # A worker's exact figure is never replaced by a later estimate.
         if not exact and item.size is not None and item.size_exact:

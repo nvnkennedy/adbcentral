@@ -3854,7 +3854,7 @@ class FileBrowser(QWidget):
         name = transfer_name(src)
         waiting = f"  ({len(self._queue)} queued)" if self._queue else ""
         self._bar_words = (f"{direction} {name}", waiting)
-        self.bar.setFormat(f"{direction} {name}: %p%{waiting}")
+        self.bar.setFormat(f"{direction} {name}: starting…{waiting}")
         self.bar.setRange(0, 100)
         self.bar.setValue(0)
         self.bar.setVisible(True)
@@ -3895,7 +3895,8 @@ class FileBrowser(QWidget):
             data.setdefault("text", f"{stats.verb} {transfer_name(running.a)}")
         known = stats.bytes_total is not None
         data.update(
-            percent=None if stats.unknown else round(stats.fraction * 100),
+            percent=(None if stats.unknown or (not stats.fraction and not state)
+                     else round(stats.fraction * 100)),
             detail=" · ".join(filter(None, (
                 self._copied_text(stats),
                 f"{len(self._queue)} more queued" if self._queue else ""))), bytes=stats.bytes_done,
@@ -3973,7 +3974,8 @@ class FileBrowser(QWidget):
         fileutil.activity_toast(
             self.window(), f"{stats.verb} {name}",
             detail=f"{len(self._queue)} more queued" if self._queue else "",
-            progress=round(stats.fraction * 100),
+            # (nothing copied yet: the bar moves, and no 0 % stands there)
+            progress=round(stats.fraction * 100) or fileutil.UNKNOWN,
             on_cancel=self._guarded(self.cancel_transfers), key=self._toast_key())
 
     def _toast_key(self) -> str:
@@ -3985,6 +3987,9 @@ class FileBrowser(QWidget):
         if t is not self._transfer or self._closing:
             return  # a late report from a transfer that already ended
         self.transfers.progress(getattr(t, "_transfer_id", None), percent)
+        if percent and "starting" in self.bar.format():
+            what, waiting = self._bar_words
+            self.bar.setFormat(f"{what}: %p%{waiting}")
         self.transfer_panel.refresh()
         self._tell_work()
         fileutil.activity_progress(self.window(), self._batch_percent(), key=self._toast_key())

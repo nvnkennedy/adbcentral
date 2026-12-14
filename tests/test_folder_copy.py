@@ -223,7 +223,8 @@ def test_every_file_is_flushed_at_its_final_place_after_the_move(monkeypatch, tm
     move, flush = core._move_into_place, fc._flush_file
     monkeypatch.setattr(core, "_in_drive_root", lambda path: True)
     monkeypatch.setattr(core, "_move_into_place",
-                        lambda src, dst: (move(src, dst), steps.append(("moved", dst))))
+                        lambda src, dst: (move(src, dst),
+                                          steps.append(("moved", dst.replace("\\\\?\\", "")))))
     monkeypatch.setattr(fc, "_flush_file", lambda path: (flush(path), steps.append(("file", path))))
     monkeypatch.setattr(fc, "_flush_folder", lambda path: steps.append(("folder", path)))
     monkeypatch.setattr(fc, "drive_of", lambda _path: ("F:", True))
@@ -244,3 +245,46 @@ def test_every_file_is_flushed_at_its_final_place_after_the_move(monkeypatch, tm
         os.path.normpath(path) for kind, path in steps if kind == "file"} == {
         os.path.join(place, "sub", name) for name in ("a.txt", "b.txt")}
     assert any(kind == "folder" for kind, _path in steps[3:])
+
+
+@pytest.mark.parametrize("into", [False, True])
+def test_a_refused_pull_leaves_the_file_that_was_there(monkeypatch, tmp_path, into):
+    # adb empties the file before the device refuses it
+    from adbcentral import ADBConfig, ADBHandler
+    from adbcentral.exceptions import ADBTransferError
+
+    there = tmp_path / "a.txt"
+    there.write_bytes(b"good")
+
+    def transfer(self, direction, remote, local, *_rest):
+        path = os.path.join(local, "a.txt") if os.path.isdir(local) else local
+        open(path, "wb").close()
+        raise ADBTransferError("adb pull failed (exit 1): Permission denied")
+
+    monkeypatch.setattr(ADBHandler, "_transfer", transfer)
+    with pytest.raises(ADBTransferError):
+        ADBHandler(ADBConfig(serial="x")).pull("/sdcard/a.txt", str(tmp_path if into else there))
+    assert there.read_bytes() == b"good" and os.listdir(tmp_path) == ["a.txt"]
+
+
+def test_a_folder_pull_that_breaks_off_keeps_its_finished_files(monkeypatch, tmp_path):
+    from adbcentral import ADBConfig, ADBHandler
+    from adbcentral.exceptions import ADBTransferError
+
+    (tmp_path / "rec").mkdir()
+    for name in ("a.txt", "c.txt"):
+        (tmp_path / "rec" / name).write_bytes(b"old")
+
+    def transfer(self, direction, remote, local, *_rest):
+        for number, name in enumerate(("a.txt", "b.txt", "c.txt")):  # c.txt is cut short
+            path = os.path.join(local, name)
+            with open(path, "wb") as fh:
+                fh.write(b"new")
+            os.utime(path, (1000 + number, 1000 + number))
+        raise ADBTransferError("adb pull failed (exit 1): device offline")
+
+    monkeypatch.setattr(ADBHandler, "_transfer", transfer)
+    with pytest.raises(ADBTransferError, match="offline; the files finished until then are in"):
+        ADBHandler(ADBConfig(serial="x")).pull("/sdcard/rec/.", str(tmp_path / "rec"))
+    here = {p.name: p.read_bytes() for p in (tmp_path / "rec").iterdir()}
+    assert here == {"a.txt": b"new", "b.txt": b"new", "c.txt": b"old"}

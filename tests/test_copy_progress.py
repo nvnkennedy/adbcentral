@@ -300,3 +300,12 @@ def test_a_folder_copied_in_part_names_the_refused_files():
     assert [name for name, _why in refused_files(said, "pull", "/sdcard/rec")] == ["b.txt", "d/e.txt"]
     lost = "ADBTransferError: the PC's drive F: did not keep a.txt and 4 more (0 of 9 bytes are there)"
     assert plain_reason(lost, "pull", "/x").startswith("the PC's drive F: did not keep a.txt")
+
+
+def test_a_size_of_0_with_bytes_in_it_is_no_size(page):
+    page._enqueue_transfers([("/proc/kallsyms", "C:/k", "pull")], "Pulling")
+    page.transfers.set_size(page.transfers.items[0].id, 0)
+    assert "starting" in page.bar.format() and _work(page)[0]["percent"] is None
+    page.started[0].moved.emit(4_000_000, None)
+    page.transfers.set_size(page.transfers.items[0].id, 0)  # (the device's late answer)
+    assert page.transfers.stats().unknown and "copied, size not known" in page.bar.format()

@@ -5439,7 +5439,10 @@ class ADBHandler:
 
     def _pull(self, remote, local, on_progress, timeout, cancel, on_bytes=None):
         """A pull, through a folder of its own when what it creates would sit
-        in a drive root (see :data:`_DRIVE_ROOT_STAGING`): adb copies into that
+        in a drive root (see :data:`_DRIVE_ROOT_STAGING`), or when something
+        is there already: adb empties a file before it knows whether the
+        device gives it, so a refused or cancelled pull cost the good file
+        that was there.  adb copies into that
         folder on the same drive, and the result is moved into place (a move
         within a drive is instant, however big).  A failed or cancelled pull
         leaves nothing in the root: the folder is removed."""
@@ -5447,7 +5450,13 @@ class ADBHandler:
         # into a folder (adb names the copy) or to a path of its own
         into = os.path.isdir(wanted)
         probe = os.path.join(wanted, "x") if into else wanted
-        if not (_DRIVE_ROOT_STAGING and _in_drive_root(probe)):
+        name = posixpath.basename(str(remote).rstrip("/"))
+        if into and name not in ("", ".", ".."):
+            there = os.path.lexists(os.path.join(
+                wanted, _windows_file_name(name) if _WINDOWS_NAMES else name))
+        else:  # (into a folder with nothing in it there is nothing to lose)
+            there = bool(os.listdir(wanted)) if into else os.path.isfile(wanted)
+        if not there and not (_DRIVE_ROOT_STAGING and _in_drive_root(probe)):
             return self._transfer("pull", remote, local, on_progress, timeout, cancel, on_bytes)
         import shutil
         import tempfile
@@ -5481,25 +5490,27 @@ class ADBHandler:
                     message = re.sub(r"; a partial copy may remain at [^;\n]*", "", message)
                     exc.args = (message,) + exc.args[1:]
                 if not (isinstance(exc, ADBTransferError) and exc.copied and exc.refused):
-                    raise
+                    # a folder that broke off: its finished files stay, the one
+                    # adb was writing goes (nothing there before was touched)
+                    if not there or not folder_copy.drop_unfinished(stage):
+                        raise
+                    message = exc.args[0] if exc.args else ""
+                    if isinstance(message, str):
+                        exc.args = (f"{message}; the files finished until then are in "
+                                    f"{wanted}",) + exc.args[1:]
                 partly = exc
             made = [os.path.join(stage, name) for name in os.listdir(stage)]
             finals = [os.path.join(parent, os.path.basename(m)) for m in made]
+            kept = {os.path.join(parent, *inner.split("/")): size
+                    for inner, size in folder_copy.local_tree(stage).files.items()}
             for src, dst in zip(made, finals):
                 try:
-                    _move_into_place(src, dst)
+                    _move_into_place(folder_copy.long_path(src), folder_copy.long_path(dst))
                 except OSError as exc:
                     raise ADBTransferError(
                         f"adb pull failed: cannot put {os.path.basename(dst)} in {parent} "
                         f"({exc.strerror or exc})") from exc
             # (a drive without a journal may still hold the move in memory)
-            kept = {}
-            for final in finals:
-                if os.path.isdir(final):
-                    kept.update((os.path.join(final, name), size) for name, size
-                                in folder_copy.local_tree(final).files.items())
-                elif os.path.isfile(final):
-                    kept[final] = os.path.getsize(final)
             if on_bytes is not None and kept:
                 size = sum(kept.values())
                 on_bytes(size, size)  # (all is copied: the drive writes it)
@@ -5508,7 +5519,7 @@ class ADBHandler:
             shutil.rmtree(folder_copy.long_path(stage), ignore_errors=True)
         if partly is not None:
             raise partly
-        final = finals[0] if len(finals) == 1 else wanted
+        final = finals[0] if len(finals) == 1 and name not in ("", ".") else wanted
         try:
             return dataclasses.replace(result, dest=final, eject=eject)
         except (TypeError, ValueError):
@@ -5553,7 +5564,8 @@ class ADBHandler:
     def _report_bytes(on_bytes, watch, told):
         """Hand ``(copied, in all)`` to *on_bytes* when either changed; returns
         what was handed on last."""
-        now = (watch.done, watch.total)
+        # (a size of 0 with bytes in it, as in /proc: no size at all)
+        now = (watch.done, watch.total or None)
         if on_bytes is None or now == told:
             return told
         try:
@@ -5793,6 +5805,11 @@ class ADBHandler:
             return self._finish_folder(direction, a, b, args, measure, watch, rc, reason, "\n".join(errors),
                                        on_progress, on_bytes, cancel, start)
         if rc != 0:
+            if fresh and os.path.isfile(measure) and not os.path.getsize(measure):
+                try:
+                    os.remove(measure)  # adb makes the file before it asks the device
+                except OSError:
+                    pass
             self._emit(logging.DEBUG, f"  -> {direction}: exit {rc} "
                                       f"({time.monotonic() - start:.2f}s): {reason[:240]}")
             raise ADBTransferError(f"adb {direction} failed (exit {rc}): {reason}")

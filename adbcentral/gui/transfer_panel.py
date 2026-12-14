@@ -180,6 +180,8 @@ class TransferTableModel(QAbstractTableModel):
                 return "—" if item.status == FAILED else ""
             if item.status == RUNNING and item.size is None and item.transferred:
                 return human_bytes(item.transferred)  # (no share of a size nobody knows)
+            if item.status == RUNNING and not item.percent:
+                return human_bytes(item.transferred) if item.transferred else "starting"
             return f"{item.percent}%"
         if column == COL_SPEED:
             return human_speed(item.speed(now)) if item.status in (RUNNING, DONE) else ""

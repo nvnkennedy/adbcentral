@@ -20,6 +20,12 @@ All notable changes are recorded here. Versions follow
   both sides after a folder, copies what is missing by name, and names only the files that were
   refused, each with the reason. Names Windows cannot store are saved as ones it can, "Readme" and
   "README" both arrive, and paths longer than 260 characters work.
+- **A pull the device refused emptied the file that was there.** adb makes the file on the PC
+  before it asks the device, so a refused pull left 0 bytes, also in place of a good file of that
+  name. A pull over something that exists goes beside it first and replaces it once it is whole;
+  a refused one leaves nothing new.
+- A file whose size the device gives as 0 although it holds something (`/proc`) shows the bytes
+  copied, and a copy says "starting" until its first bytes instead of 0 %.
 - **A pulled file is written to the drive before the copy counts as done.** Windows keeps a
   folder's entries, the file sizes among them, in memory for a while: a USB stick unplugged soon
   after a pull showed the files with 0 bytes. Every pull ends with writing the files and folders
