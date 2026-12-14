@@ -18,7 +18,7 @@ import time
 from collections import OrderedDict
 from typing import Dict, Optional, Tuple
 
-from .copy_reasons import reason_kind
+from .copy_reasons import is_here, look_here, reason_kind
 
 # What ends a copy as a whole: no file of it can go on.
 ENDS_ALL = frozenset(("unauthorized", "offline", "gone", "cut", "space"))
@@ -78,7 +78,8 @@ def local_tree(folder: str) -> Tree:
                     except OSError:
                         continue
         except OSError as exc:
-            tree.closed[inner.rstrip("/")] = f"cannot open: {exc.strerror or exc}"
+            tree.closed[inner.rstrip("/")] = look_here(
+                f"cannot open '{os.path.join(folder, *inner.split('/')[:-1])}': {exc.strerror or exc}")
     return tree
 
 
@@ -161,10 +162,12 @@ def _chunks(rows):
 
 
 def _words_for(output: str, source: str) -> str:
-    """What adb said of the file *source* in *output*."""
+    """What adb said of the file *source* in *output* (and, when that is about
+    the file on this PC, what is wrong with it: see copy_reasons.look_here)."""
     for line in output.splitlines():
-        if "error:" in line and source in line:
-            return line.strip()
+        # (in its quotes: "a.log" is not "a.log.1")
+        if "error:" in line and (f"'{source}'" in line or f"{source}: " in line):
+            return look_here(line.strip())
     return ""
 
 
@@ -378,12 +381,13 @@ def finish_push(handler, local: str, remote: str, tree: Tree, *, said: str = "",
                      check=False, cancel=cancel)
     for folder, rows in groups.items():
         target = posixpath.join(remote, folder).rstrip("/") + "/"
-        parts = list(_chunks(rows))
-        if folder and folder not in there.dirs:
-            parts = [rows[:1]] + list(_chunks(rows[1:]))
-        for part in parts:
-            if rest.ended:
-                break
+        # A folder that is not there yet comes with its first file, pushed to
+        # its full path: one by one until this PC lets one be read.
+        made_it = folder in there.dirs if folder else bool(present or there.dirs)
+        left = list(rows)
+        while left and not rest.ended:
+            part = next(_chunks(left)) if made_it else left[:1]
+            left = left[len(part):]
             size = sum(row[3] for row in part)
             made = target
             if len(part) == 1:
@@ -394,7 +398,8 @@ def finish_push(handler, local: str, remote: str, tree: Tree, *, said: str = "",
             for name, path, _t, _bytes in part:
                 words = _words_for(output, path)
                 if not words and "error:" in output and not re.search(r"\d+ files? pushed", output):
-                    words = next(line.strip() for line in output.splitlines() if "error:" in line)
+                    words = look_here(next(line.strip() for line in output.splitlines()
+                                           if "error:" in line))
                 if words and reason_kind(words) in ENDS_ALL:
                     rest.ended = words
                     break
@@ -408,9 +413,12 @@ def finish_push(handler, local: str, remote: str, tree: Tree, *, said: str = "",
                     on_bytes(min(rest._done, rest._total), rest._total)
                 except Exception:
                     pass
-            if len(rest.refused) >= len(part) and not any(map(whole, tree.files)):
+            said_no = [rest.refused.get(row[0], "") for row in part]
+            made_it = made_it or not any(map(is_here, said_no))
+            if (all(said_no) and not any(map(is_here, said_no))
+                    and not any(map(whole, tree.files))):
                 # nothing at all may be written there: not asked for every file
-                words = next(reversed(rest.refused.values()))
+                words = said_no[-1]
                 for name in missing:
                     if not whole(name):
                         rest.refused.setdefault(name, words)

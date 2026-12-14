@@ -36,6 +36,10 @@ All notable changes are recorded here. Versions follow
   and folders on any device, and a small file does not wait for it. The size of a pull also
   comes from adb's own file listing. When it can't be told at all, the page shows the bytes
   copied and "size not known".
+- **A file this PC refused was said to be missing on the device.** adb calls a file that another
+  program holds open "No such file or directory". ADB Central looks at the file on the PC and says
+  what it is: in use by Windows or another program, no right to read or write it, or not there.
+  One such file does not keep the rest of a folder out, in either direction.
 - A copy that failed says why in one plain line, such as "/vendor is read-only on the device";
   what adb said stays in the log. The same reason is said once for a batch. When the device has
   not allowed this PC yet, the rest of the batch is not tried.

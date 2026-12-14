@@ -320,3 +320,20 @@ def test_a_folder_copied_in_part_is_a_warning_with_the_refused_files(page):
            "reading it" in page.lines
     assert not any(line.startswith("[ERROR]") for line in page.lines)
     assert _work(page)[-1]["state"] == "failed" and "b.txt" in _work(page)[-1]["error"]
+
+
+@pytest.mark.parametrize("second, tail", [
+    ("in use by Windows or another program on this PC",
+     ": in use by Windows or another program on this PC"),
+    ("it is not there on this PC any more", " (see the log)"),
+])
+def test_the_closing_line_gives_a_reason_only_when_it_is_every_files(page, second, tail):
+    page._enqueue_transfers([(f"C:/u/{n}", f"/sdcard/r/{n}", "push") for n in "abc"], "Pushing")
+    page.started[0].done.emit("ok")
+    for number, why in ((1, "in use by Windows or another program on this PC"), (2, second)):
+        page.started[number].failed.emit(
+            f"ADBTransferError: adb push failed (exit 1): adb: error: opening 'C:/u/x' locally "
+            f"failed: No such file or directory (on this PC: {why})")
+    summary = next(line for line in page.lines if " of 3 items" in line)
+    assert summary.endswith("1 of 3 items - 2 failed" + tail)
+    assert not any("on the device" in line for line in page.lines)

@@ -5,9 +5,15 @@ adb says it in its own words and names both paths in full
 couldn't create file: Read-only file system``), once per file of a folder.
 :func:`plain_reason` says what that means; adb's own words stay in the log and
 in the row's tooltip.
+
+adb words a refusal by this PC like one by the device, and not always truly: a
+file another program holds open is "No such file or directory" to it.
+:func:`look_here` finds the lines that are about this PC, looks at the file
+itself and adds what it found; :func:`plain_reason` then says that.
 """
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 
@@ -33,7 +39,28 @@ _KINDS = (
 )
 _KINDS = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in _KINDS)
 # The message without the paths: a folder called "read-only" is no reason.
-_QUOTED_RE = re.compile(r"'(?:[^'\n]*)'(?=\s+to\s+'|\s*:|\s+does\b|\s+is\b|$)")
+_QUOTED_RE = re.compile(
+    r"'(?:[^'\n]*)'(?=\s+to\s+'|\s*:|\s+does\b|\s+is\b|\s+locally\b|\s*\(on this PC: |$)")
+_UNQUOTED_RE = re.compile(r"(Local path does not exist): [^\n]*|"
+                          r"(cannot put) [^\n]* in [^\n]*(?= \()|"
+                          r"(cannot create files in) [^\n]*(?= \([^()\n]*\); pick)")
+
+# The lines about this PC's own file: (pattern with its path, what adb wanted).
+_HERE_RES = tuple((re.compile(pattern), wanted) for pattern, wanted in (
+    (r"opening '([^\n]+)' locally failed", "read"),
+    (r"failed to read(?: all of)? '([^\n]+)': ", "read"),
+    (r"cannot (?:l?stat|open) '([^\n]+)': ", "read"),
+    (r"Local path does not exist: ([^\n]+)", "read"),
+    (r"(?:cannot|failed to) create directory '([^\n]+)': ", "folder"),
+    (r"cannot create (?:file/directory )?'([^\n]+)': ", "write"),
+    (r"cannot write '([^\n]+)': ", "write"),
+    (r"cannot create files in ([^\n]+) \([^()\n]*\); pick", "inside"),
+    (r"cannot put [^\n]+ in ([^\n]+) \(", "replace"),
+))
+_FOUND_RE = re.compile(r" \(on this PC: ([^()\n]+)\)")
+IN_USE = "in use by Windows or another program on this PC"
+# What adb says right of itself (a full drive, a file in a folder's place)
+_TOLD = frozenset(("space", "folder", "notfolder", "toolong", "big", "readonly"))
 
 
 _DRIVE_RE = re.compile(r"the PC's drive \S+ did not keep .+")
@@ -54,7 +81,11 @@ def refused_files(error, direction: str, device_path: str = "") -> list:
 
 def _partly(partly, direction, device_path) -> str:
     rows = refused_files(partly.group(0), direction, device_path)
-    kinds = {reason_kind(words) for _name, words in _ROW_RE.findall(partly.group(4))}
+    kinds = set()
+    for _name, words in _ROW_RE.findall(partly.group(4)):
+        found = _FOUND_RE.search(words)
+        kinds.add(found.group(1) if found else
+                  reason_kind(words) and (reason_kind(words), is_here(words)))
     head = f"{partly.group(1)} of {partly.group(2)} files copied"
     if len(kinds) == 1 and rows and "" not in kinds:
         names = ", ".join(name for name, _why in rows[:2])
@@ -66,11 +97,95 @@ def _partly(partly, direction, device_path) -> str:
 
 def reason_kind(error) -> str:
     """Which of the known reasons *error* (adb's words) gives, or ``""``."""
-    text = _QUOTED_RE.sub("''", re.sub(r"device '[^']*' not found", "device not found", str(error or "")))
+    text = _FOUND_RE.sub("", str(error or ""))
+    text = _UNQUOTED_RE.sub(lambda m: next(filter(None, m.groups())), text)
+    text = _QUOTED_RE.sub("''", re.sub(r"device '[^']*' not found", "device not found", text))
     for kind, pattern in _KINDS:
         if pattern.search(text):
             return kind
     return ""
+
+
+def _here(error):
+    """``(path, what adb wanted)`` of a line about this PC's file, or None."""
+    for pattern, wanted in _HERE_RES:
+        found = pattern.search(str(error or ""))
+        if found:
+            return found.group(1), wanted
+    return None
+
+
+def is_here(error) -> bool:
+    """Whether *error* is a refusal by this PC, not by the device."""
+    return _here(error) is not None
+
+
+def _refusal(path: str, wanted: str) -> str:
+    """Why this PC does not let *path* be opened, or "" when it does.
+    Nothing is written or created to find out."""
+    if wanted != "read" and not os.path.isdir(path) and not os.path.lexists(path):
+        path = os.path.dirname(os.path.abspath(path.rstrip("/\\")))
+        wanted = "inside" if wanted in ("write", "replace") else wanted
+    elif wanted in ("write", "replace") and os.path.isdir(path):
+        return "a folder of that name is in the way"
+    if wanted in ("inside", "folder"):
+        if os.path.isfile(path):
+            return "a file is in the way where a folder is needed"
+        if not os.path.isdir(path):
+            return "the folder is not there on this PC"
+    may_not = ("no right to read it on this PC" if wanted == "read"
+               else "no right to write there on this PC")
+    gone = "it is not there on this PC any more"
+    if os.name != "nt":
+        if not os.path.lexists(path):
+            return gone
+        mode = {"read": os.R_OK, "write": os.W_OK, "replace": os.W_OK}.get(wanted, os.W_OK | os.X_OK)
+        return "" if os.access(path, mode) else may_not
+    import ctypes
+    from ctypes import wintypes
+
+    from .folder_copy import long_path
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    # GENERIC_READ, GENERIC_WRITE, that and DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY
+    access = {"read": 0x80000000, "write": 0x40000000, "replace": 0x40010000,
+              "inside": 2, "folder": 4}[wanted]
+    for share in (7, 3):  # (with and without "may be deleted": adb's versions differ)
+        # OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS (a folder opens too)
+        handle = k32.CreateFileW(long_path(path), access, share, None, 3, 0x02000000, None)
+        if handle not in (None, wintypes.HANDLE(-1).value):
+            k32.CloseHandle(handle)
+            continue
+        code = ctypes.get_last_error()
+        if code in (32, 33):
+            return IN_USE
+        if code == 5 and wanted in ("write", "replace") and not os.access(path, os.W_OK):
+            return "the file there is read-only on this PC"
+        if code == 5:
+            return may_not
+        if code in (2, 3):
+            return gone
+        words = ctypes.FormatError(code).strip().rstrip(".")
+        return re.sub(r"[()\r\n]+", " ", f"Windows says: {words}")
+    return ""
+
+
+def look_here(words: str, path: str = "") -> str:
+    """*words* (one line of adb's) with what this PC says of the file, when
+    the line is about a file here.  *path* is the file when the line names
+    only its folder.  Looks at the file: not for a window's thread."""
+    here = _here(words)
+    if here is None or _FOUND_RE.search(words) or reason_kind(words) in _TOLD:
+        return words
+    try:
+        why = _refusal(path or here[0], here[1])
+    except (OSError, ValueError):
+        why = ""
+    return f"{words} (on this PC: {why})" if why else words
 
 
 def plain_reason(error, direction: str, device_path: str = "", *, here: bool = False) -> str:
@@ -86,6 +201,14 @@ def plain_reason(error, direction: str, device_path: str = "", *, here: bool = F
     if partly:
         return _partly(partly, direction, device_path)
     push = direction == "push"
+    found = _FOUND_RE.search(text)
+    if found:
+        return found.group(1)
+    if is_here(text) and reason_kind(text) not in _TOLD:
+        # (what stopped it was over by the look, or nobody looked: adb's own
+        # reason may be wrong here, see above)
+        return ("this PC could not read it" if _here(text)[1] == "read"
+                else "this PC could not write it")
     folder = posixpath.dirname((device_path or "").rstrip("/")) or "/"
     if push and (device_path or "").endswith("/"):
         folder = device_path.rstrip("/") or "/"
@@ -113,6 +236,8 @@ def plain_reason(error, direction: str, device_path: str = "", *, here: bool = F
                 else "it is not there on the device any more")
     if kind == "folder":
         return "a folder of that name is in the way"
+    if kind == "notfolder" and push and not is_here(text):
+        return f"{folder} is no folder on the device"  # (adb says so too when it is missing)
     if kind == "notfolder":
         return "a file is in the way where a folder is needed"
     if kind == "toolong":

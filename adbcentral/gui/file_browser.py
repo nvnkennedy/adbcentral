@@ -53,7 +53,7 @@ from .qtutil import (
 from .transfer_log import (CANCELLED, DONE, FAILED, TransferLog, _strip_merge, measure_local,
                            human_bytes, measure_remote, transfer_name)
 from .transfer_panel import TransferPanel
-from ..copy_reasons import STOPS_ALL, plain_reason, reason_kind, refused_files
+from ..copy_reasons import STOPS_ALL, is_here, plain_reason, reason_kind, refused_files
 from ..exceptions import ADBError, device_problem
 from ..remotefs import (  # device file helpers, shared with the engine and CLI
     # _ls_cmd/_rm_cmd/_parse_ls_listing are re-exported: the tests reach them
@@ -2350,8 +2350,14 @@ class _TransferThread(QThread):
             error = f"{type(exc).__name__}: {exc}"
             from .device_access import is_permission_problem
 
-            if is_permission_problem(error):
-                self.local_refusal = _local_refusal(self.direction, self.a, self.b, error)
+            # of a folder: the lines the device said, else those about this PC
+            # (a file in use here is no reason to leave out what adb root solves)
+            theirs = "\n".join(line for line in error.splitlines() if not is_here(line))
+            if is_permission_problem(theirs):
+                self.local_refusal = _local_refusal(self.direction, self.a, self.b, theirs)
+            elif is_permission_problem(error):
+                self.local_refusal = (_local_refusal(self.direction, self.a, self.b, error)
+                                      or _strip_merge(self.a if self.direction == "push" else self.b))
             self.failed.emit(error)
 
 

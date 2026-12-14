@@ -224,7 +224,7 @@ def test_every_file_is_flushed_at_its_final_place_after_the_move(monkeypatch, tm
     monkeypatch.setattr(core, "_in_drive_root", lambda path: True)
     monkeypatch.setattr(core, "_move_into_place",
                         lambda src, dst: (move(src, dst),
-                                          steps.append(("moved", dst.replace("\\\\?\\", "")))))
+                                          steps.append(("moved", dst.replace("\\\\?\\", ""))))[0])
     monkeypatch.setattr(fc, "_flush_file", lambda path: (flush(path), steps.append(("file", path))))
     monkeypatch.setattr(fc, "_flush_folder", lambda path: steps.append(("folder", path)))
     monkeypatch.setattr(fc, "drive_of", lambda _path: ("F:", True))

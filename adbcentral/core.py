@@ -37,7 +37,7 @@ from .config import ADBConfig, ScrcpyOptions, adb_server_args, format_host_port,
 from .devices import _parse_line, is_mdns_serial, is_network_serial, list_devices
 from . import touch
 from .proctree import stop_process
-from .copy_reasons import reason_kind
+from .copy_reasons import look_here, reason_kind
 from .results import (
     TIMEOUT_EXIT_CODE, CommandResult, TransferResult, StreamResult, OperationResult,
     human_bytes, strip_ansi,
@@ -215,14 +215,35 @@ def _in_drive_root(path: str) -> bool:
     return bool(drive) and rest.strip("\\/") == ""
 
 
-def _move_into_place(src: str, dst: str) -> None:
+def _move_into_place(src: str, dst: str) -> dict:
     """Move *src* to *dst* on the same drive as ``adb pull`` would have left
-    it: a file replaces one there, a folder's contents go into one there."""
+    it: a file replaces one there, a folder's contents go into one there.
+    Returns what could not be moved (``{dst: OSError}``): one file that is in
+    use does not keep the others out."""
     if os.path.isdir(src) and os.path.isdir(dst):
+        stuck = {}
         for name in os.listdir(src):
-            _move_into_place(os.path.join(src, name), os.path.join(dst, name))
-        return
-    replace_file(src, dst)
+            stuck.update(_move_into_place(os.path.join(src, name), os.path.join(dst, name)))
+        return stuck
+    try:
+        replace_file(src, dst)
+    except OSError as exc:
+        return {dst: exc}
+    return {}
+
+
+def _partly_copied(copied: int, refused: dict) -> ADBTransferError:
+    """The error of a folder that was copied except for *refused* (``{file:
+    why}``); copy_reasons reads it again."""
+    count = len(refused)
+    lines = [f"  {name}: {words}" for name, words in list(refused.items())[:50]]
+    if count > 50:
+        lines.append(f"  … and {count - 50} more")
+    error = ADBTransferError(
+        f"{copied} of {copied + count} files were copied, {count} "
+        f"{'was' if count == 1 else 'were'} not:\n" + "\n".join(lines))
+    error.copied, error.refused = copied, dict(refused)
+    return error
 
 
 _WINDOWS_FORBIDDEN_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -5470,9 +5491,9 @@ class ADBHandler:
             os.close(handle)
             os.remove(trial)
         except OSError as exc:
-            raise ADBTransferError(
+            raise ADBTransferError(look_here(
                 f"adb pull failed: cannot create files in {parent} "
-                f"({exc.strerror or exc}); pick another folder") from exc
+                f"({exc.strerror or exc}); pick another folder")) from exc
         stage = tempfile.mkdtemp(prefix=folder_copy.STAGE, dir=parent)
         # adb gets the folder (and names the copy, a name Windows can store)
         # or the name asked for, inside the folder of its own
@@ -5503,13 +5524,29 @@ class ADBHandler:
             finals = [os.path.join(parent, os.path.basename(m)) for m in made]
             kept = {os.path.join(parent, *inner.split("/")): size
                     for inner, size in folder_copy.local_tree(stage).files.items()}
+            whole_folder = any(map(os.path.isdir, made))
+            base = parent if name in ("", ".", "..") or len(finals) != 1 else finals[0]
+            stuck = {}
             for src, dst in zip(made, finals):
-                try:
-                    _move_into_place(folder_copy.long_path(src), folder_copy.long_path(dst))
-                except OSError as exc:
-                    raise ADBTransferError(
-                        f"adb pull failed: cannot put {os.path.basename(dst)} in {parent} "
-                        f"({exc.strerror or exc})") from exc
+                for path, exc in _move_into_place(folder_copy.long_path(src),
+                                                  folder_copy.long_path(dst)).items():
+                    inner = os.path.relpath(path, folder_copy.long_path(parent))
+                    place = os.path.normpath(os.path.join(parent, os.path.dirname(inner)))
+                    words = look_here(f"cannot put {os.path.basename(path)} in {place} "
+                                      f"({exc.strerror or exc})", path)
+                    if not whole_folder:
+                        raise ADBTransferError(f"adb pull failed: {words}") from exc
+                    stuck[os.path.relpath(path, folder_copy.long_path(base)).replace("\\", "/")] = words
+            if stuck:  # (a folder of it that stayed behind stands for its files)
+                out = [os.path.normcase(folder_copy.long_path(os.path.join(base, *n.split("/"))))
+                       for n in stuck]
+                kept = {path: size for path, size in kept.items() if not any(
+                    (os.path.normcase(folder_copy.long_path(path)) + os.sep).startswith(o + os.sep)
+                    for o in out)}
+                refused = {inner: words.replace(given + os.sep, os.path.join(wanted, ""))
+                           for inner, words in (getattr(partly, "refused", None) or {}).items()}
+                if partly is None or refused:  # (one that broke off says that)
+                    partly = _partly_copied(len(kept), {**refused, **stuck})
             # (a drive without a journal may still hold the move in memory)
             if on_bytes is not None and kept:
                 size = sum(kept.values())
@@ -5653,7 +5690,7 @@ class ADBHandler:
             local, remote = a, b
             measure = os.path.expanduser(a)
             if not os.path.exists(measure):
-                raise ADBTransferError(f"Local path does not exist: {a}")
+                raise ADBTransferError(look_here(f"Local path does not exist: {a}", measure))
             args = ["push", measure, b]
         else:
             local, remote = b, a
@@ -5812,7 +5849,7 @@ class ADBHandler:
                     pass
             self._emit(logging.DEBUG, f"  -> {direction}: exit {rc} "
                                       f"({time.monotonic() - start:.2f}s): {reason[:240]}")
-            raise ADBTransferError(f"adb {direction} failed (exit {rc}): {reason}")
+            raise ADBTransferError(f"adb {direction} failed (exit {rc}): {look_here(reason)}")
         self._emit(logging.DEBUG, f"  -> {direction}: ok, exit 0 ({time.monotonic() - start:.2f}s)")
         if on_progress:
             try:
@@ -5905,17 +5942,9 @@ class ADBHandler:
             on_bytes(size, size)
         eject = self._settle(direction, got)
         if refused:
-            count = len(refused)
-            lines = [f"  {name}: {words}" for name, words in list(refused.items())[:50]]
-            if count > 50:
-                lines.append(f"  … and {count - 50} more")
-            for line in lines:
-                self._emit(logging.DEBUG, f"  -> {direction}, not copied:{line}")
-            error = ADBTransferError(
-                f"{len(got)} of {len(got) + count} files were copied, {count} "
-                f"{'was' if count == 1 else 'were'} not:\n" + "\n".join(lines))
-            error.copied, error.refused = len(got), dict(refused)
-            raise error
+            for name, words in list(refused.items())[:50]:
+                self._emit(logging.DEBUG, f"  -> {direction}, not copied:  {name}: {words}")
+            raise _partly_copied(len(got), refused)
         self._emit(logging.DEBUG, f"  -> {direction}: ok, {len(got)} file(s) "
                                   f"({time.monotonic() - start:.2f}s)")
         if on_progress:
