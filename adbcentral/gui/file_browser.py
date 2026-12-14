@@ -53,7 +53,7 @@ from .qtutil import (
 from .transfer_log import (CANCELLED, DONE, FAILED, TransferLog, _strip_merge, measure_local,
                            human_bytes, measure_remote, transfer_name)
 from .transfer_panel import TransferPanel
-from ..copy_reasons import STOPS_ALL, plain_reason, reason_kind
+from ..copy_reasons import STOPS_ALL, plain_reason, reason_kind, refused_files
 from ..exceptions import ADBError, device_problem
 from ..remotefs import (  # device file helpers, shared with the engine and CLI
     # _ls_cmd/_rm_cmd/_parse_ls_listing are re-exported: the tests reach them
@@ -2452,6 +2452,7 @@ class FileBrowser(QWidget):
         self._interrupted = None          # (transfer, why) ended by a device restart
         self._work = None                 # what a host is told of the running batch
         self._bar_words = ("", "")        # the running transfer, what waits after it
+        self._to_eject = ""               # a removable drive the batch was pulled to
         self._said_reason = None          # the failure said last (see _say_copy_failed)
         self._cancelled_transfer = None
         self._refused_transfers = []  # (src, dst, direction, error) the device refused
@@ -3758,7 +3759,9 @@ class FileBrowser(QWidget):
                     f"{stats.failed} failed" + (f": {why}" if why else " (see the log)"))
         size = (f", {human_bytes(stats.bytes_total)}"
                 if stats.bytes_total and not stats.bytes_estimated else "")
-        return f"[OK] {stats.past} {items}{size}"
+        eject, self._to_eject = self._to_eject, ""
+        return (f"[OK] {stats.past} {items}{size}"
+                + (f". Eject {eject} before you unplug it" if eject else ""))
 
     def _enqueue_transfers(self, jobs, message: str):
         """Append transfers to the queue; only one transfer thread runs at a time.
@@ -3989,6 +3992,7 @@ class FileBrowser(QWidget):
         if self._closing:
             return
         t._transfer_duration = getattr(result, "duration", None)
+        t._eject = getattr(result, "eject", "")
         size = getattr(result, "size_bytes", None)
         if size is not None:  # (0 too: an empty file is copied, not unknown)
             self.transfers.set_size(getattr(t, "_transfer_id", None), size, exact=True,
@@ -4023,6 +4027,10 @@ class FileBrowser(QWidget):
         elif ok:
             self.transfers.finish(item_id, DONE, duration=getattr(t, "_transfer_duration", None))
             line = f"[OK] {t.direction}: {transfer_name(t.a)}{self._copied_note(item_id)}"
+            eject = getattr(t, "_eject", "")
+            if eject:
+                line += f". Eject {eject} before you unplug it"
+                self._to_eject = eject
             # one of many: keep it in the log, out of the toast
             (self.trace if self.transfers.batch_size() > 1 else self.log).emit(line)
         else:
@@ -4075,7 +4083,11 @@ class FileBrowser(QWidget):
         line = f"[ERROR] {t.direction} {name}: {why}"
         (self.trace if said == self._said_reason else self.log).emit(line)
         self._said_reason = said
-        self.trace.emit(f"[INFO] adb said: {message}")
+        files = refused_files(message, t.direction, t.b if t.direction == "push" else t.a)
+        for file, reason in files:
+            self.trace.emit(f"[INFO] not copied: {file}: {reason}")
+        if not files:
+            self.trace.emit(f"[INFO] adb said: {message}")
 
     def _stop_queued(self, why: str) -> None:
         """What *why* stops for every copy (the device allows this PC nothing)

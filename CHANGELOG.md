@@ -14,6 +14,15 @@ All notable changes are recorded here. Versions follow
 
 ### Fixed
 
+- **One file that could not be copied cost the rest of its folder.** adb ends a folder at the first
+  file the device refuses, or whose name Windows cannot store (`log_16:51:24.txt`), and leaves that
+  file with 0 bytes; a push passed over long Windows paths without a word. ADB Central compares
+  both sides after a folder, copies what is missing by name, and names only the files that were
+  refused, each with the reason. Names Windows cannot store are saved as ones it can, "Readme" and
+  "README" both arrive, and paths longer than 260 characters work.
+- **Files pulled to a USB stick are written to it before the copy counts as done** (removable
+  drives, FAT and exFAT), and their sizes are checked. A drive that did not keep a file is named,
+  and the finished copy says to eject the drive before it is unplugged.
 - **A copy stood at 0 % until it was over** when the device's shell did not tell the sizes of
   files. On Windows the progress is what adb itself has read or written, so it moves for files
   and folders on any device, and a small file does not wait for it. The size of a pull also

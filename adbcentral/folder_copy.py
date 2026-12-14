@@ -1,0 +1,469 @@
+"""What adb leaves out of a folder, copied file by file.
+
+``adb pull FOLDER`` ends at the first file the device refuses, or whose name
+the PC cannot store, and leaves every file after it behind (and the refused one
+with 0 bytes); ``adb push FOLDER`` ends soon after one, and passes over paths
+longer than Windows' 260 characters without a word.  After a folder copy the
+two sides are compared (:func:`finish_pull`, :func:`finish_push`): what is
+missing is copied by name, which adb does not give up at the first refusal, and
+what was really refused comes back as ``{file: adb's words}``.
+"""
+from __future__ import annotations
+
+import os
+import posixpath
+import re
+import shlex
+import time
+from collections import OrderedDict
+from typing import Dict, Optional, Tuple
+
+from .copy_reasons import reason_kind
+
+# What ends a copy as a whole: no file of it can go on.
+ENDS_ALL = frozenset(("unauthorized", "offline", "gone", "cut", "space"))
+
+CHUNK_FILES = 100
+CHUNK_CHARS = 20000  # (Windows starts no command line over 32,767)
+CHUNK_BYTES = 256 * 1024 * 1024  # so that a big rest shows how far it is
+LIST_FOLDERS = 400
+SLOWEST_BPS = 64 * 1024  # a chunk's time limit: its bytes at this speed, and a minute
+
+_LS_RE = re.compile(r"^([0-9a-f]{8}) ([0-9a-f]{8,16}) [0-9a-f]{8,16} (.+)$")
+_FOUND_RE = re.compile(r"^(\d+) \./(.+)$")
+_CLOSED_RE = re.compile(r"find: '?\./(.+?)'?: (Permission denied|Operation not permitted)")
+
+
+def long_path(path: str) -> str:
+    """*path* as Windows and adb take it however long it is."""
+    if os.name != "nt" or path.startswith("\\\\?\\"):
+        return path
+    path = os.path.abspath(path)
+    if path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
+# --------------------------------------------------------------------------- #
+# what is in a folder
+# --------------------------------------------------------------------------- #
+class Tree:
+    """A folder's files (``{relative path: bytes}``, "/" between the parts),
+    its folders, and the folders that may not be read (``{path: words}``)."""
+
+    def __init__(self):
+        self.files: Dict[str, int] = {}
+        self.dirs = set()
+        self.closed: Dict[str, str] = {}
+
+
+def local_tree(folder: str) -> Tree:
+    tree = Tree()
+    root = long_path(folder)
+    stack = [("", root)]
+    while stack:
+        inner, path = stack.pop()
+        try:
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    name = inner + entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            tree.dirs.add(name)
+                            stack.append((name + "/", entry.path))
+                        elif entry.is_file():
+                            # (asked for itself: a Windows folder lists a file that is
+                            # still open at its old size)
+                            tree.files[name] = os.stat(entry.path).st_size
+                    except OSError:
+                        continue
+        except OSError as exc:
+            tree.closed[inner.rstrip("/")] = f"cannot open: {exc.strerror or exc}"
+    return tree
+
+
+def _shell_tree(handler, folder: str, cancel) -> Optional[Tree]:
+    script = (f"cd {shlex.quote(folder.rstrip('/') + '/')} && "
+              "{ find . -type f -exec stat -c '%s %n' {} +; "
+              # (a link to a file is copied as the file, as adb does)
+              "find . -type l | while IFS= read -r l; do "
+              "[ -f \"$l\" ] && stat -L -c '%s %n' \"$l\"; done; "
+              "echo @@D; find . -type d; echo @@E; }")
+    res = handler._run(["shell", script], timeout=120, check=False, cancel=cancel)
+    lines = (res.stdout or "").replace("\r\n", "\n").split("\n")
+    if "@@D" not in lines or "@@E" not in lines:
+        return None
+    tree, at = Tree(), lines.index("@@D")
+    for line in lines[:at]:
+        found = _FOUND_RE.match(line)
+        if found:
+            tree.files[found.group(2)] = int(found.group(1))
+    for line in lines[at + 1:lines.index("@@E")]:
+        if line.startswith("./"):
+            tree.dirs.add(line[2:])
+    for path, words in _CLOSED_RE.findall("\n".join((res.stdout or "", res.stderr or ""))):
+        tree.closed[path] = words
+    if not tree.files and len(tree.dirs) == 0 and "not found" in (res.stderr or ""):
+        return None  # (no find, or no stat)
+    return tree
+
+
+def _listed_tree(handler, folder: str, cancel) -> Optional[Tree]:
+    """From ``adb ls``: the file service that copies, so it answers where the
+    shell does not."""
+    tree, stack = Tree(), [""]
+    for looked in range(LIST_FOLDERS):
+        if not stack:
+            return tree
+        inner = stack.pop()
+        res = handler._run(["ls", posixpath.join(folder, inner).rstrip("/") + "/"], timeout=15,
+                           check=False, cancel=cancel)
+        rows = [m for m in map(_LS_RE.match, (res.stdout or "").splitlines()) if m]
+        if not rows and not looked:
+            return None
+        for row in rows:
+            mode, size, name = int(row.group(1), 16), int(row.group(2), 16), row.group(3)
+            if name in (".", ".."):
+                continue
+            if mode & 0o170000 == 0o040000:
+                tree.dirs.add(inner + name)
+                stack.append(inner + name + "/")
+            elif mode & 0o170000 == 0o100000:
+                tree.files[inner + name] = size
+    return None  # (too many folders to ask for one by one)
+
+
+def device_tree(handler, folder: str, cancel=None) -> Optional[Tree]:
+    """What *folder* on the device holds, or None when it can't be told."""
+    tree = _shell_tree(handler, folder, cancel)
+    if tree is None or not (tree.files or tree.dirs):
+        listed = _listed_tree(handler, folder, cancel)
+        return listed if listed is not None else tree
+    return tree
+
+
+# --------------------------------------------------------------------------- #
+# the rest, by name
+# --------------------------------------------------------------------------- #
+def _chunks(rows):
+    """*rows* ``(name, source, target, bytes)`` in parts one adb call takes."""
+    part, chars, size = [], 0, 0
+    for row in rows:
+        room = len(row[1]) + 3
+        if part and (len(part) >= CHUNK_FILES or chars + room > CHUNK_CHARS
+                     or size + row[3] > CHUNK_BYTES):
+            yield part
+            part, chars, size = [], 0, 0
+        part.append(row)
+        chars, size = chars + room, size + row[3]
+    if part:
+        yield part
+
+
+def _words_for(output: str, source: str) -> str:
+    """What adb said of the file *source* in *output*."""
+    for line in output.splitlines():
+        if "error:" in line and source in line:
+            return line.strip()
+    return ""
+
+
+class _Rest:
+    """Copies files by name and keeps what was refused."""
+
+    def __init__(self, handler, direction, *, cancel, said="", on_bytes=None, base=0, total=0):
+        self._handler, self._direction, self._cancel = handler, direction, cancel
+        self._on_bytes, self._done, self._total = on_bytes, base, total
+        self._first_words = said  # what adb said when it copied the folder
+        self.refused: Dict[str, str] = OrderedDict()
+        self.copied = 0
+        self.ended = ""  # adb's words when the connection or the space went
+
+    def known(self, name: str, source: str) -> bool:
+        """Whether adb has refused *source* already: it is not asked again."""
+        words = _words_for(self._first_words, source)
+        if words:
+            self.refused[name] = words
+        return bool(words)
+
+    def copy(self, rows, arrived, target=None) -> None:
+        """Copy *rows* ``(name, source, target, bytes)``: into the folder
+        *target* in one call, or, without it, each to its own target.
+        *arrived(name)* tells whether a file is whole at its place."""
+        parts = _chunks(rows) if target is not None else ([row] for row in rows)
+        for part in parts:
+            if self.ended:
+                return
+            size = sum(row[3] for row in part)
+            res = self._handler._run(
+                [self._direction] + [row[1] for row in part] + [target or part[0][2]],
+                timeout=60 + size / SLOWEST_BPS, check=False, cancel=self._cancel)
+            output = "\n".join(filter(None, (res.stdout or "", res.stderr or "")))
+            for name, source, _target, bytes_ in part:
+                # (its words first: a file of that name may have been there)
+                words = _words_for(output, source)
+                if not words and arrived(name):
+                    self.copied += 1
+                    self._done += bytes_
+                    continue
+                if not words and not res.ok:
+                    words = next((line.strip() for line in output.splitlines()
+                                  if "error:" in line), "")
+                    if reason_kind(words) in ENDS_ALL:
+                        self.ended = words
+                        return
+                if words and reason_kind(words) in ENDS_ALL:
+                    self.ended = words
+                    return
+                self.refused[name] = words or "adb passed over it"
+            if self._on_bytes is not None and self._total:
+                try:
+                    self._on_bytes(min(self._done, self._total), self._total)
+                except Exception:
+                    pass
+
+
+def stored_names(names, stored) -> Dict[str, str]:
+    """``{device path: path on this PC}`` (relative, "/" between the parts).
+
+    *stored* makes one name storable.  Names that would be the same file on
+    Windows ("Readme" and "README") get a number: "README (2)"."""
+    if stored is None:
+        return {name: name for name in names}
+    folders, taken, out = {"": ""}, set(), {}
+
+    def free(parent, name):
+        base, dot, ending = name.rpartition(".")
+        if not base:
+            base, dot, ending = name, "", ""
+        tried, number = name, 2
+        while (parent + tried).casefold() in taken:
+            tried, number = f"{base} ({number}){dot}{ending}", number + 1
+        taken.add((parent + tried).casefold())
+        return parent + tried
+
+    def folder(path):
+        if path not in folders:
+            above, _sep, name = path.rpartition("/")
+            folders[path] = free(folder(above), stored(name)) + "/"
+        return folders[path]
+
+    for name in sorted(names):
+        above, _sep, last = name.rpartition("/")
+        out[name] = free(folder(above), stored(last))
+    return out
+
+
+def finish_pull(handler, remote: str, local: str, tree: Tree, *, written, stored=None,
+                said: str = "", cancel=None, on_bytes=None) -> Tuple[Dict[str, int], Dict[str, str], str]:
+    """Bring what is missing of the device's *remote* (its *tree*) to *local*.
+
+    *written(path)* tells whether this pull wrote that file (one of the same
+    name may have been there).  Returns ``(files here, refused, ended)``."""
+    remote = posixpath.normpath(remote)
+    here = stored_names(tree.files, stored)
+    clash = {}
+    for name in tree.files:  # (adb wrote these over each other)
+        clash.setdefault(name.casefold() if stored else name, []).append(name)
+    again = {name for names in clash.values() if len(names) > 1 for name in names}
+
+    def place(name):
+        return long_path(os.path.join(local, *here[name].split("/")))
+
+    def size(name):
+        try:
+            return os.stat(place(name)).st_size
+        except OSError:
+            return -1
+
+    def whole(name):
+        return size(name) >= tree.files[name]
+
+    def source(name):
+        return posixpath.join(remote, name)
+
+    missing = [name for name in sorted(tree.files)
+               if name in again or not (whole(name) and written(place(name)))]
+    rest = _Rest(handler, "pull", cancel=cancel, said=said.replace("/./", "/"), on_bytes=on_bytes,
+                 total=sum(tree.files.values()))
+    rest._done = rest._total - sum(tree.files[name] for name in missing)
+    for name in tree.dirs if missing or tree.dirs else ():
+        inner = [stored(part) if stored else part for part in name.split("/")]
+        try:
+            os.makedirs(long_path(os.path.join(local, *inner)), exist_ok=True)
+        except OSError:
+            pass
+    missing = [name for name in missing if not rest.known(name, source(name))]
+    # adb took some names its own way: Windows drops a trailing dot, and what
+    # stands before a ":" became an empty file
+    for name in list(missing):
+        raw = os.path.join(local, *name.split("/"))
+        if here[name] == name or name in again:
+            continue
+        taken = raw if ":" not in name else os.path.join(local, *name.split(":")[0].split("/"))
+        path = long_path(taken)
+        if path in map(place, tree.files) or not os.path.isfile(path) or not written(path):
+            continue
+        try:
+            if ":" not in name and os.stat(path).st_size >= tree.files[name]:
+                os.makedirs(os.path.dirname(place(name)), exist_ok=True)
+                os.replace(path, place(name))
+                missing.remove(name)
+            elif os.stat(path).st_size == 0:
+                os.remove(path)
+        except OSError:
+            pass
+    together, alone = OrderedDict(), []
+    for name in missing:
+        os.makedirs(os.path.dirname(place(name)), exist_ok=True)
+        if here[name].rpartition("/")[2] != name.rpartition("/")[2]:
+            alone.append((name, source(name), place(name), tree.files[name]))
+        else:
+            together.setdefault(os.path.dirname(place(name)), []).append(
+                (name, source(name), "", tree.files[name]))
+    for folder, rows in together.items():
+        rest.copy(rows, whole, folder)
+    rest.copy(alone, whole)
+    for name in rest.refused:  # adb leaves an empty file in its place
+        if size(name) == 0 and tree.files[name] > 0 and written(place(name)):
+            try:
+                os.remove(place(name))
+            except OSError:
+                pass
+    for name, words in tree.closed.items():
+        rest.refused.setdefault(name + "/", words)
+    got = {place(name): size(name) for name in tree.files if name not in rest.refused
+           and whole(name)}
+    return got, rest.refused, rest.ended
+
+
+def finish_push(handler, local: str, remote: str, tree: Tree, *, said: str = "", failed=False,
+                cancel=None, on_bytes=None) -> Tuple[Dict[str, int], Dict[str, str], str]:
+    """Bring what is missing of *local* (its *tree*) to *remote*, the folder
+    on the device it was copied to.  Returns as :func:`finish_pull`."""
+    there = device_tree(handler, remote, cancel)
+    if there is None:
+        if not failed and os.name != "nt":
+            return dict(tree.files), {}, ""
+        there = Tree()
+        if not failed:  # adb says it is done, and nobody can look: all but what it passes over
+            there.files = {name: size for name, size in tree.files.items()
+                           if len(os.path.join(os.path.abspath(local), name)) < 259}
+    present = dict(there.files)
+
+    def whole(name):
+        return present.get(name) == tree.files[name]
+
+    def source(name):
+        return os.path.join(local, *name.split("/"))
+
+    missing = [name for name in sorted(tree.files) if not whole(name)]
+    rest = _Rest(handler, "push", cancel=cancel, said=said, on_bytes=on_bytes,
+                 total=sum(tree.files.values()))
+    rest._done = rest._total - sum(tree.files[name] for name in missing)
+    missing = [name for name in missing if not rest.known(name, source(name))]
+    groups = OrderedDict()
+    for name in missing:
+        path = source(name)
+        if len(os.path.abspath(path)) >= 250:
+            path = long_path(path)
+        groups.setdefault(name.rpartition("/")[0], []).append((name, path, "", tree.files[name]))
+    # Folders without files, as far as the shell makes them.  The others adb
+    # makes itself, for a file pushed to its full path (see below).
+    full = {name[:at] for name in tree.files for at, c in enumerate(name) if c == "/"}
+    want = sorted(d for d in tree.dirs if d not in there.dirs and d not in full)
+    for at in range(0, len(want), CHUNK_FILES):
+        paths = [posixpath.join(remote, folder) for folder in want[at:at + CHUNK_FILES]]
+        handler._run(["shell", "mkdir -p " + " ".join(map(shlex.quote, paths))], timeout=60,
+                     check=False, cancel=cancel)
+    for folder, rows in groups.items():
+        target = posixpath.join(remote, folder).rstrip("/") + "/"
+        parts = list(_chunks(rows))
+        if folder and folder not in there.dirs:
+            parts = [rows[:1]] + list(_chunks(rows[1:]))
+        for part in parts:
+            if rest.ended:
+                break
+            size = sum(row[3] for row in part)
+            made = target
+            if len(part) == 1:
+                made = posixpath.join(remote, part[0][0])
+            res = handler._run(["push"] + [row[1] for row in part] + [made],
+                               timeout=60 + size / SLOWEST_BPS, check=False, cancel=cancel)
+            output = "\n".join(filter(None, (res.stdout or "", res.stderr or "")))
+            for name, path, _t, _bytes in part:
+                words = _words_for(output, path)
+                if not words and "error:" in output and not re.search(r"\d+ files? pushed", output):
+                    words = next(line.strip() for line in output.splitlines() if "error:" in line)
+                if words and reason_kind(words) in ENDS_ALL:
+                    rest.ended = words
+                    break
+                if words:
+                    rest.refused[name] = words
+                else:
+                    present[name] = tree.files[name]
+            if on_bytes is not None:
+                rest._done += size
+                try:
+                    on_bytes(min(rest._done, rest._total), rest._total)
+                except Exception:
+                    pass
+            if len(rest.refused) >= len(part) and not any(map(whole, tree.files)):
+                # nothing at all may be written there: not asked for every file
+                words = next(reversed(rest.refused.values()))
+                for name in missing:
+                    if not whole(name):
+                        rest.refused.setdefault(name, words)
+                return {}, rest.refused, rest.ended
+    for name, words in tree.closed.items():
+        rest.refused.setdefault(name + "/", words)
+    got = {name: tree.files[name] for name in tree.files
+           if name not in rest.refused and whole(name)}
+    return got, rest.refused, rest.ended
+
+
+# --------------------------------------------------------------------------- #
+# what the PC's drive kept
+# --------------------------------------------------------------------------- #
+FLUSH_FOR_S = 30.0
+
+
+def drive_of(path: str) -> Tuple[str, bool]:
+    """``("F:", True)``: the drive *path* is on, and whether what is written
+    there may still be only in Windows' memory when the copy is over: a drive
+    that can be pulled out, or one without a journal (FAT, exFAT)."""
+    if os.name != "nt":
+        return "", False
+    import ctypes
+
+    root = os.path.splitdrive(os.path.abspath(path))[0]
+    if not re.fullmatch(r"[A-Za-z]:", root):
+        return root, False
+    k32 = ctypes.windll.kernel32
+    kind = k32.GetDriveTypeW(ctypes.c_wchar_p(root + "\\"))
+    system = ctypes.create_unicode_buffer(32)
+    k32.GetVolumeInformationW(ctypes.c_wchar_p(root + "\\"), None, 0, None, None, None, system, 32)
+    return root.upper(), kind == 2 or system.value.upper() in ("FAT", "FAT32", "EXFAT")
+
+
+def settle(files: Dict[str, int]) -> Dict[str, str]:
+    """Have Windows write *files* (``{path: bytes}``) to their drive now, sizes
+    included, and look at them again: ``{path: what is wrong}``.
+
+    On exFAT a file's size is in its folder's entry, which Windows writes
+    later: a stick pulled out before that shows the file with 0 bytes although
+    all of it is there."""
+    wrong, until = {}, time.monotonic() + FLUSH_FOR_S
+    for path, size in files.items():
+        try:
+            if time.monotonic() < until:
+                with open(long_path(path), "r+b") as held:
+                    os.fsync(held.fileno())
+            now = os.stat(long_path(path)).st_size
+            if now < size:
+                wrong[path] = f"{now} of {size} bytes are there"
+        except PermissionError:
+            continue  # (read-only, or another program has it open already)
+        except OSError as exc:
+            wrong[path] = exc.strerror or str(exc)
+    return wrong

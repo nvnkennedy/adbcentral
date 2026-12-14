@@ -32,10 +32,12 @@ import subprocess
 from typing import Callable, NamedTuple, Optional, Sequence, Union
 
 from . import adbproc
+from . import folder_copy
 from .config import ADBConfig, ScrcpyOptions, adb_server_args, format_host_port, validate_port, replace_file
 from .devices import _parse_line, is_mdns_serial, is_network_serial, list_devices
 from . import touch
 from .proctree import stop_process
+from .copy_reasons import reason_kind
 from .results import (
     TIMEOUT_EXIT_CODE, CommandResult, TransferResult, StreamResult, OperationResult,
     human_bytes, strip_ansi,
@@ -457,7 +459,29 @@ class _TransferWatch:
             return inner, True
         if "@@into" in text:
             return inner, False
-        return (self._remote, False) if "@@new" in text else (None, False)
+        if "@@new" in text:
+            return self._remote, False
+        return self._listed_target(inner)
+
+    def _listed_target(self, inner):
+        """:meth:`_folder_target` from ``adb ls``, when the shell said nothing."""
+        def there(path):
+            parent, name = posixpath.split(path.rstrip("/"))
+            res = self._handler._run(["ls", parent.rstrip("/") + "/"], timeout=15, check=False,
+                                     cancel=self._cancel)
+            names = [m.group(3) for m in map(_ADB_LS_RE.match, (res.stdout or "").splitlines()) if m]
+            return (name in names) if names else None
+
+        try:
+            if not self._remote.startswith("/"):
+                return None, False
+            found = True if self._remote.rstrip("/") == "" else there(self._remote)
+            if not found:
+                # (a parent that can't be listed tells nothing)
+                return (self._remote, False) if found is False else (None, False)
+            return inner, bool(there(inner))
+        except ADBError:
+            return None, False
 
     def _device_bytes(self, command) -> Optional[int]:
         from . import remotefs
@@ -5444,6 +5468,7 @@ class ADBHandler:
         # adb gets the folder (and names the copy, a name Windows can store)
         # or the name asked for, inside the folder of its own
         given = stage if into else os.path.join(stage, os.path.basename(wanted))
+        partly = None  # a folder with refused files: what arrived is kept
         try:
             try:
                 result = self._transfer("pull", remote, given, on_progress, timeout, cancel,
@@ -5455,7 +5480,9 @@ class ADBHandler:
                     message = message.replace(given, wanted)
                     message = re.sub(r"; a partial copy may remain at [^;\n]*", "", message)
                     exc.args = (message,) + exc.args[1:]
-                raise
+                if not (isinstance(exc, ADBTransferError) and exc.copied and exc.refused):
+                    raise
+                partly = exc
             made = [os.path.join(stage, name) for name in os.listdir(stage)]
             finals = [os.path.join(parent, os.path.basename(m)) for m in made]
             for src, dst in zip(made, finals):
@@ -5465,8 +5492,19 @@ class ADBHandler:
                     raise ADBTransferError(
                         f"adb pull failed: cannot put {os.path.basename(dst)} in {parent} "
                         f"({exc.strerror or exc})") from exc
+            # (a drive without a journal may still hold the move in memory)
+            kept = {}
+            for final in finals:
+                if os.path.isdir(final):
+                    kept.update((os.path.join(final, name), size) for name, size
+                                in folder_copy.local_tree(final).files.items())
+                elif os.path.isfile(final):
+                    kept[final] = os.path.getsize(final)
+            self._settle("pull", kept)
         finally:
-            shutil.rmtree(stage, ignore_errors=True)
+            shutil.rmtree(folder_copy.long_path(stage), ignore_errors=True)
+        if partly is not None:
+            raise partly
         final = finals[0] if len(finals) == 1 else wanted
         try:
             return dataclasses.replace(result, dest=final)
@@ -5746,8 +5784,12 @@ class ADBHandler:
                     proc.stdout.close()
             except Exception:
                 pass
+        reason = "; ".join(errors) or tail or "(no output)"
+        if os.path.isdir(measure) and not (rc and reason_kind(reason) in folder_copy.ENDS_ALL):
+            # a folder: adb ends at the first file that is refused
+            return self._finish_folder(direction, a, b, args, measure, watch, rc, reason, "\n".join(errors),
+                                       on_progress, on_bytes, cancel, start)
         if rc != 0:
-            reason = "; ".join(errors) or tail or "(no output)"
             self._emit(logging.DEBUG, f"  -> {direction}: exit {rc} "
                                       f"({time.monotonic() - start:.2f}s): {reason[:240]}")
             raise ADBTransferError(f"adb {direction} failed (exit {rc}): {reason}")
@@ -5759,7 +5801,7 @@ class ADBHandler:
                 pass
         # size best-effort from the local side
         lp = measure
-        size, files = 0, 1
+        size, files, eject = 0, 1, ""
         if os.path.isdir(lp):
             # a pull counts what it wrote, not what its folder held before; a
             # push every file, each asked for its own size (see _STALE_LISTINGS)
@@ -5768,8 +5810,94 @@ class ADBHandler:
             size = sum(file_size for file_size, _mtime in copied.values())
         elif os.path.isfile(lp):
             size = os.path.getsize(lp)
+            if direction == "pull" and watch.total and size < watch.total:
+                watch.total = watch._total()  # (a log that was cut meanwhile is whole)
+            whole = max(size, watch.total or 0)
+            eject = self._settle(direction, {lp: whole})
         src, dst = (local, remote) if direction == "push" else (remote, local)
-        return TransferResult(src, dst, direction, size, time.monotonic() - start, files)
+        return TransferResult(src, dst, direction, size, time.monotonic() - start, files, eject)
+
+    @staticmethod
+    def _settle(direction, files) -> str:
+        """After a pull: have the PC's drive keep *files* ``{path: bytes}`` (see
+        folder_copy.settle), and raise when it did not.  Returns the drive to
+        eject before it is unplugged, or ""."""
+        if direction != "pull" or not files:
+            return ""
+        drive, loose = folder_copy.drive_of(next(iter(files)))
+        if not loose:
+            return ""
+        wrong = folder_copy.settle(files)
+        if wrong:
+            path, why = next(iter(wrong.items()))
+            more = f" and {len(wrong) - 1} more" if len(wrong) > 1 else ""
+            error = ADBTransferError(f"the PC's drive {drive} did not keep "
+                                     f"{os.path.basename(path)}{more} ({why})")
+            error.copied, error.refused = len(files) - len(wrong), wrong
+            raise error
+        return drive
+
+    def _finish_folder(self, direction, a, b, args, measure, watch, rc, reason, said,
+                       on_progress, on_bytes, cancel, start) -> TransferResult:
+        """After ``adb push`` or ``adb pull`` of a folder: copy what adb left
+        out by name (see folder_copy), and say what was refused."""
+        refused, ended = {}, ""
+        if direction == "pull":
+            tree = folder_copy.device_tree(self, args[1], cancel)
+            if tree is None:
+                if rc != 0:
+                    raise ADBTransferError(f"adb pull failed (exit {rc}): {reason}")
+                got = {path: stamp[0] for path, stamp in watch.pulled().items()}
+            else:
+                fresh = watch.pulled()
+                keys = {os.path.normcase(folder_copy.long_path(path)) for path in fresh}
+                before = {os.path.normcase(folder_copy.long_path(path)) for path in watch._before}
+                got, refused, ended = folder_copy.finish_pull(
+                    self, args[1], measure, tree,
+                    # (a path too long for the look at the folder: not there before)
+                    written=lambda path: (os.path.normcase(path) in keys
+                                          or os.path.normcase(path) not in before),
+                    stored=_windows_file_name if _WINDOWS_NAMES else None, said=said,
+                    cancel=cancel, on_bytes=on_bytes)
+        else:
+            measure = os.path.normpath(measure)  # (without the "." of a merge)
+            tree = folder_copy.local_tree(measure)
+            if watch._target is None and rc == 0:
+                got = tree.files  # (nobody knows where adb put it)
+            else:
+                got, refused, ended = folder_copy.finish_push(
+                    self, measure, watch._target or args[2], tree,
+                    said=said.replace("\\.\\", "\\"), failed=rc != 0, cancel=cancel,
+                    on_bytes=on_bytes)
+        if rc != 0 and not got and not refused and not ended:
+            raise ADBTransferError(f"adb {direction} failed (exit {rc}): {reason}")
+        if ended:
+            error = ADBTransferError(f"adb {direction} failed: {ended}; "
+                                     f"{len(got)} of {len(tree.files)} files were copied")
+            error.copied = len(got)
+            raise error
+        eject = self._settle(direction, got)
+        if refused:
+            count = len(refused)
+            lines = [f"  {name}: {words}" for name, words in list(refused.items())[:50]]
+            if count > 50:
+                lines.append(f"  … and {count - 50} more")
+            for line in lines:
+                self._emit(logging.DEBUG, f"  -> {direction}, not copied:{line}")
+            error = ADBTransferError(
+                f"{len(got)} of {len(got) + count} files were copied, {count} "
+                f"{'was' if count == 1 else 'were'} not:\n" + "\n".join(lines))
+            error.copied, error.refused = len(got), dict(refused)
+            raise error
+        self._emit(logging.DEBUG, f"  -> {direction}: ok, {len(got)} file(s) "
+                                  f"({time.monotonic() - start:.2f}s)")
+        if on_progress:
+            try:
+                on_progress(100)
+            except Exception:
+                pass
+        return TransferResult(a, b, direction, sum(got.values()),
+                              time.monotonic() - start, len(got), eject)
 
     # ------------------------------------------------------------------ #
     # App management

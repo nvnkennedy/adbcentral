@@ -284,3 +284,18 @@ def test_a_bar_without_an_end_has_no_number(qapp):
     fileutil.activity_progress(host, 40, key="w")
     assert toast.bar.maximum() == 100 and toast.percent.text() == "40%"
     host.deleteLater()
+
+
+def test_a_folder_copied_in_part_names_the_refused_files():
+    said = ("ADBTransferError: 3 of 5 files were copied, 2 were not:\n"
+            "  b.txt: adb: error: failed to copy '/sdcard/rec/b.txt' to 'C:\\x\\b.txt': remote "
+            "open failed: Permission denied\n"
+            "  d/e.txt: adb: error: failed to copy '/sdcard/rec/d/e.txt' to 'C:\\x\\d\\e.txt': "
+            "remote open failed: Permission denied")
+    from adbcentral.copy_reasons import refused_files
+
+    assert plain_reason(said, "pull", "/sdcard/rec") == (
+        "3 of 5 files copied, not b.txt, d/e.txt: the device does not allow reading it")
+    assert [name for name, _why in refused_files(said, "pull", "/sdcard/rec")] == ["b.txt", "d/e.txt"]
+    lost = "ADBTransferError: the PC's drive F: did not keep a.txt and 4 more (0 of 9 bytes are there)"
+    assert plain_reason(lost, "pull", "/x").startswith("the PC's drive F: did not keep a.txt")
