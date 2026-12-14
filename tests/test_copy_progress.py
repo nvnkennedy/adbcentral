@@ -309,3 +309,14 @@ def test_a_size_of_0_with_bytes_in_it_is_no_size(page):
     page.started[0].moved.emit(4_000_000, None)
     page.transfers.set_size(page.transfers.items[0].id, 0)  # (the device's late answer)
     assert page.transfers.stats().unknown and "copied, size not known" in page.bar.format()
+
+
+def test_a_folder_copied_in_part_is_a_warning_with_the_refused_files(page):
+    page._enqueue_transfers([("/sdcard/rec", "C:/rec", "pull")], "Pulling")
+    page.started[0].failed.emit(
+        "ADBTransferError: 2 of 3 files were copied, 1 was not:\n  b.txt: adb: error: failed to "
+        "copy '/sdcard/rec/b.txt' to 'C:/rec/b.txt': remote open failed: Permission denied")
+    assert "[WARNING] pull rec: 2 of 3 files copied\nnot copied: b.txt: the device does not allow " \
+           "reading it" in page.lines
+    assert not any(line.startswith("[ERROR]") for line in page.lines)
+    assert _work(page)[-1]["state"] == "failed" and "b.txt" in _work(page)[-1]["error"]

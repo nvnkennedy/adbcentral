@@ -4088,6 +4088,12 @@ class FileBrowser(QWidget):
             return
         said = (self.transfers.batch, t.direction, why)
         line = f"[ERROR] {t.direction} {name}: {why}"
+        partly = re.match(r"([1-9]\d*) of \d+ files copied", why)
+        if partly:  # most of it is there: no error, and what is missing by name
+            rows = refused_files(message, t.direction, t.b if t.direction == "push" else t.a)
+            line = "\n".join([f"[WARNING] {t.direction} {name}: {partly.group(0)}"]
+                             + [f"not copied: {file}: {reason}" for file, reason in rows[:8]]
+                             + ([f"and {len(rows) - 8} more (see the log)"] if len(rows) > 8 else []))
         (self.trace if said == self._said_reason else self.log).emit(line)
         self._said_reason = said
         files = refused_files(message, t.direction, t.b if t.direction == "push" else t.a)

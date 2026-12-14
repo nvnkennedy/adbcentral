@@ -585,3 +585,33 @@ def pytest_terminal_summary(terminalreporter):
             f"::error file={_workflow_escape(str(path).replace(os.sep, '/'), True)},"
             f"line={(line or 0) + 1},title={_workflow_escape(report.nodeid, True)}"
             f"::{_workflow_escape(chr(10).join(detail))}")
+
+
+_EXIT_STATUS = []
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    _EXIT_STATUS[:] = [int(exitstatus)]
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config):
+    """End the process here, as the app ends itself, once everything is said.
+    What follows is Qt's clean-up of what hundreds of tests left alive: it
+    crashed now and then after the last test had passed, and the run was red."""
+    if not _EXIT_STATUS or "PySide6.QtWidgets" not in sys.modules:
+        return
+    import atexit
+    import logging
+
+    from adbcentral.proctree import end_this_process
+
+    atexit._run_exitfuncs()
+    logging.shutdown()
+    for stream in (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__):
+        try:
+            stream.flush()
+        except (AttributeError, OSError, ValueError):
+            pass
+    end_this_process(_EXIT_STATUS[0])

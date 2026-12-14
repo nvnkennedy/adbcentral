@@ -2095,7 +2095,8 @@ class MainWindow(QMainWindow):
         else:
             fileutil.activity_toast(
                 self,
-                clean,
+                first,
+                detail="\n".join(clean.splitlines()[1:]),
                 level={"WARNING": "warning", "OK": "ok"}.get(level, "info"),
                 action_text="Show log" if level == "WARNING" else "",
                 action=self._show_log_dock,
