@@ -148,9 +148,19 @@ class Client:
 
     def set_ui(self, **parts) -> dict:
         """Show or hide parts of the window (menubar, ribbon, sidebar,
-        statusbar, log, settings; ``toolbar`` and ``tree`` name the ribbon and
-        the sidebar too), or set ``theme``."""
+        statusbar, log, settings, toasts; ``toolbar`` and ``tree`` name the
+        ribbon and the sidebar too), or set ``theme``."""
         return self.request("POST", "/ui", parts)
+
+    def press_toast(self, toast: str, action: str) -> dict:
+        """Press a button of a toast your program shows itself: *toast* and one
+        of the ``actions`` of its ``toast`` event (1.5.0)."""
+        return self.request("POST", "/toast", {"toast": toast, "action": action})
+
+    def cancel_progress(self, progress: str) -> dict:
+        """Cancel the work a ``progress`` event tells of, by that event's
+        ``progress`` (1.5.0)."""
+        return self.request("POST", "/progress", {"progress": progress, "action": "cancel"})
 
     def dialog(self, name: str) -> dict:
         """Open one of ADB Central's dialogs: settings, new_target, connect or

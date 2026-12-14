@@ -27,6 +27,7 @@ import posixpath
 import threading
 import queue
 import dataclasses
+import stat
 import subprocess
 from typing import Callable, NamedTuple, Optional, Sequence, Union
 
@@ -258,6 +259,12 @@ def _as_windows_reads(path: str) -> str:
 # last closed: 0 bytes for a file adb still writes, however much is in it.
 _STALE_LISTINGS = os.name == "nt"
 
+# A copy is followed by what adb itself reads and writes (see _ProcessBytes).
+_COUNT_PROCESS_BYTES = os.name == "nt"
+
+# A line of ``adb ls``: mode, size and time in hex, then the name.
+_ADB_LS_RE = re.compile(r"^([0-9a-f]{8}) ([0-9a-f]{8,16}) [0-9a-f]{8,16} (.+)$")
+
 
 def _local_files(path, before=None) -> dict:
     """``{file: (size, mtime_ns)}`` for *path*: itself when it is a file, every
@@ -299,20 +306,73 @@ def _local_files(path, before=None) -> dict:
     return found
 
 
+class _ProcessBytes:
+    """What a child process has read and written so far, as Windows counts it
+    for each process.
+
+    ``adb push`` reads the PC's files and writes next to nothing, ``adb pull``
+    the other way round, and what goes over the adb server's socket is counted
+    apart: the numbers are the copy itself, to the byte, whatever the device's
+    shell can or cannot answer."""
+
+    _io = None  # GetProcessIoCounters and its struct, once looked up
+
+    def __init__(self, proc, *, read: bool):
+        self._proc, self._read = proc, read
+
+    @classmethod
+    def _api(cls):
+        if cls._io is None:
+            import ctypes
+            from ctypes import wintypes
+
+            class IoCounters(ctypes.Structure):
+                _fields_ = [(name, ctypes.c_ulonglong) for name in (
+                    "read_calls", "write_calls", "other_calls", "read", "written", "other")]
+
+            call = ctypes.WinDLL("kernel32", use_last_error=True).GetProcessIoCounters
+            call.argtypes = (wintypes.HANDLE, ctypes.POINTER(IoCounters))
+            call.restype = wintypes.BOOL
+            cls._io = (call, IoCounters, ctypes.byref)
+        return cls._io
+
+    def now(self) -> Optional[int]:
+        """The bytes so far, or None when they can't be told (another system,
+        a process that has gone)."""
+        handle = getattr(self._proc, "_handle", None)
+        if os.name != "nt" or not handle:
+            return None
+        try:
+            call, struct, byref = self._api()
+            counted = struct()
+            if not call(int(handle), byref(counted)):
+                return None
+        except (OSError, TypeError, ValueError, AttributeError):
+            return None
+        return int(counted.read if self._read else counted.written)
+
+
 class _TransferWatch:
     """Follows a running ``adb push`` / ``adb pull`` by its sizes.
 
     adb prints its ``[ NN%]`` progress only to a terminal; into a pipe it
     says nothing until the copy is over.  So this measures instead, on a
-    thread of its own: what has arrived on this PC for a pull (every file
-    written since it started), what the device holds for a push (an adb call
-    every couple of seconds).  :meth:`ADBHandler._transfer` reads
-    :meth:`percent` and :attr:`moved_at` from it.  Nothing is measured before
-    :attr:`DELAY_S`, so a quick copy never pays for it."""
+    thread of its own.  On Windows it asks for what adb itself has read or
+    written (:class:`_ProcessBytes`).  Elsewhere it is what has arrived on
+    this PC for a pull (every file written since it started), and what the
+    device holds for a push (an adb call every couple of seconds).
+    :meth:`ADBHandler._transfer` reads :meth:`percent`, :attr:`done`,
+    :attr:`total` and :attr:`moved_at` from it.  The device is asked nothing
+    before :attr:`DELAY_S`, so a quick copy never pays for it."""
 
     DELAY_S = 1.0
     LOCAL_EVERY_S = 0.5  # re-measure what a pull has written
     DEVICE_EVERY_S = 2.0  # ask the device what a push has written
+    COUNT_EVERY_S = 0.15  # ask Windows what adb has read or written
+    # How many device folders are listed one by one for a pull's total when
+    # the device's shell does not tell it (see _listed_total), and for how long.
+    LIST_FOLDERS = 400
+    LIST_FOR_S = 30.0
 
     def __init__(self, handler, direction, local, remote, *, window=None, percent=True,
                  cancel=None):
@@ -346,12 +406,22 @@ class _TransferWatch:
         self._target = None  # a pushed folder: where on the device it goes
         self._merge = False  # ... into a folder that was already there
         self._baseline = None
+        self._counter = None  # what adb itself reads or writes (Windows)
+        self._counted = False  # ... and it has begun to
         if self._pull:
             self._before = _local_files(local)
         elif self._folder:
             self._target, self._merge = self._folder_target()
 
-    def start(self) -> None:
+    def start(self, proc=None) -> None:
+        """Measure from now on. *proc* is the running adb."""
+        if _COUNT_PROCESS_BYTES and proc is not None:
+            counter = _ProcessBytes(proc, read=not self._pull)
+            if counter.now() is not None:
+                self._counter = counter
+                threading.Thread(target=self._count, name="adbcentral-transfer-count",
+                                 daemon=True).start()
+                return
         threading.Thread(target=self._run, name="adbcentral-transfer-watch", daemon=True).start()
 
     def stop(self) -> None:
@@ -399,8 +469,48 @@ class _TransferWatch:
         from . import remotefs
 
         if self._pull:
-            return self._device_bytes(remotefs._sizes_cmd(self._remote))
+            found = self._device_bytes(remotefs._sizes_cmd(self._remote))
+            return self._listed_total() if found is None else found
         return sum(size for size, _mtime in _local_files(self._local).values())
+
+    def _listed_total(self) -> Optional[int]:
+        """The bytes a pull moves, from ``adb ls``: the same file service the
+        pull uses, so it answers where the device's shell has no ``stat``, or
+        may not look.  None when a folder could not be listed, or there are
+        too many of them."""
+        source = str(self._remote).rstrip("/") or "/"
+        while source.endswith("/."):
+            source = source[:-2] or "/"
+        parent, name = posixpath.split(source)
+        until = time.monotonic() + self.LIST_FOR_S
+
+        def entries(folder):
+            res = self._handler._run(["ls", folder.rstrip("/") + "/"], timeout=15, check=False,
+                                     cancel=self._stop)
+            return [(int(m.group(1), 16), int(m.group(2), 16), m.group(3)) for m in
+                    (_ADB_LS_RE.match(line) for line in (res.stdout or "").splitlines())
+                    if m and m.group(3) not in (".", "..")]
+
+        folders, total = [source], 0
+        if name:
+            own = [(mode, size) for mode, size, called in entries(parent) if called == name]
+            if own and stat.S_ISREG(own[0][0]):
+                return own[0][1]
+        for looked in range(self.LIST_FOLDERS):
+            if not folders:
+                return total
+            if self._stop.is_set() or time.monotonic() > until:
+                return None
+            folder = folders.pop()
+            found = entries(folder)
+            if not found and not looked:
+                return None  # (nothing there, or it may not be listed)
+            for mode, size, called in found:
+                if stat.S_ISDIR(mode):
+                    folders.append(posixpath.join(folder, called))
+                elif stat.S_ISREG(mode):
+                    total += size
+        return None
 
     def pulled(self) -> dict:
         """``{file: (size, mtime_ns)}`` for what this pull has written so far:
@@ -426,14 +536,55 @@ class _TransferWatch:
             found = max(0, found - self._baseline)
         return found
 
+    def _measure_total(self) -> None:
+        if not self._want_total:
+            return
+        try:
+            self.total = self._total()
+        except Exception:
+            self.total = None
+
+    def _count(self) -> None:
+        """Follow the bytes adb itself reads or writes."""
+        if self._want_total:
+            if self._pull:  # (asks the device: beside the counting, not before it)
+                def ask():
+                    if not self._stop.wait(self._delay):
+                        self._measure_total()
+
+                threading.Thread(target=ask, name="adbcentral-transfer-total",
+                                 daemon=True).start()
+            else:
+                threading.Thread(target=self._measure_total, name="adbcentral-transfer-total",
+                                 daemon=True).start()
+        look_at = time.monotonic() + self._delay
+        while not self._stop.wait(self.COUNT_EVERY_S):
+            moved = self._counter.now()
+            if not moved and not self._counted and time.monotonic() >= look_at:
+                # Nothing so far: adb has not begun, or what was started is a
+                # launcher (a package manager's shim) and adb is its child.
+                # The sizes tell.
+                asked = time.monotonic()
+                try:
+                    moved = self._moved()
+                except Exception:
+                    moved = None
+                now = time.monotonic()
+                pause = max(self._every, 4 * (now - asked))
+                look_at = now + (min(pause, self._most) if self._most is not None else pause)
+            elif moved:
+                self._counted = True
+            if moved is None or moved == self._seen:
+                continue
+            self._seen = moved
+            # (adb's own closing line is counted too: never more than there is)
+            self.done = min(moved, self.total) if self.total else moved
+            self.moved_at = time.monotonic()
+
     def _run(self) -> None:
         if self._stop.wait(self._delay):
             return
-        if self._want_total:
-            try:
-                self.total = self._total()
-            except Exception:
-                self.total = None
+        self._measure_total()
         while not self._stop.is_set():
             started = time.monotonic()
             try:
@@ -5207,6 +5358,7 @@ class ADBHandler:
         remote_path: str,
         *,
         on_progress=None,
+        on_bytes=None,
         timeout: Optional[float] = None,
         cancel_event=None,
         cancel=None,
@@ -5215,7 +5367,9 @@ class ADBHandler:
         """Upload a file or directory to the device. Returns TransferResult.
 
         *on_progress* receives an int percent as the copy goes (never
-        backwards; 100 once it is done). *timeout* (default
+        backwards; 100 once it is done); *on_bytes* receives ``(bytes copied
+        so far, bytes in all)``, the second None while it is not known.
+        *timeout* (default
         ``transfer_timeout``) ends a copy that moves nothing for that many
         seconds, however long it takes in all (ADBTimeoutError); *cancel* (a
         ``threading.Event`` or a callable returning a bool; *cancel_event*,
@@ -5223,7 +5377,7 @@ class ADBHandler:
         After either, files already copied stay on the device."""
         return self._guard(
             "push", self._transfer, "push", local_path, remote_path, on_progress, timeout,
-            self._either_cancel(cancel_event, cancel), safe=safe
+            self._either_cancel(cancel_event, cancel), on_bytes, safe=safe
         )
 
     @staticmethod
@@ -5242,6 +5396,7 @@ class ADBHandler:
         local_path: str,
         *,
         on_progress=None,
+        on_bytes=None,
         timeout: Optional[float] = None,
         cancel_event=None,
         cancel=None,
@@ -5249,16 +5404,16 @@ class ADBHandler:
     ):
         """Download a file or directory from the device. Returns TransferResult.
 
-        *on_progress*, *timeout* and *cancel* work as for :meth:`push`.
+        *on_progress*, *on_bytes*, *timeout* and *cancel* work as for :meth:`push`.
         A pull of one file that is ended early removes the unfinished file it
         created (one it overwrote, or a folder, is left and the error says
         so), so a cut-off copy is never mistaken for the real thing."""
         return self._guard(
             "pull", self._pull, remote_path, local_path, on_progress, timeout,
-            self._either_cancel(cancel_event, cancel), safe=safe
+            self._either_cancel(cancel_event, cancel), on_bytes, safe=safe
         )
 
-    def _pull(self, remote, local, on_progress, timeout, cancel):
+    def _pull(self, remote, local, on_progress, timeout, cancel, on_bytes=None):
         """A pull, through a folder of its own when what it creates would sit
         in a drive root (see :data:`_DRIVE_ROOT_STAGING`): adb copies into that
         folder on the same drive, and the result is moved into place (a move
@@ -5269,7 +5424,7 @@ class ADBHandler:
         into = os.path.isdir(wanted)
         probe = os.path.join(wanted, "x") if into else wanted
         if not (_DRIVE_ROOT_STAGING and _in_drive_root(probe)):
-            return self._transfer("pull", remote, local, on_progress, timeout, cancel)
+            return self._transfer("pull", remote, local, on_progress, timeout, cancel, on_bytes)
         import shutil
         import tempfile
 
@@ -5291,7 +5446,8 @@ class ADBHandler:
         given = stage if into else os.path.join(stage, os.path.basename(wanted))
         try:
             try:
-                result = self._transfer("pull", remote, given, on_progress, timeout, cancel)
+                result = self._transfer("pull", remote, given, on_progress, timeout, cancel,
+                                        on_bytes)
             except ADBError as exc:
                 # it names the place asked for; the folder of its own is removed
                 if exc.args and isinstance(exc.args[0], str):
@@ -5351,6 +5507,19 @@ class ADBHandler:
         except Exception:
             pass
         return percent
+
+    @staticmethod
+    def _report_bytes(on_bytes, watch, told):
+        """Hand ``(copied, in all)`` to *on_bytes* when either changed; returns
+        what was handed on last."""
+        now = (watch.done, watch.total)
+        if on_bytes is None or now == told:
+            return told
+        try:
+            on_bytes(*now)
+        except Exception:
+            pass
+        return now
 
     @staticmethod
     def _leftover_note(direction, measure, fresh) -> str:
@@ -5424,7 +5593,8 @@ class ADBHandler:
         self._emit(logging.WARNING,
                    f"{name!r} is saved as {stored!r}: Windows cannot store a file of that name")
 
-    def _transfer(self, direction, a, b, on_progress, timeout, cancel) -> TransferResult:
+    def _transfer(self, direction, a, b, on_progress, timeout, cancel,
+                  on_bytes=None) -> TransferResult:
         # direction push: a=local, b=remote ; pull: a=remote, b=local
         if direction == "push":
             local, remote = a, b
@@ -5444,7 +5614,8 @@ class ADBHandler:
         eff_timeout = timeout if timeout is not None else self.config.transfer_timeout
         fresh = direction == "pull" and not os.path.lexists(measure)
         watch = _TransferWatch(self, direction, measure, remote, window=eff_timeout,
-                               percent=on_progress is not None, cancel=cancel)
+                               percent=on_progress is not None or on_bytes is not None,
+                               cancel=cancel)
         cmd = self._base(target=True) + args
         self._emit(logging.DEBUG, f"$ adb {' '.join(args)}")
         self._emit(logging.INFO, f"{direction} {a} -> {b}")
@@ -5502,12 +5673,13 @@ class ADBHandler:
         last = 0
         moved = start
         looked_at, gone = start, 0  # (see _GONE_AFTER_S)
+        told = (0, None)  # (bytes, total) handed to on_bytes last
         tail, errors = "", []
         stream_closed = False
         try:
             reader = threading.Thread(target=_read_output, daemon=True)
             reader.start()
-            watch.start()
+            watch.start(proc)
             while True:
                 if stop is not None and stop():
                     raise _give_up(ADBCancelledError, "cancelled", cancelled=True)
@@ -5536,6 +5708,7 @@ class ADBHandler:
                     line = lines.get(timeout=0.2)
                 except queue.Empty:
                     last = self._report_progress(on_progress, watch.percent(), last)
+                    told = self._report_bytes(on_bytes, watch, told)
                     if stream_closed and proc.poll() is not None:
                         break
                     continue

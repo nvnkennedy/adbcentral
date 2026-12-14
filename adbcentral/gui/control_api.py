@@ -61,7 +61,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from .. import __version__
-from . import busy, embedding
+from . import busy, embedding, notices
 from . import settings as settings_mod
 from . import settings_api
 from .host_pause import DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S
@@ -343,7 +343,7 @@ class ControlApi(QObject):
         self._busy_changed.connect(self._look_at_busy, Qt.QueuedConnection)
         self._tell_busy = self._busy_changed.emit
         busy.on_change(self._tell_busy)
-        busy.on_event(self.events.publish)  # recording_started, recording_stopped
+        busy.on_event(self.events.publish)  # recording_started, toast, progress, …
         self._screens_seen = {}  # (panel id, pid) -> what /v1/events knows of it
         self._closing_told = False
         self._snapshot = {}  # what the window showed at the last look (_notice)
@@ -454,6 +454,8 @@ class ControlApi(QObject):
             ("POST", "/v1/ui"): lambda: self.on_ui(lambda: self._set_ui(body)),
             ("POST", "/v1/device"): lambda: self._device(body),
             ("POST", "/v1/dialog"): lambda: self.on_ui(lambda: self._dialog(body)),
+            ("POST", "/v1/toast"): lambda: self.on_ui(lambda: self._press(body, "toast")),
+            ("POST", "/v1/progress"): lambda: self.on_ui(lambda: self._press(body, "progress")),
             ("POST", "/v1/pause"): lambda: self._pause(body),
             ("POST", "/v1/resume"): self._resume,
             ("POST", "/v1/focus"): lambda: self.on_ui(self._focus),
@@ -920,6 +922,17 @@ class ControlApi(QObject):
             raise ApiError(400, f"no dialog called {name!r}: {', '.join(sorted(DIALOGS))}")
         QTimer.singleShot(0, method)
         return {"opening": name}
+
+    def _press(self, body: dict, name: str) -> dict:
+        """Press a button of a toast, or Cancel of a piece of work, that the
+        host shows itself.  It runs after this answer has gone (it may open a
+        dialog)."""
+        which, action = body.get(name), _text(body, "action")
+        call = notices.action(which, action)
+        if call is None:
+            raise ApiError(404, f"{name} {which!r} has no {action!r} (any more)")
+        QTimer.singleShot(0, call)
+        return {name: which, "action": action}
 
     def _focus(self) -> dict:
         window = self.window

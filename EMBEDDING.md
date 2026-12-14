@@ -413,8 +413,10 @@ busy, for example with a dialog open).
 | `POST /v1/screen` | `{"serial", "action": "start" or "stop", "display_id"}` | Starts or stops the device's screen in Remote Control. |
 | `POST /v1/device` | `{"serial", "method", "args": [], "kwargs": {}}` | Runs one device command and returns its result: `{"success", "value", "error", …}`. |
 | `GET /v1/ui` | | Which parts show, the theme, and the window's minimum size (see [Size and DPI](#rules-for-a-smooth-embed)). |
-| `POST /v1/ui` | any of `menubar`, `ribbon` (or `toolbar`), `sidebar` (or `tree`), `statusbar`, `log`, `settings` and `theme` | Shows or hides those parts, or changes the theme. `GET /v1/ui` reports both names of each part. |
+| `POST /v1/ui` | any of `menubar`, `ribbon` (or `toolbar`), `sidebar` (or `tree`), `statusbar`, `log`, `settings`, `toasts` (since 1.5.0, see [Toasts and progress](#toasts-and-progress)) and `theme` | Shows or hides those parts, or changes the theme. `GET /v1/ui` reports both names of each part. |
 | `POST /v1/dialog` | `{"name": "settings", "new_target", "connect" or "about"}` | Opens one of ADB Central's dialogs (for a program that hides ADB Central's menu bar). |
+| `POST /v1/toast` | `{"toast", "action"}` | Since 1.5.0. Presses a button of a toast your program shows. 404 when it is too old. |
+| `POST /v1/progress` | `{"progress", "action": "cancel"}` | Since 1.5.0. Cancels a piece of work. |
 | `GET /v1/settings/schema` | | How to draw ADB Central's settings on your own page (see [Settings](#settings)). |
 | `GET /v1/settings` | | Their values: `{key: value}`, a password only as `{"set": true or false}`. |
 | `PUT /v1/settings` | `{"changes": {key: value}, "persist": true}` | Checks every value, then saves all of them or none: `{"ok", "applied", "errors", "next_start"}`. A wrong value: 400, with that result in `result`. |
@@ -463,7 +465,42 @@ POST /v1/device
 | `sidebar` | Since 1.4.0. `shown`: the session tree shows, or does not |
 | `recording_started` | Since 1.4.0. `serial`, `display`, `file`: a screen is being recorded |
 | `recording_stopped` | Since 1.4.0. The same, and `files` (every part), `saved` (true when they were finished, so a player opens them), `reason` (`stopped`, `closed`, `device-gone`, `hung`, `ended` or `failed`) and `error`. One for every `recording_started` |
+| `toast`, `progress` | Since 1.5.0. A message for the user; a transfer under way and its end (see [Toasts and progress](#toasts-and-progress)) |
 | `closing` | `reason` (since 1.3.0): `quit` (`POST /v1/quit`, its own File > Exit), `host_closed` (the area has gone) or `update` (it starts again as the new version). Said before anything is torn down: a recording may still be saved after it |
+
+## Toasts and progress
+
+Since 1.5.0. ADB Central says what happened on small cards at the lower right of its
+own area: a file saved, a copy that failed, how far a copy is. A host with toasts of its
+own gets all of it as events, whether the cards show or not, and can leave the cards out
+with `--hide toasts` (`launch(hide=("toasts",))`) or, at any time,
+`POST /v1/ui {"toasts": false}`. Questions that need an answer stay ADB Central's own
+windows.
+
+`toast` is one message: `{"toast": "t12", "kind": "ok", "text": "Screenshot saved",
+"detail": "screen.png in Pictures · 214.0 KB", "path": "C:\\…\\screen.png", "actions":
+[{"id": "show_in_folder", "text": "Show in folder"}], "shown": false}`.
+
+- `kind` is `info`, `ok`, `warn` or `error`. `path` is the file it is about, or `null`.
+- `actions` are its buttons: `POST /v1/toast {"toast": "t12", "action": "show_in_folder"}`
+  presses one.
+- `shown`: ADB Central shows it itself, so your program need not.
+
+`progress` is a batch of copies under way: `{"progress": "p13", "text": "Pushing a.bin",
+"detail": "1.2 GB of 2.9 GB · 2 more queued", "percent": 40, "state": "running",
+"can_cancel": true, "error": ""}`, and also `serial`, `bytes`, `total`, `items`,
+`items_total` and `shown`.
+
+- `progress` stays the same from the first event to the last. There are about four a
+  second at most; the last one always comes, its `state` is `done`, `failed` or
+  `cancelled`. What it came to is said by a `toast` as well.
+- `percent` and `total` are `null` while the size is not known: show a bar without a
+  number, and `detail` ("12.0 MB copied, size not known").
+- `error` says in one plain line why a copy failed ("/vendor is read-only on the device").
+- `POST /v1/progress {"progress": "p13", "action": "cancel"}` cancels it while
+  `can_cancel` is true.
+
+With Silent ticked in ADB Central's log there are no `toast` events; `progress` goes on.
 
 ## Pause, resume and screens
 

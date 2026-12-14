@@ -3,6 +3,28 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.5.0
+
+### Added
+
+- A program that holds ADB Central can show its messages and the progress of copies itself:
+  the events `toast` and `progress`, the part `toasts` to leave ADB Central's own cards out,
+  and requests to press a card's button or cancel a copy (EMBEDDING.md, Toasts and progress).
+- `push` and `pull` take `on_bytes`: the bytes copied so far, and how many there are in all.
+
+### Fixed
+
+- **A copy stood at 0 % until it was over** when the device's shell did not tell the sizes of
+  files. On Windows the progress is what adb itself has read or written, so it moves for files
+  and folders on any device, and a small file does not wait for it. The size of a pull also
+  comes from adb's own file listing. When it can't be told at all, the page shows the bytes
+  copied and "size not known".
+- A copy that failed says why in one plain line, such as "/vendor is read-only on the device";
+  what adb said stays in the log. The same reason is said once for a batch. When the device has
+  not allowed this PC yet, the rest of the batch is not tried.
+- A copy that failed shows no percentage, and a batch that failed does not end at 100 %.
+- A finished copy shows its files and bytes, also when a folder was copied into an existing one.
+
 ## 1.4.0
 
 ### Added

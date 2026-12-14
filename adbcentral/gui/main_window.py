@@ -30,7 +30,7 @@ from ..config import format_host_port, parse_host_port, user_path
 from ..devices import is_mdns_serial, is_network_serial
 from ..results import OperationResult
 from ..scrcpy import TUNNEL_PORT_FIREWALL_RANGE
-from . import busy, embedding, icons, theme
+from . import busy, embedding, icons, notices, theme
 from .connect_dialog import firewall_warning
 from .log_panel import LogPanel, classify as classify_log_line
 from .session_grid import MOST as GRID_MOST, PIN_TIP, UNPIN_TIP, GridKeeper
@@ -3628,6 +3628,7 @@ class MainWindow(QMainWindow):
             "statusbar": not self.statusBar().isHidden(),
             "log": log is not None and not log.isHidden(),
             "settings": self._settings_action.isVisible(),
+            "toasts": not notices.left_out(self),
         }
         # the 7.0.0 names of the same parts
         for alias, part in embedding.PART_ALIASES.items():
@@ -3639,7 +3640,8 @@ class MainWindow(QMainWindow):
         toolbar; also ``toolbar``), ``sidebar`` (the session tree; also
         ``tree``) and its handle, ``statusbar``, ``log`` and ``settings`` (Tools › Settings…,
         the Themes menu and the theme toggle, for a host whose own page shows
-        the settings; ``show_settings`` still opens the dialog).  A program
+        the settings; ``show_settings`` still opens the dialog), ``toasts``
+        (a host that shows them itself: see notices).  A program
         that holds ADB Central in its own window may want the device pages
         alone (``--hide``, or the control API).  Returns :meth:`ui_parts`."""
         unknown = [part for part in shown if part not in embedding.HIDE_PARTS]
@@ -3673,6 +3675,12 @@ class MainWindow(QMainWindow):
                 self._settings_action.setVisible(visible)
                 self._theme_toggle_action.setVisible(visible)
                 self._theme_menu.menuAction().setVisible(visible)
+            elif part == "toasts":
+                self._toasts_left_out = not visible
+                if not visible:
+                    from . import fileutil
+
+                    fileutil.hide_toasts(self)
         return self.ui_parts()
 
     def _set_tab_title(self, widget, title):

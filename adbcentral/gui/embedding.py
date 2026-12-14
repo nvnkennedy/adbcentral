@@ -30,7 +30,10 @@ TOKEN_ENV = "ADBCENTRAL_API_TOKEN"
 # Settings…, the Themes menu, View › Toggle dark / light theme) for a host
 # that shows them on its own page (settings_api); POST /v1/dialog still opens
 # the Settings dialog.
-HIDE_PARTS = ("menubar", "ribbon", "sidebar", "statusbar", "log", "toolbar", "tree", "settings")
+# "toasts": ADB Central's own toasts and progress popups, for a host that shows
+# them itself from the toast and progress events (notices).
+HIDE_PARTS = ("menubar", "ribbon", "sidebar", "statusbar", "log", "toolbar", "tree", "settings",
+              "toasts")
 # 7.0.0 names the ribbon the toolbar and the sidebar the session tree: either
 # name works, for --hide, the control API and set_ui_parts.
 PART_ALIASES = {"toolbar": "ribbon", "tree": "sidebar"}
