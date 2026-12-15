@@ -243,3 +243,25 @@ def test_nothing_shows_as_a_window_of_its_own_while_a_session_opens(window, qapp
     finally:
         qapp.removeEventFilter(seen)
     assert seen.names == []
+
+
+def test_new_session_is_never_styled_from_its_own_resize(window, monkeypatch):
+    """Themes change and the row's width with them, again and again: the button
+    asks for no styling of its own meanwhile."""
+    from adbcentral.gui.main_window import _NewButton
+
+    def refuse(self, *_args):
+        raise AssertionError("styled itself")
+
+    for name in ("ensurePolished", "setStyleSheet"):
+        monkeypatch.setattr(_NewButton, name, refuse, raising=False)
+    _open_some(window, 1)
+    for turn in range(6):
+        window._apply_theme(theme.theme_names()[turn % 2])
+        window.resize((1600, 640, 900)[turn % 3], 700)
+        window.set_layout_mode(("compact", "standard")[turn % 2], persist=False)
+        _wait(30)
+    _whole(window)
+    new = window._dev_btn
+    needs = new.fontMetrics().horizontalAdvance(new.LABEL) + new.iconSize().width() + 18
+    assert abs(new.full_width() - needs) <= 2  # (the font measured is the one it has)

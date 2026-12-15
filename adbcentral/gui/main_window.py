@@ -18,7 +18,7 @@ import time
 
 from PySide6.QtCore import Qt, QEvent, QPoint, QSize, QThread, Signal, QTimer
 from PySide6.QtWidgets import QDialog
-from PySide6.QtGui import QIcon, QKeySequence
+from PySide6.QtGui import QFont, QFontMetrics, QIcon, QKeySequence
 from PySide6.QtWidgets import (QMainWindow, QPushButton, QSizePolicy, QWidget, QVBoxLayout, QHBoxLayout,
                                QListWidgetItem, QMenuBar, QDockWidget, QLabel, QLineEdit,
                                QMessageBox, QToolButton, QApplication, QMenu,
@@ -5568,9 +5568,13 @@ class _NewButton(QPushButton):
         self.setAccessibleName(self.LABEL)
 
     def full_width(self) -> int:
-        """What it needs to show its name."""
-        self.ensurePolished()
-        return self.fontMetrics().horizontalAdvance(self.LABEL) + self.iconSize().width() + 18
+        """What it needs to show its name.  Measured in the font the stylesheet
+        gives it (theme.py), not by having it styled: this is asked while it
+        is resized, and that can be while a stylesheet is being applied."""
+        font = QFont(self.font())
+        font.setPointSizeF(10)
+        font.setWeight(QFont.DemiBold)
+        return QFontMetrics(font).horizontalAdvance(self.LABEL) + self.iconSize().width() + 18
 
     def resizeEvent(self, event):  # noqa: N802 (Qt's name)
         super().resizeEvent(event)
