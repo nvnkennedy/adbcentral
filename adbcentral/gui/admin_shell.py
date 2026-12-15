@@ -19,8 +19,6 @@ import ntpath
 import os
 import re
 
-from .local_terminal import _system_root
-
 # What the new window gets of the terminal's environment (Windows starts it
 # with this user's own, not with ADB Central's).
 KEEP = ("ANDROID_SERIAL", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT", "ADB_SERVER_SOCKET")
@@ -45,6 +43,19 @@ def is_admin() -> bool:
         return False
 
 
+def system_folder() -> str:
+    """Windows' System32, as Windows itself says.  Never from SystemRoot or
+    windir: any program of this user can set those for ADB Central, and its
+    own cmd.exe would then be what Windows asks administrator rights for."""
+    import ctypes
+
+    held = ctypes.create_unicode_buffer(32768)
+    size = ctypes.windll.kernel32.GetSystemDirectoryW(held, len(held))
+    if not 0 < size < len(held):
+        raise OSError("Windows did not say where its own programs are")
+    return held.value
+
+
 def _plain(path) -> bool:
     return bool(path) and not re.search(r'["\x00-\x1f]', path)
 
@@ -52,7 +63,7 @@ def _plain(path) -> bool:
 def command(shell_type: str, folder: str = "", env=None, adb: str = "") -> tuple:
     """``(program, parameters)`` of the administrator window for *shell_type*
     (``powershell`` or ``cmd``)."""
-    root = _system_root() or r"C:\Windows"
+    system = system_folder()
     env = {key: str(value) for key, value in (env or {}).items()
            if key in KEEP and _VALUE_RE.match(str(value or ""))}
     folder = folder if _plain(folder) else ""
@@ -67,7 +78,7 @@ def command(shell_type: str, folder: str = "", env=None, adb: str = "") -> tuple
                       f"$env:PATH+={quoted(';' + ntpath.dirname(adb))}"]
         if folder:
             steps.append(f"Set-Location -LiteralPath {quoted(folder)}")
-        exe = ntpath.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        exe = ntpath.join(system, "WindowsPowerShell", "v1.0", "powershell.exe")
         return exe, '-NoLogo -NoExit -Command "' + "; ".join(steps or ["$null"]) + '"'
     # (cmd replaces %NAME% also between quotes: a path with a % is left out)
     steps = [f'set "{key}={value}"' for key, value in env.items() if "%" not in value]
@@ -76,7 +87,7 @@ def command(shell_type: str, folder: str = "", env=None, adb: str = "") -> tuple
         steps += [f'doskey adb="{macro}" $*', f'set "PATH=%PATH%;{ntpath.dirname(adb)}"']
     if folder and "%" not in folder:
         steps.append(f'cd /d "{folder}"')
-    return ntpath.join(root, "System32", "cmd.exe"), '/k "' + " & ".join(steps or ["rem"]) + '"'
+    return ntpath.join(system, "cmd.exe"), '/k "' + " & ".join(steps or ["rem"]) + '"'
 
 
 def _ask_windows(program: str, parameters: str) -> None:
