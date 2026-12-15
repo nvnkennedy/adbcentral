@@ -14,6 +14,12 @@ All notable changes are recorded here. Versions follow
 
 ### Changed
 
+- **A recording leaves the running screen alone.** A second scrcpy without a window records
+  beside it, with video and sound, so the picture stays at the start and at the end. The device
+  encodes its picture twice meanwhile. One that can't is recorded as before: the screen starts
+  again and records itself, and the log says why. Sound that the device gives to one program at
+  a time is missing in the file; the log says so when scrcpy does. The camera, and a recording
+  started before a screen shows, work as before.
 - Tested with scrcpy 5.1 and adb 37.0.4. `list_displays(method="scrcpy")` reads the new form of
   scrcpy's display list and gives the names in it; the terminal offers scrcpy's current options.
 
@@ -54,6 +60,17 @@ All notable changes are recorded here. Versions follow
   not allowed this PC yet, the rest of the batch is not tried.
 - A copy that failed shows no percentage, and a batch that failed does not end at 100 %.
 - A finished copy shows its files and bytes, also when a folder was copied into an existing one.
+- **Clicks and keys stopped reaching the device after Ctrl + wheel**, now and then, until the
+  screen was started again. While Ctrl is held, scrcpy's window lets the mouse through, and it
+  could stay that way when it was busy just then, or when the end of a Ctrl + drag went to
+  another window. What the window really does is looked at, and it gets the keyboard back.
+- **A session opened from the session tree takes the typing**: its terminal has the keyboard
+  without a click, also when the session is open already or its tab is clicked.
+- The log has a title row with a Close button that can be seen; Qt drew it dark on dark. Menu
+  entries that can be ticked show their box also while they are not ticked, and the edge of a box
+  that can't be changed is as clear as the others.
+- scrcpy or adb from winget was taken for the newest when GitHub or Google could not be read.
+  The log says that a newer one may exist, and ADB Central asks again an hour later.
 
 ## 1.4.0
 
