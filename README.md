@@ -629,13 +629,16 @@ sess.wait()          # blocks until the scrcpy window closes
 
 **GUI** — **Screenshot** and **Record** above the device's screen in **Remote
 Control** (**More ▾ → Screenshot** takes one from any page).
-Recording is scrcpy's own `--record`: Record starts the screen again with
-`--record <file>.mp4` (video and sound in one MP4, as scrcpy records; with no
-screen running it starts the screen recording), and **Stop recording** closes
-that scrcpy, so the MP4 is finished, and starts the screen again without it.
+Recording is scrcpy's own `--record` (video and sound in one MP4). While a
+screen shows, a second scrcpy without a window records beside it
+(`--no-window --record <file>.mp4`), so the picture stays at the start and at
+the end. A device that can't encode its picture twice, the camera, and a
+recording started with no screen running are recorded by the screen's own
+scrcpy: the screen starts with `--record`, and **Stop recording** closes that
+scrcpy, so the MP4 is finished, and starts the screen again without it.
 While it records, a red line above the picture shows the running time and the
 file, with **Stop and save**.
-One scrcpy, one encoder on the device. With the ADB screencap renderer the
+With the ADB screencap renderer the
 device records instead (`screenrecord`, no sound). Closing ADB Central while
 a recording runs or is still being saved waits for it: a dialog names the
 file, and **Close without saving** is the way out.
