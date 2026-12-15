@@ -77,13 +77,18 @@ def test_the_screen_goes_on_while_it_is_recorded_and_after(rec, live, fake, qapp
     assert panel._rec_mode is None and panel.btn_record.isEnabled()
 
 
-def test_a_device_that_refuses_is_recorded_by_the_screen_itself(rec, live, fake, qapp):  # noqa: F811
-    fake.play({"lines": [CONNECTED, "[server] ERROR: Could not create encoder"], "exit": 1})
+@pytest.mark.parametrize("delay", [0.05, 1.8])
+def test_a_device_that_refuses_is_recorded_by_the_screen_itself(rec, live, fake, qapp, delay):  # noqa: F811
+    # (scrcpy says that it records before the device has sent a picture)
+    fake.play({"lines": [CONNECTED, "INFO: Recording started to mp4 file: drive.mp4",
+                         "[server] ERROR: Could not create encoder"], "exit": 1, "line_delay": delay})
     panel = live.panel
     panel._begin_record()
     assert _pump(qapp, lambda: panel._rec_mode == "integrated")
     assert panel._recording and panel._beside_refused
-    assert any("starts again and records itself" in line for line in live.log)
+    assert any("starts again and records itself: Could not create" in line.replace("[server] ERROR: ", "")
+               for line in live.log)
+    assert not panel._rec_bar.isVisibleTo(panel)  # (nothing is recorded yet)
     # and the next one does not ask the device again
     assert not panel._can_record_beside()
 

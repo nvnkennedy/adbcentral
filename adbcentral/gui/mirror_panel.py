@@ -1994,13 +1994,16 @@ class _BesideRecordThread(QThread):
     refused = Signal(str)  # it never recorded: why
     runs = Signal(str)  # the first picture is in the file; what is wrong with the sound, or ""
 
-    START_S = 20.0  # for the first picture
+    START_S = 20.0  # for scrcpy to reach the device and begin
+    SETTLE_S = 2.5
     SAVE_S = 60.0  # for the end of the file, once asked to stop
     _POLL_S = 0.15
 
     def __init__(self, handler, opts, log_path, stop_event):
         super().__init__()
         self.handler, self.opts, self.log_path, self.stop_event = handler, opts, log_path, stop_event
+        self._said_at = None
+        self._before = _file_stamp(opts.record)  # (a file the user chose to write over)
 
     def run(self):
         session = None
@@ -2013,32 +2016,41 @@ class _BesideRecordThread(QThread):
                 self.refused.emit(str(made.error))
                 return
             session = made.value if isinstance(made, OperationResult) else made
-            until, log = time.monotonic() + self.START_S, ""
-            while "Recording started" not in log:
-                running = session.running
-                log = session.read_log() or ""
-                if self.stop_event.is_set() or "Recording started" in log:
-                    break
-                if not running or time.monotonic() > until:
-                    if running:
-                        session.stop(timeout=0)
-                    self.refused.emit(scrcpy_failure(log).get("error")
-                                      or f"it recorded nothing within {self.START_S:g} s")
-                    return
-                self.stop_event.wait(self._POLL_S)
-            if "Recording started" in log:
-                about = scrcpy_failure(log)
-                self.runs.emit(str(about.get("error") or "the device refused it")
-                               if str(about.get("kind") or "").startswith("audio") else "")
+            began, told = time.monotonic(), False
             while session.running and not self.stop_event.wait(self._POLL_S):
-                pass
-            session.stop(timeout=self.SAVE_S)  # (asked to: it writes the end of the MP4)
+                if not told and self._records(session, time.monotonic() - began):
+                    told = True
+                    about = scrcpy_failure(session.read_log() or "")
+                    self.runs.emit(str(about.get("error") or "the device refused it")
+                                   if str(about.get("kind") or "").startswith("audio") else "")
+                elif not told and time.monotonic() - began > self.START_S:
+                    session.stop(timeout=0)
+            if self.stop_event.is_set():
+                session.stop(timeout=self.SAVE_S)  # (asked to: it writes the end of the MP4)
+            elif not _mp4_is_finalised(self.opts.record):
+                session.stop(timeout=self.SAVE_S)
+                self.refused.emit(scrcpy_failure(session.read_log() or "").get("error")
+                                  or f"it recorded nothing within {self.START_S:g} s")
+                return
             self.done.emit([self.opts.record])
         except Exception as exc:
             if session is not None:
                 session.stop(timeout=self.SAVE_S)
             self.fail.emit(f"{type(exc).__name__}: {exc}")
 
+
+    def _records(self, session, seconds) -> bool:
+        """Whether pictures arrive.  scrcpy says "Recording started" before the
+        device has sent one, and a file grows only once its first 32 KB are
+        full: so data in the file, or a recorder that has lived on since."""
+        if "Recording started" not in (session.read_log() or ""):
+            self._said_at = None
+            return False
+        if self._said_at is None:
+            self._said_at = seconds
+        stamp = _file_stamp(self.opts.record)
+        return bool(stamp and stamp[0] > 0 and stamp != self._before) or (
+            seconds - self._said_at >= self.SETTLE_S)
 
 class MirrorPanel(QWidget):
     # The Screen settings popover's width (see _build_options_menu).
@@ -5241,7 +5253,8 @@ class MirrorPanel(QWidget):
             self._record_finished([])  # (stopped meanwhile)
             return
         park_thread(self._rec_thread)
-        self._rec_thread = self._rec_stop = None
+        self._rec_thread = self._rec_stop = self._rec_began = None
+        self._sync_record_bar()
         if self._closing or self._scrcpy is None or not self._scrcpy.running:
             self._record_failed(f"scrcpy recording could not start: {why}")
             return
