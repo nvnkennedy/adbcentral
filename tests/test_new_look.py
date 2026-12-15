@@ -107,15 +107,15 @@ def test_the_new_part_names_are_aliases_of_the_old_ones(window):
 
 
 def test_the_menu_bar_and_the_tab_row_hold_everything(window):
-    """1.0.0: the menu bar on its row, then one tab row: the device tabs,
-    New ▾, Quick connect and the work area.  No toolbar row; its part
+    """1.0.0: the menu bar on its row, then one tab row: New
+    session, the device tabs, Quick connect and the work area.  No toolbar row; its part
     name (ribbon / toolbar) now names the tab row's commands."""
     assert window.menuWidget() is window.menuBar()
     from PySide6.QtWidgets import QToolBar
 
     assert window.findChildren(QToolBar) == []  # no toolbar row
     tabs = window.tabs
-    assert tabs.cornerWidget(Qt.TopLeftCorner) is None  # (the tree has its handle)
+    assert tabs.cornerWidget(Qt.TopLeftCorner) is window._tab_inset  # New session
     assert tabs.cornerWidget(Qt.TopRightCorner) is window._ribbon
     # the row keeps its height with no tab open (the start page has the commands too)
     assert tabs.count() == 0 and tabs.tabBar().sizeHint().height() >= 20
@@ -128,11 +128,8 @@ def test_the_menu_bar_and_the_tab_row_hold_everything(window):
 
 
 def test_new_has_what_connect_and_new_target_had(window):
-    """One New ▾ button instead of 7.x's Connect ▾ and New target."""
-    from PySide6.QtWidgets import QToolButton
-
-    assert window._dev_btn.text() == "New ▾"
-    assert window._dev_btn.popupMode() == QToolButton.InstantPopup
+    """One New session button instead of 7.x's Connect ▾ and New target."""
+    assert window._dev_btn.text() == window._dev_btn.accessibleName() == "New session"
     assert [a.text() for a in window._dev_btn.menu().actions() if a.text()] == [
         "Connect to a device…\tCtrl+T", "Save a target (without connecting)…\tCtrl+N", "Screens",
         "Discover Wi-Fi devices (Android 11+)…", "Pair device (Android 11+)…",

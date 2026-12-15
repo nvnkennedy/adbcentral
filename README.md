@@ -115,11 +115,11 @@ them on PATH.
 Everything operates on one device. How you point at it is the only thing that
 changes between local, network, and remote.
 
-**In the GUI** — click **New ▾ → Connect to a device…** (or **Connect a device** on
+**In the GUI** — click **New session → Connect to a device…** (or **Connect a device** on
 the start page) and choose how it is connected: **USB**, **Network** (IP and port)
 or **Remote** (a device on another PC's adb server). Attached devices also show
 live under **Connected** in the session tree; double-click one to open it in a tab.
-**New ▾ → Discover Wi-Fi devices** and **Pair device** find and pair
+**New session → Discover Wi-Fi devices** and **Pair device** find and pair
 wireless-debugging devices (Android 11+), and a USB device can switch itself to
 Wi-Fi with **More ▾ → Go wireless (USB → Wi-Fi)**. **Quick connect** at the right
 of the tab row finds a saved target as you type, or connects to a host you type.
@@ -160,9 +160,9 @@ abort a run.
 
 ## The app at a glance
 
-- **Menu bar and tab row** — the menus, and under them one row: the
-  device tabs, **New ▾** (connect a device, save a target,
-  discover Wi-Fi devices, pair, restart the ADB server), **Quick connect** and
+- **Menu bar and tab row** — the menus, and under them one row:
+  **New session** (connect a device, save a target,
+  discover Wi-Fi devices, pair, restart the ADB server), the device tabs, **Quick connect** and
   **⛶**. **F11** (or **⛶**) leaves only the device tabs and their pages until you
   press it again. Everything else is in the menus: **Device** (screen, screenshot,
   **Split pages**, **Run a command on ALL devices…**, share this PC's devices,

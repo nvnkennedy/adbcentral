@@ -830,7 +830,7 @@ yours: a PyQt5, PySide6, PyQt6 or PySide2 program holds it, and in a Python with
 PySide6 the executable of the Windows wheel is started (see
 [Python: PyQt5, PySide6, PyQt6](#python-pyqt5-pyside6-pyqt6)).
 
-- **The parts.** `ribbon` (also `toolbar`) names the tab row's commands: New ▾, Quick
+- **The parts.** `ribbon` (also `toolbar`) names the tab row's commands: New session, Quick
   connect and ⛶. `sidebar` (also `tree`) is the session tree with the handle beside it, 22
   px wide, that hides and shows it (Ctrl+B, and Ctrl+Shift+B for a host that keeps Ctrl+B).
   It stays as the user left it (the setting `sessions_shown`). In an area too narrow for

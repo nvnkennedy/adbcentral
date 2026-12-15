@@ -18,8 +18,9 @@ All notable changes are recorded here. Versions follow
 
 ### Changed
 
-- The device tabs start where the open device's page does, right of its Pages and Actions. In a
-  window too narrow for that the gap gives way first, so no tab is hidden for it.
+- The device tabs start where the open device's page does, right of its Pages and Actions. The
+  place above these holds **+ New session** (it was New ▾ after the last tab), always at the same
+  spot. In a narrow window it becomes a + alone before a tab is hidden for it.
 - Tested with scrcpy 5.1 and adb 37.0.4. `list_displays(method="scrcpy")` reads the new form of
   scrcpy's display list and gives the names in it; the terminal offers scrcpy's current options.
 

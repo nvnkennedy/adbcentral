@@ -19,7 +19,7 @@ import time
 from PySide6.QtCore import Qt, QEvent, QPoint, QSize, QThread, Signal, QTimer
 from PySide6.QtWidgets import QDialog
 from PySide6.QtGui import QIcon, QKeySequence
-from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QMainWindow, QPushButton, QSizePolicy, QWidget, QVBoxLayout, QHBoxLayout,
                                QListWidgetItem, QMenuBar, QDockWidget, QLabel, QLineEdit,
                                QMessageBox, QToolButton, QApplication, QMenu,
                                QProgressDialog, QInputDialog,
@@ -1418,17 +1418,11 @@ class MainWindow(QMainWindow):
     # (device actions live in each device tab)
     def _build_ribbon(self):
         """The commands of the tab row (1.0.0; before it, a toolbar on a row
-        of its own): New ▾ right after the device tabs, Quick connect and the
+        of its own): New session left of the device tabs, Quick connect and the
         work area at the row's right end.  Their
         part name stays ``ribbon`` (also ``toolbar``) for ``--hide`` and
         ``set_ui``; everything the toolbar had is in the menus too."""
-        new = QToolButton()
-        new.setObjectName("newButton")
-        new.setText("New ▾")
-        new.setIcon(icons.icon("session", "green"))
-        new.setIconSize(QSize(17, 17))
-        new.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        new.setPopupMode(QToolButton.InstantPopup)
+        new = _NewButton()
         new.setToolTip("New session: connect a device (USB, Wi-Fi / IP or a remote PC), "
                        "save a target, discover, pair")
         dmenu = QMenu(new)
@@ -1470,7 +1464,7 @@ class MainWindow(QMainWindow):
         work.toggled.connect(self.toggle_work_area)
         self._work_button = work
 
-        commands = _TabRowCommands(new, self.quick, work)
+        commands = _TabRowCommands(self.quick, work)
         self._ribbon = commands
         self._toolbar = commands
 
@@ -1908,7 +1902,7 @@ class MainWindow(QMainWindow):
         tb.setContextMenuPolicy(Qt.CustomContextMenu)
         tb.customContextMenuRequested.connect(self._tab_context_menu)
         tb.tabMoved.connect(lambda *_: self.side_by_side.keep_left())
-        self._tab_inset = _TabInset()
+        self._tab_inset = _TabInset(self._dev_btn)
         self.tabs.setCornerWidget(self._tab_inset, Qt.TopLeftCorner)
         self.tabs.setCornerWidget(self._ribbon, Qt.TopRightCorner)
         self.tabs.pages_changed.connect(self._sync_tab_inset)
@@ -1941,7 +1935,7 @@ class MainWindow(QMainWindow):
         page = tabs.currentWidget()
         strip = getattr(page, "_page_bar", None)
         if page is None:
-            inset.wanted = 0
+            inset.wanted = inset.full_width()
         elif strip is not None and not strip.isHidden():
             if strip is not inset.strip:
                 inset.strip = strip
@@ -1951,7 +1945,7 @@ class MainWindow(QMainWindow):
         bar = tabs.tabBar()
         room = tabs.width() - self._ribbon.minimumSizeHint().width() - 2 - (
             bar.sizeHint().width() if bar.count() else 0)
-        inset.set_width(max(0, min(inset.wanted, room)))
+        inset.set_width(max(inset.least_width(), min(inset.wanted, room)))
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt's name)
         tabs = getattr(self, "tabs", None)
@@ -3739,6 +3733,8 @@ class MainWindow(QMainWindow):
                 self.menuBar().setVisible(visible)
             elif part == "ribbon":
                 self._ribbon.setVisible(visible)
+                self._dev_btn.setVisible(visible)
+                self._sync_tab_inset()
             elif part == "sidebar":
                 # (not remembered: the user's own choice is)
                 self._tree_left_out = not visible
@@ -5371,7 +5367,7 @@ class MainWindow(QMainWindow):
             self._ribbon.setVisible(parts["ribbon"])
             self.statusBar().setVisible(parts["statusbar"])
             self._sidebar_handle.setVisible(saved["sessions"])
-            self._dev_btn.show()
+            self._dev_btn.setVisible(parts["ribbon"])
             self.quick.show()
             if getattr(self, "_log_dock", None) is not None:
                 self._log_dock.setVisible(parts["log"])
@@ -5558,12 +5554,50 @@ class _RowTabBar(QTabBar):
         return QSize(hint.width(), height)
 
 
-class _TabInset(QWidget):
-    """The tab row's left corner: the empty place above a session's strip."""
+class _NewButton(QPushButton):
+    """"+ New session" with its menu; "+" alone where its name does not fit."""
+
+    LABEL = "New session"
 
     def __init__(self, parent=None):
+        super().__init__(self.LABEL, parent)
+        self.setObjectName("newButton")
+        self.setIcon(icons.icon("plus", "on-accent", width=2.6))
+        self.setIconSize(QSize(14, 14))
+        self.setFocusPolicy(Qt.TabFocus)  # (a click leaves the keyboard where it is)
+        self.setAccessibleName(self.LABEL)
+
+    def full_width(self) -> int:
+        """What it needs to show its name."""
+        self.ensurePolished()
+        return self.fontMetrics().horizontalAdvance(self.LABEL) + self.iconSize().width() + 18
+
+    def resizeEvent(self, event):  # noqa: N802 (Qt's name)
+        super().resizeEvent(event)
+        text = self.LABEL if event.size().width() >= self.full_width() else ""
+        if text != self.text():
+            self.setText(text)
+
+
+class _TabInset(QWidget):
+    """The tab row's left corner, above a session's strip: New session."""
+
+    LEAST = 40  # "+" alone
+
+    def __init__(self, new, parent=None):
         super().__init__(parent)
-        self.wanted, self.strip, self._width = 0, None, 0
+        self.new = new
+        self.wanted, self.strip, self._width = self.LEAST, None, 0
+        row = QHBoxLayout(self)
+        row.setContentsMargins(5, 2, 5, 2)
+        new.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        row.addWidget(new)
+
+    def full_width(self) -> int:
+        return self.new.full_width() + 10
+
+    def least_width(self) -> int:
+        return 0 if self.new.isHidden() else self.LEAST
 
     def set_width(self, width: int) -> None:
         if width != self._width:
@@ -5571,25 +5605,23 @@ class _TabInset(QWidget):
             self.updateGeometry()
 
     def sizeHint(self):  # noqa: N802 (Qt's name)
-        return QSize(self._width, 1)
+        return QSize(self._width, self.new.sizeHint().height() + 4)
 
     def minimumSizeHint(self):  # noqa: N802 (Qt's name)
-        return QSize(0, 1)  # (the window may be as narrow as without it)
+        return QSize(self.least_width(), self.sizeHint().height())
 
 
 class _TabRowCommands(QWidget):
-    """The tab row's right corner: New ▾, then the room the tabs leave, then
-    Quick connect and the work area.  As wide as that room, so New sits right
-    after the last device tab."""
+    """The tab row's right corner: the room the tabs leave, then Quick connect
+    and the work area."""
 
-    def __init__(self, new, quick, work, parent=None):
+    def __init__(self, quick, work, parent=None):
         super().__init__(parent)
         self.setObjectName("ribbon")
         self.setAttribute(Qt.WA_StyledBackground, True)
         row = QHBoxLayout(self)
         row.setContentsMargins(2, 0, 4, 0)
         row.setSpacing(4)
-        row.addWidget(new, 0, Qt.AlignVCenter)
         row.addStretch(1)
         quick.setMinimumWidth(140)
         quick.setMaximumWidth(240)

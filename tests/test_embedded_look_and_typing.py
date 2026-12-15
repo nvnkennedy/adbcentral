@@ -108,18 +108,71 @@ def test_in_a_narrow_window_the_gap_gives_way_before_a_tab_does(window):
         first = bar.mapTo(window, QPoint(0, 0)).x()  # (where more tabs than fit scroll under)
         left = window.tabs.mapTo(window, QPoint(0, 0)).x()
         assert left <= first <= page
-        if first > left:  # (a gap is left: every tab shows whole, and so do the commands)
+        if first > left + window._tab_inset.LEAST:  # (more than "+" needs: every tab shows whole, and so do the commands)
             assert bar.width() >= bar.sizeHint().width()
             assert window._ribbon.width() >= window._ribbon.minimumSizeHint().width()
     assert window.minimumSizeHint().width() <= least
 
 
-def test_the_start_page_has_no_gap(window):
+def _whole(window):
+    """New session is there, whole, with its name or as "+" alone."""
+    new, inset = window._dev_btn, window._tab_inset
+    assert new.isVisible() and inset.rect().contains(new.geometry())
+    at = new.mapTo(window, QPoint(0, 0))
+    assert window.rect().contains(new.rect().translated(at))
+    assert window.childAt(at + new.rect().center()) is new  # (nothing lies over it)
+    assert new.width() >= 28 and new.height() >= 20
+    assert new.accessibleName() == "New session" and new.toolTip()
+    assert new.text() == ("New session" if new.width() >= new.full_width() else "")
+    return new
+
+
+@pytest.mark.parametrize("embedded", [True, False])
+def test_new_session_is_always_at_its_spot(qapp, tmp_path, monkeypatch, embedded):
+    win = _make_window(tmp_path, monkeypatch, embedded=embedded)
+    try:
+        for count in (0, 1, 3):
+            if count:
+                _open_some(win, count)
+            for layout in ("standard", "compact"):
+                win.set_layout_mode(layout, persist=False)
+                for tree in (True, False):
+                    for width in (1600, 1000, 760, 640):
+                        win._toggle_devices(tree)
+                        win.resize(width, 700)
+                        _wait(60)
+                        if tree and win.tabs.mapTo(win, QPoint(0, 0)).x() < 100:
+                            continue  # (too narrow for both: the open tree lies over the page)
+                        new = _whole(win)
+                        left = win.tabs.mapTo(win, QPoint(0, 0)).x()
+                        assert new.mapTo(win, QPoint(0, 0)).x() == left + 5
+            win.resize(1600, 700)
+            win.set_layout_mode("standard", persist=False)
+            _wait(60)
+            # (above a strip of icons alone, as with a wide font, it is "+")
+            assert _whole(win).text() == "New session" or win._tab_inset.strip.width() < 100
+        for _ in range(win.tabs.count()):
+            win.tabs.tabCloseRequested.emit(0)
+        _wait(200)
+        assert _whole(win).text() == "New session"
+    finally:
+        win.close()
+        win.deleteLater()
+        _wait()
+
+
+def test_new_session_goes_with_the_commands_a_host_hides(window):
     _open_some(window, 1)
+    window.set_ui_parts(ribbon=False)
     _wait(60)
-    window.tabs.tabCloseRequested.emit(0)
-    _wait(200)
-    assert window.tabs.count() == 0 and window._tab_inset.sizeHint().width() == 0
+    assert window._dev_btn.isHidden()
+    assert _edges(window)[0] == _edges(window)[1]  # (the tabs stay over the page)
+    window.toggle_work_area(True)
+    window.toggle_work_area(False)
+    assert window._dev_btn.isHidden()
+    window.set_ui_parts(ribbon=True)
+    _wait(60)
+    _whole(window)
 
 
 def _click(rows, row=0):
