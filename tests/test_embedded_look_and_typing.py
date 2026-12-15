@@ -149,8 +149,11 @@ def test_new_session_is_always_at_its_spot(qapp, tmp_path, monkeypatch, embedded
             win.resize(1600, 700)
             win.set_layout_mode("standard", persist=False)
             _wait(60)
-            # (above a strip of icons alone, as with a wide font, it is "+")
-            assert _whole(win).text() == "New session" or win._tab_inset.strip.width() < 100
+            # (its name wherever the place above the strip is wide enough for it: not over a
+            #  strip of icons alone, nor with a wide font, as Linux has)
+            inset = win._tab_inset
+            place = (inset.strip.width() if count else inset.full_width()) - 10
+            assert (_whole(win).text() == "New session") is (place >= win._dev_btn.full_width())
         for _ in range(win.tabs.count()):
             win.tabs.tabCloseRequested.emit(0)
         _wait(200)
