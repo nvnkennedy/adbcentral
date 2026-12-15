@@ -5563,7 +5563,7 @@ class _NewButton(QPushButton):
         super().__init__(self.LABEL, parent)
         self.setObjectName("newButton")
         self.setIcon(icons.icon("plus", "on-accent", width=2.6))
-        self.setIconSize(QSize(14, 14))
+        self.setIconSize(QSize(13, 13))
         self.setFocusPolicy(Qt.TabFocus)  # (a click leaves the keyboard where it is)
         self.setAccessibleName(self.LABEL)
 
@@ -5583,6 +5583,7 @@ class _TabInset(QWidget):
     """The tab row's left corner, above a session's strip: New session."""
 
     LEAST = 40  # "+" alone
+    USUAL = 124  # a strip with its names (with no session open there is none)
 
     def __init__(self, new, parent=None):
         super().__init__(parent)
@@ -5594,7 +5595,7 @@ class _TabInset(QWidget):
         row.addWidget(new)
 
     def full_width(self) -> int:
-        return self.new.full_width() + 10
+        return max(self.USUAL, self.new.full_width() + 10)
 
     def least_width(self) -> int:
         return 0 if self.new.isHidden() else self.LEAST

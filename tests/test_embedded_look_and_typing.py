@@ -216,3 +216,30 @@ def test_a_session_opened_from_the_tree_takes_the_typing(window):
     _wait(60)
     assert isinstance(QApplication.focusWidget(), AnsiConsole)
     assert tab.isAncestorOf(QApplication.focusWidget())
+
+
+def test_nothing_shows_as_a_window_of_its_own_while_a_session_opens(window, qapp):
+    """A part shown before it is in its page is a window for a moment, and the
+    keyboard goes with it."""
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtGui import QWindow
+
+    class Shown(QObject):
+        names = []
+
+        def eventFilter(self, obj, event):  # noqa: N802 (Qt's name)
+            if event.type() == QEvent.Show and isinstance(obj, QWindow) and obj.parent() is None:
+                self.names.append(obj.objectName())
+            return False
+
+    seen = Shown()
+    qapp.installEventFilter(seen)
+    try:
+        _open_some(window, 2)
+        tab = window.current_page()
+        for page in ("shell", "logcat", "files", "controls", "apps", "phone", "shell"):
+            tab.show_subtab(page)
+            _wait(60)
+    finally:
+        qapp.removeEventFilter(seen)
+    assert seen.names == []
