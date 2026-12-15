@@ -7,6 +7,10 @@ All notable changes are recorded here. Versions follow
 
 ### Added
 
+- **PowerShell and Command Prompt as administrator**: the Admin button of either
+  terminal opens it in a window of its own, in the same folder, with the same device and
+  ADB Central's adb. Windows asks first. A terminal inside ADB Central keeps the rights
+  ADB Central has.
 - A program that holds ADB Central can show its messages and the progress of copies itself:
   the events `toast` and `progress`, the part `toasts` to leave ADB Central's own cards out,
   and requests to press a card's button or cancel a copy (EMBEDDING.md, Toasts and progress).

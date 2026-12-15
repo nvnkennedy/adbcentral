@@ -1849,6 +1849,8 @@ class _LocalShellWidget(_TerminalWidgetBase):
             "Stop the running command (Ctrl+C); the shell keeps its folder and variables"
         )
 
+        self._add_admin_button(lbl)
+
         self._shell_cwd = os.path.expanduser("~")
 
         self.term = AnsiConsole(send_fn=self._send)
@@ -1914,6 +1916,53 @@ class _LocalShellWidget(_TerminalWidgetBase):
         self._stop_probe_timer.timeout.connect(self._probe_local_prompt)
         self._command_stopped.connect(self._on_command_stopped)
         self._ctrl_c_done.connect(self._on_ctrl_c_sent)
+
+    # ---- as administrator ----
+    def _add_admin_button(self, name) -> None:
+        from .admin_shell import is_admin
+
+        button = self.btn_admin = QPushButton("Admin", self)
+        button.setProperty("role", "ghost")
+        button.setIcon(icons.icon("shield", "amber"))
+        self._admin_jobs = []
+        button.clicked.connect(self.open_as_admin)
+        button.setToolTip(
+            f"Open {name} as administrator, in a window of its own: Windows asks first. "
+            "It starts in this folder, with this device and ADB Central's adb")
+        if is_admin():
+            button.setEnabled(False)
+            button.setToolTip("ADB Central runs as administrator, and so does this terminal")
+        button.setAccessibleName("Open as administrator")
+        button.hide()  # (ShellPanel puts it beside the switcher)
+
+    def open_as_admin(self) -> None:
+        """This shell as administrator, in a window of its own (admin_shell)."""
+        from . import admin_shell
+
+        name = "PowerShell" if self.shell_type == "powershell" else "Command Prompt"
+        folder, env = self._shell_cwd, dict(getattr(self.session, "env", None) or {})
+        if self.serial:
+            env["ANDROID_SERIAL"] = self.serial
+
+        def work():
+            try:
+                admin_shell.open_window(self.shell_type, folder, env)
+            except admin_shell.Declined:
+                return False
+            return True
+
+        def over(opened):
+            self.btn_admin.setEnabled(True)
+            self.log.emit(f"[OK] {name} opened as administrator, in a window of its own" if opened
+                          else f"[INFO] {name} was not opened as administrator: Windows' question "
+                               "was answered with No")
+
+        def failed(message):
+            self.btn_admin.setEnabled(True)
+            self.log.emit(f"[ERROR] {name} could not be opened as administrator: {message}")
+
+        self.btn_admin.setEnabled(False)  # (one question at a time)
+        run_job(self._admin_jobs, work, over, failed)
 
     def _get_prompt(self) -> str:
         if self._in_adb_shell:
@@ -3506,6 +3555,7 @@ class _LocalShellWidget(_TerminalWidgetBase):
         self.term.notice("Restarting shared ADB server…", theme.ECHO_WARN, new_stream=False)
 
     def close_panel(self):
+        close_jobs(self._admin_jobs)
         self._closing = True
         self._adb_interrupt_timer.stop()
         self._clear_local_stop()
@@ -5250,6 +5300,10 @@ class ShellPanel(QWidget):
                 button.clicked.connect(lambda _=False, i=index: self._switch_shell(i))
                 page._switcher_row.addWidget(button)
                 group.append(button)
+            admin = getattr(page, "btn_admin", None)
+            if admin is not None:  # (beside the switcher it keeps its word in a narrow row)
+                page._switcher_row.addWidget(admin)
+                admin.show()
             line = QFrame()
             line.setObjectName("barSeparator")
             line.setFrameShape(QFrame.VLine)
