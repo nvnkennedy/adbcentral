@@ -67,14 +67,59 @@ def test_every_box_has_an_edge_that_is_seen(qapp, name, kind):
     assert ticked["background"] != plain["background"]
 
 
-@pytest.mark.parametrize("tree", [True, False])
-def test_the_tabs_start_at_the_left_edge_of_the_session_area(window, tree):
-    _open_some(window, 2)
-    window._toggle_devices(tree)
+def _edges(win):
+    """Where the first tab and the open session's page start."""
+    bar, page = win.tabs.tabBar(), win.tabs.currentWidget()
+    return (bar.mapTo(win, bar.tabRect(0).topLeft()).x(),
+            page._content_stack.mapTo(win, QPoint(0, 0)).x())
+
+
+@pytest.mark.parametrize("embedded", [True, False])
+def test_the_tabs_start_where_the_page_does(qapp, tmp_path, monkeypatch, embedded):
+    """Right of the strip with Pages and Actions, whatever its width is."""
+    win = _make_window(tmp_path, monkeypatch, embedded=embedded)
+    try:
+        _open_some(win, 2)
+        win.resize(1600, 800)
+        for layout in ("standard", "compact", "standard"):
+            win.set_layout_mode(layout, persist=False)
+            for tree in (False, True):
+                win._toggle_devices(tree)
+                _wait(120)
+                first, page = _edges(win)
+                assert first == page, (layout, tree)
+        win.tabs.setCurrentIndex(0)
+        _wait(60)
+        assert _edges(win)[0] == _edges(win)[1]
+    finally:
+        win.close()
+        win.deleteLater()
+        _wait()
+
+
+def test_in_a_narrow_window_the_gap_gives_way_before_a_tab_does(window):
+    _open_some(window, 3)
+    window._toggle_devices(False)
+    least = window.minimumSizeHint().width()
+    for width in (1400, 1100, 900, 780, 700, 640):
+        window.resize(width, 700)
+        _wait(120)
+        page, bar = _edges(window)[1], window.tabs.tabBar()
+        first = bar.mapTo(window, QPoint(0, 0)).x()  # (where more tabs than fit scroll under)
+        left = window.tabs.mapTo(window, QPoint(0, 0)).x()
+        assert left <= first <= page
+        if first > left:  # (a gap is left: every tab shows whole, and so do the commands)
+            assert bar.width() >= bar.sizeHint().width()
+            assert window._ribbon.width() >= window._ribbon.minimumSizeHint().width()
+    assert window.minimumSizeHint().width() <= least
+
+
+def test_the_start_page_has_no_gap(window):
+    _open_some(window, 1)
     _wait(60)
-    bar, page = window.tabs.tabBar(), window.tabs.currentWidget()
-    left = bar.mapTo(window, bar.tabRect(0).topLeft()).x()
-    assert left == page.mapTo(window, QPoint(0, 0)).x()
+    window.tabs.tabCloseRequested.emit(0)
+    _wait(200)
+    assert window.tabs.count() == 0 and window._tab_inset.sizeHint().width() == 0
 
 
 def _click(rows, row=0):

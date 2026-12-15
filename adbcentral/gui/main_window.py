@@ -1908,7 +1908,10 @@ class MainWindow(QMainWindow):
         tb.setContextMenuPolicy(Qt.CustomContextMenu)
         tb.customContextMenuRequested.connect(self._tab_context_menu)
         tb.tabMoved.connect(lambda *_: self.side_by_side.keep_left())
+        self._tab_inset = _TabInset()
+        self.tabs.setCornerWidget(self._tab_inset, Qt.TopLeftCorner)
         self.tabs.setCornerWidget(self._ribbon, Qt.TopRightCorner)
+        self.tabs.pages_changed.connect(self._sync_tab_inset)
         self._ribbon.attach(self.tabs)
         QShortcut(QKeySequence(Qt.Key_F11), self, activated=lambda: self.toggle_work_area())
         # The start page shows in the page area while no device tab is open.
@@ -1929,8 +1932,33 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self._drawer)
         self._update_center()
 
+    def _sync_tab_inset(self) -> None:
+        """The tabs start where the open session's page does: right of its
+        strip (Pages, Actions).  A tab without a strip leaves them where they
+        are.  Every tab, New and Quick connect come first: in a narrow window
+        the gap gives way."""
+        tabs, inset = self.tabs, self._tab_inset
+        page = tabs.currentWidget()
+        strip = getattr(page, "_page_bar", None)
+        if page is None:
+            inset.wanted = 0
+        elif strip is not None and not strip.isHidden():
+            if strip is not inset.strip:
+                inset.strip = strip
+                strip.installEventFilter(self)
+            if strip.width():
+                inset.wanted = strip.mapTo(page, QPoint(strip.width(), 0)).x()
+        bar = tabs.tabBar()
+        room = tabs.width() - self._ribbon.minimumSizeHint().width() - 2 - (
+            bar.sizeHint().width() if bar.count() else 0)
+        inset.set_width(max(0, min(inset.wanted, room)))
+
     def eventFilter(self, watched, event):  # noqa: N802 (Qt's name)
         tabs = getattr(self, "tabs", None)
+        inset = getattr(self, "_tab_inset", None)
+        if inset is not None and event.type() in (QEvent.Resize, QEvent.Show) and (
+                watched is inset.strip or watched is tabs or watched is tabs.tabBar()):
+            self._sync_tab_inset()
         if tabs is not None:
             kind = event.type()
             if watched is tabs.tabBar() and kind in (QEvent.MouseButtonPress,
@@ -2008,6 +2036,7 @@ class MainWindow(QMainWindow):
         """Max view belongs to the device tab on screen: restore the docks for
         every other tab first, then let the current one re-apply its own."""
         self._sync_workspaces()
+        self._sync_tab_inset()
         self._update_status()
         drawer = getattr(self, "_drawer", None)
         if drawer is not None:
@@ -5529,6 +5558,25 @@ class _RowTabBar(QTabBar):
         return QSize(hint.width(), height)
 
 
+class _TabInset(QWidget):
+    """The tab row's left corner: the empty place above a session's strip."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.wanted, self.strip, self._width = 0, None, 0
+
+    def set_width(self, width: int) -> None:
+        if width != self._width:
+            self._width = width
+            self.updateGeometry()
+
+    def sizeHint(self):  # noqa: N802 (Qt's name)
+        return QSize(self._width, 1)
+
+    def minimumSizeHint(self):  # noqa: N802 (Qt's name)
+        return QSize(0, 1)  # (the window may be as narrow as without it)
+
+
 class _TabRowCommands(QWidget):
     """The tab row's right corner: New ▾, then the room the tabs leave, then
     Quick connect and the work area.  As wide as that room, so New sits right
@@ -5569,6 +5617,9 @@ class _TabRowCommands(QWidget):
             return 0
         bar = tabs.tabBar()
         used = bar.sizeHint().width() if bar.count() else 0
+        inset = tabs.cornerWidget(Qt.TopLeftCorner)
+        if inset is not None:
+            used += inset.sizeHint().width()
         return max(0, tabs.width() - used - 2)
 
     def sizeHint(self):  # noqa: N802 (Qt's name)
