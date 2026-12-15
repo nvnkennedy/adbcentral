@@ -39,6 +39,7 @@ def live(rec, fake, monkeypatch):  # noqa: F811
     panel.start()
     QApplication.processEvents()
     session = _Session()
+    session.scrcpy_version = "5.1"
     rec.launches[-1].done.emit(session)
     panel._mon.stop()
     panel._became_ready = True
@@ -63,7 +64,7 @@ def test_the_screen_goes_on_while_it_is_recorded_and_after(rec, live, fake, qapp
     assert _pump(qapp, lambda: panel._rec_began is not None)
     assert len(rec.launches) == 1 and panel._scrcpy is live.screen and live.screen.running
     args = _recorder_args(fake)
-    assert {"--no-window", "--no-control"} <= set(args)
+    assert {"--no-window", "--no-control", "--no-power-on"} <= set(args)
     assert args[args.index("--record") + 1] == rec.path
     # nothing that would change the device or fail for its sound
     assert not {"--turn-screen-off", "--stay-awake", "--require-audio"} & set(args)
@@ -113,16 +114,53 @@ def test_stopped_before_the_first_picture_leaves_the_screen_alone(rec, live, fak
     assert len(rec.launches) == 1 and panel._scrcpy is live.screen and live.screen.running
 
 
-def test_a_screen_that_ends_meanwhile_is_recorded_its_own_way_next_time(rec, live, fake, qapp):  # noqa: F811
+def test_a_file_that_never_begins_is_not_recorded_into_for_minutes(rec, live, fake, qapp, monkeypatch):  # noqa: F811
+    """scrcpy writes once the first picture and the first sound have come: a
+    second capture that gets no sound leaves an empty file."""
+    monkeypatch.setattr(mp._BesideRecordThread, "DATA_S", 0.5)
+    fake.play({"lines": [CONNECTED, "INFO: Recording started to mp4 file: drive.mp4"]})
+    panel = live.panel
+    panel._begin_record()
+    assert _pump(qapp, lambda: panel._rec_mode == "integrated")
+    assert panel._recording and not rec.events  # (never said to run)
+    assert any("no picture, or no sound, reached the file" in line for line in live.log)
+
+
+def _look(panel, session):
+    panel._start_t = 0  # (it has shown its picture for long)
+    session.running = False
+    panel._check_alive()
+
+
+def test_a_device_that_takes_the_picture_from_the_screen_gets_one_scrcpy(rec, live, fake, qapp):  # noqa: F811
     fake.play({"lines": [CONNECTED], "wav": True})
     panel = live.panel
     panel._begin_record()
     assert _pump(qapp, lambda: panel._rec_began is not None)
-    live.screen.running = False
-    panel._check_alive()
-    assert panel._beside_refused and panel._recording  # (the recording itself goes on)
+    _look(panel, live.screen)
+    assert _pump(qapp, lambda: panel._rec_mode == "integrated")
+    assert panel._recording and panel._beside_refused and not panel.recording_threads()
+    assert _pump(qapp, lambda: len(rec.launches) == 2)  # the screen is back, and records
+    assert rec.launches[-1].args[1].record == rec.path
+
+
+def test_a_screen_that_ends_later_does_not_cost_the_recording(rec, live, fake, qapp):  # noqa: F811
+    fake.play({"lines": [CONNECTED], "wav": True})
+    panel = live.panel
+    panel._begin_record()
+    assert _pump(qapp, lambda: panel._rec_began is not None)
+    panel._beside_since -= 60
+    _look(panel, live.screen)
+    assert panel._recording and panel._rec_mode == "beside" and len(rec.launches) == 1
     panel._stop_record()
     assert _pump(qapp, lambda: not panel._record_finalizing)
+    assert rec.events[-1][0] == "recording_stopped"
+
+
+@pytest.mark.parametrize("version, beside", [("3.3.2", True), ("5.1", True), ("3.3.1", False), (None, False)])
+def test_only_a_scrcpy_that_can_be_asked_to_end_without_a_window(live, version, beside):
+    live.screen.scrcpy_version = version
+    assert live.panel._can_record_beside() is beside
 
 
 def test_the_camera_and_a_screen_without_a_picture_yet_record_themselves(live):
