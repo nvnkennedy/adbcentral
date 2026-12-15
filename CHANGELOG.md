@@ -19,6 +19,10 @@ All notable changes are recorded here. Versions follow
 
 ### Fixed
 
+- **A folder copied to an SD card or USB stick of the device arrives whole**: on a card without
+  file owners (FAT, exFAT) the device's adb service makes one missing folder, may not set its
+  owner and gives up, so each try got one folder further and the log blamed missing rights.
+  The missing folders are made by the device's shell, and the copy goes on.
 - **One file that could not be copied cost the rest of its folder.** adb ends a folder at the first
   file the device refuses, or whose name Windows cannot store (`log_16:51:24.txt`), and leaves that
   file with 0 bytes; a push passed over long Windows paths without a word. ADB Central compares
