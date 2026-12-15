@@ -1015,7 +1015,7 @@ class _TerminalWidgetBase(QWidget):
             self._access_notice_at = now
             self.access_refused.emit(line)
 
-    def _build_toolbar(self, layout, *, restart_tip, restart_slot, info_text):
+    def _build_toolbar(self, layout, *, restart_tip, restart_slot, info_text, beside_shells=None):
         """Add the action row. Call :meth:`_attach_terminal` once ``term`` exists."""
         from .flowlayout import ToolbarFlowLayout
         from .qtutil import icon_only
@@ -1119,6 +1119,8 @@ class _TerminalWidgetBase(QWidget):
         self._switcher_row = QHBoxLayout()
         self._switcher_row.setSpacing(2)
         row.addLayout(self._switcher_row)
+        if beside_shells is not None:
+            row.addWidget(beside_shells)
         for widget in (stop, separator(), copy, copy_all, paste, save, clr, separator(),
                        latest, font_down, font_size, font_up, separator()):
             row.addWidget(widget)
@@ -1844,12 +1846,11 @@ class _LocalShellWidget(_TerminalWidgetBase):
             restart_tip="Close and reopen this local shell",
             restart_slot=self.reopen,
             info_text=f"{lbl} • ANDROID_SERIAL={serial or 'auto'}",
+            beside_shells=self._make_admin_button(lbl),
         )
         self.btn_stop.setToolTip(
             "Stop the running command (Ctrl+C); the shell keeps its folder and variables"
         )
-
-        self._add_admin_button(lbl)
 
         self._shell_cwd = os.path.expanduser("~")
 
@@ -1918,7 +1919,7 @@ class _LocalShellWidget(_TerminalWidgetBase):
         self._ctrl_c_done.connect(self._on_ctrl_c_sent)
 
     # ---- as administrator ----
-    def _add_admin_button(self, name) -> None:
+    def _make_admin_button(self, name) -> QPushButton:
         from .admin_shell import is_admin
 
         button = self.btn_admin = QPushButton("Admin", self)
@@ -1933,7 +1934,8 @@ class _LocalShellWidget(_TerminalWidgetBase):
             button.setEnabled(False)
             button.setToolTip("ADB Central runs as administrator, and so does this terminal")
         button.setAccessibleName("Open as administrator")
-        button.hide()  # (ShellPanel puts it beside the switcher)
+        button.setProperty("keepsLabel", True)  # (a shield alone says too little)
+        return button
 
     def open_as_admin(self) -> None:
         """This shell as administrator, in a window of its own (admin_shell)."""
@@ -5300,10 +5302,6 @@ class ShellPanel(QWidget):
                 button.clicked.connect(lambda _=False, i=index: self._switch_shell(i))
                 page._switcher_row.addWidget(button)
                 group.append(button)
-            admin = getattr(page, "btn_admin", None)
-            if admin is not None:  # (beside the switcher it keeps its word in a narrow row)
-                page._switcher_row.addWidget(admin)
-                admin.show()
             line = QFrame()
             line.setObjectName("barSeparator")
             line.setFrameShape(QFrame.VLine)
