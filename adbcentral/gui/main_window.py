@@ -1901,6 +1901,7 @@ class MainWindow(QMainWindow):
         self.tabs.tabBar().setDrawBase(False)
         self.tabs.tabCloseRequested.connect(self._close_tab)
         self.tabs.currentChanged.connect(self._on_main_tab_changed)
+        self.tabs.tabBarClicked.connect(lambda index: index >= 0 and self._keyboard_to_page())
         # right-click a tab for the standard close actions
         tb = self.tabs.tabBar()
         tb.installEventFilter(self)
@@ -2042,9 +2043,42 @@ class MainWindow(QMainWindow):
         self.log_panel = LogPanel()
         dock = QDockWidget("Log", self)
         dock.setWidget(self.log_panel)
+        dock.setTitleBarWidget(self._log_head(dock))
         self.addDockWidget(Qt.BottomDockWidgetArea, dock)
         dock.hide()
         self._log_dock = dock
+
+    @staticmethod
+    def _log_head(dock) -> QWidget:
+        """The log's title row, with buttons of its own: Qt draws a dock's in
+        fixed dark marks of about 10 px, not seen on the dark row."""
+        head = QWidget()
+        head.setObjectName("sessionHeader")
+        head.setAttribute(Qt.WA_StyledBackground, True)
+        row = QHBoxLayout(head)
+        row.setContentsMargins(10, 2, 8, 2)
+        row.setSpacing(4)
+        title = QLabel("Log")
+        title.setObjectName("sessionTitle")
+        row.addWidget(title)
+        row.addStretch(1)
+        for name, tip, slot in (
+                ("external", "Show the log in a window of its own, or back in here",
+                 lambda: dock.setFloating(not dock.isFloating())),
+                ("x", "Close the log", dock.close)):
+            button = QToolButton()
+            button.setObjectName("iconButton")
+            button.setProperty("flush", True)
+            button.setIcon(icons.icon(name, "text"))
+            button.setIconSize(QSize(16, 16))
+            button.setFixedSize(26, 24)
+            button.setToolTip(tip)
+            button.setAccessibleName(tip)
+            button.setFocusPolicy(Qt.NoFocus)
+            button.clicked.connect(lambda _checked=False, go=slot: go())
+            row.addWidget(button)
+        dock.close_button = button
+        return head
 
     def toasts_muted(self) -> bool:
         """Silent is ticked in the log while the log is on screen: no toasts
@@ -2680,6 +2714,7 @@ class MainWindow(QMainWindow):
         serial = item.data(Qt.UserRole)
         if serial:
             self.open_live_device(serial)
+            self._keyboard_to_page()
 
     def _live_session(self, serial):
         """``(target, tab name)`` for the connected device *serial*: a network
@@ -2900,6 +2935,7 @@ class MainWindow(QMainWindow):
                 if not it.isHidden() and it.data(Qt.UserRole):
                     rows.setCurrentItem(it)
                     self.open_selected()
+                    self._keyboard_to_page()
                     return
         host = self.quick.text().strip()
         if host:
@@ -2935,6 +2971,21 @@ class MainWindow(QMainWindow):
             return
         self._session_opened = (name, at)
         self.open_saved(name)
+        self._keyboard_to_page()
+
+    def _keyboard_to_page(self) -> None:
+        """After a session was opened from the tree or its tab was clicked:
+        typing goes to its page, not to the row that was clicked.  (On the
+        next turn: the click itself is over by then.)"""
+        QTimer.singleShot(0, self, self._give_page_keyboard)
+
+    def _give_page_keyboard(self) -> None:
+        page = self.current_page()
+        if page is None or QApplication.activeModalWidget() is not None:
+            return
+        has = self.focusWidget()
+        if has is None or has is page or not page.isAncestorOf(has):
+            getattr(page, "focus_page", page.setFocus)()
 
     def _pinned_clicked(self, item) -> None:
         """One click opens a pinned session; the click that would make it a
@@ -3197,6 +3248,7 @@ class MainWindow(QMainWindow):
             self._add_device_tab(dict(entry["session"]), entry["name"], terminal_only=True)
         else:
             self._open_session(dict(entry["session"]), entry["name"])
+        self._keyboard_to_page()
 
     def _selected_name(self):
         it = self.pinned_list.currentItem() or self.session_list.currentItem()

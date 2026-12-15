@@ -6205,7 +6205,8 @@ class DeviceTab(QWidget):
         page = self.inner.currentWidget()
         if self._split_keys:
             page = getattr(self, "_subtabs", {}).get(self._split_keys[0])
-        if page is None:
+        if page is None or self.handler is None:
+            # (still connecting: the terminal takes the keyboard once it opens)
             self.setFocus(Qt.OtherFocusReason)
         elif page is getattr(self, "shell", None):
             page.focus_terminal()
