@@ -29,7 +29,6 @@ from ..config import ScrcpyOptions
 from ..exceptions import ADBNotFoundError
 from ..results import OperationResult
 from ..scrcpy import AUDIO_FAILURES, scrcpy_failure
-from ..tools import parse_version
 from . import busy
 from . import scrcpy_watch
 from . import screen_limit
@@ -1985,77 +1984,6 @@ class _RecordThread(QThread):
                 self.fail.emit(f"{type(exc).__name__}: {exc}")
 
 
-class _BesideRecordThread(QThread):
-    """Record with a second scrcpy that has no window, beside the one that
-    shows the screen, which is left alone.  The device encodes its picture
-    twice meanwhile; one that does not (*refused*) is recorded the other way."""
-
-    done = Signal(list)  # the file, finished
-    fail = Signal(str)
-    refused = Signal(str)  # it never recorded: why
-    runs = Signal(str)  # the first picture is in the file; what is wrong with the sound, or ""
-
-    START_S = 20.0  # for scrcpy to reach the device and begin
-    DATA_S = 8.0  # from there to the first data in the file
-    SAVE_S = 60.0  # for the end of the file, once asked to stop
-    _POLL_S = 0.15
-
-    def __init__(self, handler, opts, log_path, stop_event):
-        super().__init__()
-        self.handler, self.opts, self.log_path, self.stop_event = handler, opts, log_path, stop_event
-        self._said_at = None
-        self._before = _file_stamp(opts.record)  # (a file the user chose to write over)
-
-    def run(self):
-        session = None
-        try:
-            if self.stop_event.is_set():
-                self.done.emit([])
-                return
-            made = self.handler.mirror(self.opts, log_path=self.log_path, safe=True)
-            if isinstance(made, OperationResult) and not made.success:
-                self.refused.emit(str(made.error))
-                return
-            session = made.value if isinstance(made, OperationResult) else made
-            began, told = time.monotonic(), False
-            while session.running and not self.stop_event.wait(self._POLL_S):
-                if not told and self._records(session, time.monotonic() - began):
-                    told = True
-                    about = scrcpy_failure(session.read_log() or "")
-                    self.runs.emit(str(about.get("error") or "the device refused it")
-                                   if str(about.get("kind") or "").startswith("audio") else "")
-                elif not told and time.monotonic() - began > (
-                        self.START_S if self._said_at is None else self._said_at + self.DATA_S):
-                    session.stop(timeout=0)
-            if self.stop_event.is_set():
-                session.stop(timeout=self.SAVE_S)  # (asked to: it writes the end of the MP4)
-            elif not _mp4_is_finalised(self.opts.record):
-                session.stop(timeout=self.SAVE_S)
-                about = scrcpy_failure(session.read_log() or "").get("error") or ""
-                if not about or "Recording started" in about or "Device:" in about:
-                    about = "no picture, or no sound, reached the file"
-                self.refused.emit(about)
-                return
-            self.done.emit([self.opts.record])
-        except Exception as exc:
-            if session is not None:
-                session.stop(timeout=self.SAVE_S)
-            self.fail.emit(f"{type(exc).__name__}: {exc}")
-
-
-    def _records(self, session, seconds) -> bool:
-        """Whether the file really grows.  scrcpy says "Recording started" before
-        the device has sent anything, and it writes only once the first picture
-        and the first sound are there: a sound that never comes would leave an
-        empty file, however long it records."""
-        if "Recording started" not in (session.read_log() or ""):
-            self._said_at = None
-            return False
-        if self._said_at is None:
-            self._said_at = seconds
-        stamp = _file_stamp(self.opts.record)
-        return bool(stamp and stamp[0] > 0 and stamp != self._before)
-
 class MirrorPanel(QWidget):
     # The Screen settings popover's width (see _build_options_menu).
     _OPTIONS_WIDTH = 380
@@ -2175,10 +2103,7 @@ class MirrorPanel(QWidget):
         self._rec_why = ""  # what ended it: "stopped", "closed", "device-gone"
         self._rec_thread = None
         self._rec_stop = None
-        # "beside" (a scrcpy of its own) | "integrated" (the screen's scrcpy) | "device" (screenrecord)
-        self._rec_mode = None
-        self._beside_refused = self._beside_lost = False
-        self._beside_since = 0.0
+        self._rec_mode = None  # "integrated" (the screen's scrcpy) | "device" (screenrecord)
         self._rec_integrated_starting = False
         self._rec_wait = None
         self._shot = None
@@ -4062,7 +3987,7 @@ class MirrorPanel(QWidget):
             ScrcpyOptions(), allow_audio=self._start_allows_audio(spec)).audio_args()
         if wanted == running.audio_args():
             return
-        if self._rec_mode == "integrated" and (self._recording or self._record_finalizing):
+        if self._recording or self._record_finalizing:
             self.log.emit("[INFO] audio: the recording keeps its sound; the change applies "
                           "when the recording stops")
             return
@@ -5063,12 +4988,10 @@ class MirrorPanel(QWidget):
         self._begin_record(display_id=disp_id)
 
     # ----- screen recording -----
-    # While a screen shows, a second scrcpy without a window records (video and
-    # sound in one MP4, as scrcpy records): the one that shows the screen is
-    # left alone, at the start and at the end.  A device that does not encode
-    # its picture twice, the camera, and Record with no screen yet: the screen
-    # (re)starts with scrcpy's own --record.  Stop recording closes that
-    # scrcpy, so it finishes the MP4, and starts the screen again without it.  With the ADB screencap renderer no
+    # Record restarts the screen with scrcpy's own --record (video and sound
+    # in one MP4, as scrcpy records): one scrcpy, one encoder on the device.
+    # Stop recording closes that scrcpy, so it finishes the MP4, and starts
+    # the screen again without --record.  With the ADB screencap renderer no
     # scrcpy runs: the device records itself (screenrecord) and the file is
     # pulled.
     def _set_record_status(self, text, *, show=False) -> None:
@@ -5205,93 +5128,7 @@ class MirrorPanel(QWidget):
             # late for Windows' foreground-input policy.
             self._restore_mirror_focus(direct=True)
             return
-        if self._can_record_beside():
-            self._record_beside(path, disp_id)
-            return
         self._start_integrated_record(path, disp_id)
-
-    def _can_record_beside(self) -> bool:
-        """Whether a second scrcpy can record: one shows a picture, its
-        source can be opened twice, and this device has not refused it."""
-        return bool(self._scrcpy is not None and self._scrcpy.running and self._became_ready
-                    and not (self._launch_spec or {}).get("camera")
-                    and self._queued_start is None and not self._beside_refused
-                    # (an older one can't be asked to end without a window: no end of the MP4)
-                    and parse_version(getattr(self._scrcpy, "scrcpy_version", None) or "0") >= (3, 3, 2))
-
-    _BESIDE_CLASH_S = 10.0
-
-    def _record_beside(self, path, display_id) -> None:
-        import tempfile
-        import threading
-
-        self._rec_mode = "beside"
-        opts = ScrcpyOptions(record=path, display_id=_picked_display(display_id),
-                             no_window=True, no_control=True,
-                             extra_args=["--no-power-on"])  # (a dark screen stays dark)
-        self._apply_audio_options(opts, allow_audio=self._start_allows_audio({}))
-        opts.require_audio = False  # (a recording without sound is better than none: see runs)
-        log_path = os.path.join(
-            tempfile.gettempdir(),
-            f"adbcentral-scrcpy-{os.getpid()}-{id(self):x}-{time.monotonic_ns()}.log")
-        self._rec_stop = threading.Event()
-        self._rec_thread = thread = _BesideRecordThread(self.handler, opts, log_path, self._rec_stop)
-        park_thread(thread)  # a closing tab must not cut the MP4 short
-        thread.runs.connect(self._on_beside_runs)
-        thread.refused.connect(self._on_beside_refused)
-        thread.done.connect(self._on_beside_done)
-        thread.fail.connect(self._record_failed)
-        self._beside_since, self._beside_lost = time.monotonic(), False
-        thread.start()
-        disp_str = f" Display {display_id}" if display_id is not None else ""
-        self.log.emit(f"[INFO] recording{disp_str}: a second scrcpy without a window records "
-                      f"(--no-window --record) → {path}")
-        self._set_record_status(f"Starting the recording{disp_str}…", show=True)
-        self._refresh_buttons()
-        self._restore_mirror_focus(direct=True)  # (the click on Record took it)
-
-    def _on_beside_runs(self, no_sound) -> None:
-        self._record_runs()
-        if self._recording:
-            self._set_record_status(f"● Recording → {self._rec_path}")
-            self._sync_record_bar()
-        if no_sound:
-            self.log.emit("[WARNING] the recording has no sound: the device gives it to the "
-                          f"screen only ({no_sound})")
-
-    def _on_beside_done(self, files) -> None:
-        if self._beside_lost and self._recording and not self._closing:
-            self._on_beside_refused("the device took the picture from the screen for it")
-        else:
-            self._record_finished(files)
-
-    def _screen_lost_to_recorder(self) -> bool:
-        """The screen ended just after a recorder began beside it: a device
-        that encodes one picture at a time gave it to the recorder.  That one
-        is ended, and the screen starts again and records itself."""
-        if (self._rec_mode != "beside" or not self._recording or self._rec_stop is None
-                or time.monotonic() - self._beside_since > self._BESIDE_CLASH_S):
-            return False
-        self._beside_lost = True
-        self._rec_stop.set()
-        self.status.setText("The screen starts again and records itself…")
-        return True
-
-    def _on_beside_refused(self, why) -> None:
-        if not self._recording or self._rec_mode != "beside":
-            self._record_finished([])  # (stopped meanwhile)
-            return
-        park_thread(self._rec_thread)
-        self._rec_thread = self._rec_stop = self._rec_began = None
-        self._sync_record_bar()
-        if self._closing or not (self._beside_lost or (
-                self._scrcpy is not None and self._scrcpy.running)):
-            self._record_failed(f"scrcpy recording could not start: {why}")
-            return
-        self._beside_refused = True  # (not asked again while this tab is open)
-        self.log.emit("[WARNING] the device did not record beside its screen, so the screen "
-                      f"starts again and records itself: {why}")
-        self._start_integrated_record(self._rec_path, self._rec_display_id)
 
     def _records_on_device(self) -> bool:
         """True when Record leaves scrcpy out: the ADB screencap renderer shows
@@ -5311,11 +5148,10 @@ class MirrorPanel(QWidget):
             spec = dict(self._queued_start)
         elif self._install_spec is not None:  # (scrcpy is being installed for it)
             spec = dict(self._install_spec)
-        elif self._screen_wanted() or self._beside_lost:
+        elif self._screen_wanted():
             spec = dict(self._launch_spec or {})
         else:
             spec = {}
-        self._beside_lost = False
         spec.pop("_retry", None)
         # (no --record-format: the file's .mp4 says it, as scrcpy reads it)
         spec.update({"display_id": display_id, "record": path, "record_format": None})
@@ -6354,8 +6190,6 @@ class MirrorPanel(QWidget):
             else:
                 detail = err or "scrcpy ended before the recording became ready"
                 self._record_failed(detail)
-            return
-        if self._screen_lost_to_recorder():
             return
 
         if ready:

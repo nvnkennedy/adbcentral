@@ -14,12 +14,6 @@ All notable changes are recorded here. Versions follow
 
 ### Changed
 
-- **A recording leaves the running screen alone.** A second scrcpy without a window records
-  beside it, with video and sound, so the picture stays at the start and at the end. The device
-  encodes its picture twice meanwhile. One that can't is recorded as before: the screen starts
-  again and records itself, and the log says why. Sound that the device gives to one program at
-  a time is missing in the file; the log says so when scrcpy does. The camera, and a recording
-  started before a screen shows, work as before.
 - Tested with scrcpy 5.1 and adb 37.0.4. `list_displays(method="scrcpy")` reads the new form of
   scrcpy's display list and gives the names in it; the terminal offers scrcpy's current options.
 
