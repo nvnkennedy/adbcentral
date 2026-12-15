@@ -1984,6 +1984,62 @@ class _RecordThread(QThread):
                 self.fail.emit(f"{type(exc).__name__}: {exc}")
 
 
+class _BesideRecordThread(QThread):
+    """Record with a second scrcpy that has no window, beside the one that
+    shows the screen, which is left alone.  The device encodes its picture
+    twice meanwhile; one that does not (*refused*) is recorded the other way."""
+
+    done = Signal(list)  # the file, finished
+    fail = Signal(str)
+    refused = Signal(str)  # it never recorded: why
+    runs = Signal(str)  # the first picture is in the file; what is wrong with the sound, or ""
+
+    START_S = 20.0  # for the first picture
+    SAVE_S = 60.0  # for the end of the file, once asked to stop
+    _POLL_S = 0.15
+
+    def __init__(self, handler, opts, log_path, stop_event):
+        super().__init__()
+        self.handler, self.opts, self.log_path, self.stop_event = handler, opts, log_path, stop_event
+
+    def run(self):
+        session = None
+        try:
+            if self.stop_event.is_set():
+                self.done.emit([])
+                return
+            made = self.handler.mirror(self.opts, log_path=self.log_path, safe=True)
+            if isinstance(made, OperationResult) and not made.success:
+                self.refused.emit(str(made.error))
+                return
+            session = made.value if isinstance(made, OperationResult) else made
+            until, log = time.monotonic() + self.START_S, ""
+            while "Recording started" not in log:
+                running = session.running
+                log = session.read_log() or ""
+                if self.stop_event.is_set() or "Recording started" in log:
+                    break
+                if not running or time.monotonic() > until:
+                    if running:
+                        session.stop(timeout=0)
+                    self.refused.emit(scrcpy_failure(log).get("error")
+                                      or f"it recorded nothing within {self.START_S:g} s")
+                    return
+                self.stop_event.wait(self._POLL_S)
+            if "Recording started" in log:
+                about = scrcpy_failure(log)
+                self.runs.emit(str(about.get("error") or "the device refused it")
+                               if str(about.get("kind") or "").startswith("audio") else "")
+            while session.running and not self.stop_event.wait(self._POLL_S):
+                pass
+            session.stop(timeout=self.SAVE_S)  # (asked to: it writes the end of the MP4)
+            self.done.emit([self.opts.record])
+        except Exception as exc:
+            if session is not None:
+                session.stop(timeout=self.SAVE_S)
+            self.fail.emit(f"{type(exc).__name__}: {exc}")
+
+
 class MirrorPanel(QWidget):
     # The Screen settings popover's width (see _build_options_menu).
     _OPTIONS_WIDTH = 380
@@ -2103,7 +2159,9 @@ class MirrorPanel(QWidget):
         self._rec_why = ""  # what ended it: "stopped", "closed", "device-gone"
         self._rec_thread = None
         self._rec_stop = None
-        self._rec_mode = None  # "integrated" (the screen's scrcpy) | "device" (screenrecord)
+        # "beside" (a scrcpy of its own) | "integrated" (the screen's scrcpy) | "device" (screenrecord)
+        self._rec_mode = None
+        self._beside_refused = False
         self._rec_integrated_starting = False
         self._rec_wait = None
         self._shot = None
@@ -3987,7 +4045,7 @@ class MirrorPanel(QWidget):
             ScrcpyOptions(), allow_audio=self._start_allows_audio(spec)).audio_args()
         if wanted == running.audio_args():
             return
-        if self._recording or self._record_finalizing:
+        if self._rec_mode == "integrated" and (self._recording or self._record_finalizing):
             self.log.emit("[INFO] audio: the recording keeps its sound; the change applies "
                           "when the recording stops")
             return
@@ -4988,10 +5046,12 @@ class MirrorPanel(QWidget):
         self._begin_record(display_id=disp_id)
 
     # ----- screen recording -----
-    # Record restarts the screen with scrcpy's own --record (video and sound
-    # in one MP4, as scrcpy records): one scrcpy, one encoder on the device.
-    # Stop recording closes that scrcpy, so it finishes the MP4, and starts
-    # the screen again without --record.  With the ADB screencap renderer no
+    # While a screen shows, a second scrcpy without a window records (video and
+    # sound in one MP4, as scrcpy records): the one that shows the screen is
+    # left alone, at the start and at the end.  A device that does not encode
+    # its picture twice, the camera, and Record with no screen yet: the screen
+    # (re)starts with scrcpy's own --record.  Stop recording closes that
+    # scrcpy, so it finishes the MP4, and starts the screen again without it.  With the ADB screencap renderer no
     # scrcpy runs: the device records itself (screenrecord) and the file is
     # pulled.
     def _set_record_status(self, text, *, show=False) -> None:
@@ -5128,7 +5188,67 @@ class MirrorPanel(QWidget):
             # late for Windows' foreground-input policy.
             self._restore_mirror_focus(direct=True)
             return
+        if self._can_record_beside():
+            self._record_beside(path, disp_id)
+            return
         self._start_integrated_record(path, disp_id)
+
+    def _can_record_beside(self) -> bool:
+        """Whether a second scrcpy can record: one shows a picture, its
+        source can be opened twice, and this device has not refused it."""
+        return bool(self._scrcpy is not None and self._scrcpy.running and self._became_ready
+                    and not (self._launch_spec or {}).get("camera")
+                    and self._queued_start is None and not self._beside_refused)
+
+    def _record_beside(self, path, display_id) -> None:
+        import tempfile
+        import threading
+
+        self._rec_mode = "beside"
+        opts = ScrcpyOptions(record=path, display_id=_picked_display(display_id),
+                             no_window=True, no_control=True)
+        self._apply_audio_options(opts, allow_audio=self._start_allows_audio({}))
+        opts.require_audio = False  # (a recording without sound is better than none: see runs)
+        log_path = os.path.join(
+            tempfile.gettempdir(),
+            f"adbcentral-scrcpy-{os.getpid()}-{id(self):x}-{time.monotonic_ns()}.log")
+        self._rec_stop = threading.Event()
+        self._rec_thread = thread = _BesideRecordThread(self.handler, opts, log_path, self._rec_stop)
+        park_thread(thread)  # a closing tab must not cut the MP4 short
+        thread.runs.connect(self._on_beside_runs)
+        thread.refused.connect(self._on_beside_refused)
+        thread.done.connect(self._record_finished)
+        thread.fail.connect(self._record_failed)
+        thread.start()
+        disp_str = f" Display {display_id}" if display_id is not None else ""
+        self.log.emit(f"[INFO] recording{disp_str}: a second scrcpy without a window records "
+                      f"(--no-window --record) → {path}")
+        self._set_record_status(f"Starting the recording{disp_str}…", show=True)
+        self._refresh_buttons()
+        self._restore_mirror_focus(direct=True)  # (the click on Record took it)
+
+    def _on_beside_runs(self, no_sound) -> None:
+        self._record_runs()
+        if self._recording:
+            self._set_record_status(f"● Recording → {self._rec_path}")
+            self._sync_record_bar()
+        if no_sound:
+            self.log.emit("[WARNING] the recording has no sound: the device gives it to the "
+                          f"screen only ({no_sound})")
+
+    def _on_beside_refused(self, why) -> None:
+        if not self._recording or self._rec_mode != "beside":
+            self._record_finished([])  # (stopped meanwhile)
+            return
+        park_thread(self._rec_thread)
+        self._rec_thread = self._rec_stop = None
+        if self._closing or self._scrcpy is None or not self._scrcpy.running:
+            self._record_failed(f"scrcpy recording could not start: {why}")
+            return
+        self._beside_refused = True  # (not asked again while this tab is open)
+        self.log.emit("[WARNING] the device did not record beside its screen, so the screen "
+                      f"starts again and records itself: {why}")
+        self._start_integrated_record(self._rec_path, self._rec_display_id)
 
     def _records_on_device(self) -> bool:
         """True when Record leaves scrcpy out: the ADB screencap renderer shows
@@ -6179,6 +6299,11 @@ class MirrorPanel(QWidget):
         early_death = ran_s < self._STARTUP_GRACE
         ready = self._became_ready and not (self._embed_on and early_death)
         was_integrated_recording = self._rec_mode == "integrated" and self._recording
+        if self._rec_mode == "beside" and self._recording and not self._beside_refused:
+            # (a device that encodes one picture at a time may take the screen's)
+            self._beside_refused = True
+            self.log.emit("[WARNING] the screen ended while it was recorded beside it: the next "
+                          "recording is the screen's own, which starts again for it")
         ended, self._scrcpy = self._scrcpy, None
         self._release_viewer()
         self._refresh_buttons()

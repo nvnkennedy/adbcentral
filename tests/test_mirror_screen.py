@@ -316,7 +316,8 @@ def _without_title(args):
 
 
 def test_record_restarts_the_running_screen_with_scrcpys_own_record(rec, app):
-    """One scrcpy, one encoder on the device: a second, windowless recorder
+    """Before there is a picture (or where the device refuses a recorder beside
+    it, see test_record_beside): one scrcpy, one encoder.  A windowless recorder
     beside the live screen took a second encoder, which a head unit may not
     have.  Record starts the same screen again, with --record."""
     panel, live = _live_panel(rec, app)
