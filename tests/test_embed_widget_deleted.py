@@ -14,6 +14,7 @@ from adbcentral import embed_qt  # noqa: E402
 # a host that makes and deletes widgets whose threads never stop talking
 _HOST = r"""
 import sys, threading, time
+sys.setswitchinterval(1e-5)  # (the threads take turns far more often: without it the fault is hardly ever met)
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QWidget
 import shiboken6
