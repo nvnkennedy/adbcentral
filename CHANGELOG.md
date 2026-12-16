@@ -72,6 +72,8 @@ All notable changes are recorded here. Versions follow
   that can't be changed is as clear as the others.
 - scrcpy or adb from winget was taken for the newest when GitHub or Google could not be read.
   The log says that a newer one may exist, and ADB Central asks again an hour later.
+- A host that deletes `ADBCentralWidget` while ADB Central starts or tells it something is
+  safe: the widget's threads say nothing to one that is being deleted, and end with it.
 
 ## 1.4.0
 

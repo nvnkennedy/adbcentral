@@ -65,7 +65,19 @@ class _Life:
 
     def __init__(self):
         self.over = threading.Event()  # closed, or deleted
+        self.gone = threading.Event()  # deleted
         self.taken = threading.Event()  # the widget has the started ADB Central
+
+
+class _Messenger(QtCore.QObject):
+    """Carries what the widget's threads have to say to the widget's own
+    thread.  They never use a signal of the widget: Qt says that a widget goes
+    only once it is half taken apart, and a signal of it at that moment ended
+    the whole host program, with no error to catch.  This one has no parent
+    and lives as long as anybody who uses it; Qt ends its connection with the
+    widget safely, whatever thread is just sending."""
+
+    said = Signal(object)
 
 
 def _wait_at_most(done: threading.Event, seconds: float) -> None:
@@ -75,6 +87,29 @@ def _wait_at_most(done: threading.Event, seconds: float) -> None:
         _answering_windows(lambda: done.wait(seconds))
     else:
         done.wait(seconds)
+
+
+def _follow_events(client: Embedded, tell, close_wait: float) -> None:
+    """The thread that hands ADB Central's events to the widget, until either goes."""
+    # Its minimum as it is now, then every change (min_size events)
+    # from the event that was the newest before it was read.  An older
+    # ADB Central has no minimum to tell: then nothing is learnt.
+    try:
+        after = client.info()["events"]
+        minimum = client.ui()
+    except Exception:  # (only a size hint: never a reason to stop)
+        after, minimum = None, None
+    if minimum is not None and not tell("minimum", minimum):
+        return
+    for found in client.events() if after is None else client.events(after):
+        if not tell("event", found):
+            return  # the widget has gone (and ADB Central with it)
+    # "closing" comes first of all: a recording may still be saved
+    ended = getattr(client, "_ended", None)
+    deadline = time.monotonic() + close_wait
+    while ended is not None and ended() is False and time.monotonic() < deadline:
+        time.sleep(0.1)
+    tell("finished", None)
 
 
 class ADBCentralWidget(QtWidgets.QWidget):
@@ -138,9 +173,10 @@ class ADBCentralWidget(QtWidgets.QWidget):
         self._closed = False
         self._life = life = _Life()
         # (no method of the widget: it is gone when this is called)
-        self.destroyed.connect(lambda *_a: life.over.set())
+        self.destroyed.connect(lambda *_a: (life.gone.set(), life.over.set()))
         # results of the worker threads, handed to this widget's thread
-        self._result.connect(self._on_result)
+        self._messenger = _Messenger()
+        self._messenger.said.connect(self._on_result)
         # The program quits: ADB Central closes now, as File > Exit does, rather
         # than when it notices its window gone.  (Only hidden, as a page of a
         # tab widget is, it stays: the window is still there.)
@@ -148,15 +184,13 @@ class ADBCentralWidget(QtWidgets.QWidget):
         if app is not None:
             app.aboutToQuit.connect(self._on_quit)
 
-    _result = Signal(object)
-
     def start(self) -> None:
         """Start ADB Central inside this widget (once)."""
         if self._starting or self.client is not None or self._closed:
             return
         self._starting = True
         parent = int(self.winId())
-        life = self._life
+        life, tell = self._life, self._teller()
         options = {"exe": self._exe, "hide": self._hide, "timeout": self._timeout,
                    "layout": self._layout, "theme": self._theme, "hosting": self._hosting}
 
@@ -164,11 +198,11 @@ class ADBCentralWidget(QtWidgets.QWidget):
             try:
                 client = launch(parent, **options)
             except ADBCentralError as exc:
-                self._tell("failed", str(exc))
+                tell("failed", str(exc))
                 return
             # Handed over, or closed here: the widget may have gone meanwhile,
             # and so may the event loop that would bring it this.
-            if self._tell("started", client):
+            if tell("started", client):
                 while not life.taken.wait(0.1):
                     if life.over.is_set():
                         break
@@ -177,14 +211,21 @@ class ADBCentralWidget(QtWidgets.QWidget):
 
         threading.Thread(target=work, name="adbcentral-embed-start", daemon=True).start()
 
-    def _tell(self, kind: str, value) -> bool:
-        """Hand a worker's result to the widget's thread; False when the
-        widget has gone."""
-        try:
-            self._result.emit((kind, value))
+    def _teller(self):
+        """``tell(kind, value)`` for a worker: hands it to the widget's thread;
+        False when the widget has gone.  It knows nothing of the widget."""
+        gone, messenger = self._life.gone, self._messenger
+
+        def tell(kind: str, value) -> bool:
+            if gone.is_set():
+                return False
+            try:
+                messenger.said.emit((kind, value))
+            except RuntimeError:  # (the program ends, and its Qt has gone)
+                return False
             return True
-        except RuntimeError:
-            return False
+
+        return tell
 
     def _on_result(self, item) -> None:
         kind, value = item
@@ -194,7 +235,7 @@ class ADBCentralWidget(QtWidgets.QWidget):
                 return  # (the starting thread closes it)
             self._life.taken.set()
             self.client = value
-            threading.Thread(target=self._follow_events, args=(value,),
+            threading.Thread(target=_follow_events, args=(value, self._teller(), self.CLOSE_WAIT_S),
                              name="adbcentral-embed-events", daemon=True).start()
             self.started.emit()
         elif kind == "failed":
@@ -211,29 +252,6 @@ class ADBCentralWidget(QtWidgets.QWidget):
         elif kind == "finished":
             self.client = None
             self.finished.emit()
-
-    def _follow_events(self, client: Embedded) -> None:
-        try:
-            # Its minimum as it is now, then every change (min_size events)
-            # from the event that was the newest before it was read.  An older
-            # ADB Central has no minimum to tell: then nothing is learnt.
-            try:
-                after = client.info()["events"]
-                minimum = client.ui()
-            except Exception:  # (only a size hint: never a reason to stop)
-                after, minimum = None, None
-            if minimum is not None:
-                self._result.emit(("minimum", minimum))
-            for found in client.events() if after is None else client.events(after):
-                self._result.emit(("event", found))
-            # "closing" comes first of all: a recording may still be saved
-            ended = getattr(client, "_ended", None)
-            deadline = time.monotonic() + self.CLOSE_WAIT_S
-            while ended is not None and ended() is False and time.monotonic() < deadline:
-                time.sleep(0.1)
-            self._result.emit(("finished", None))
-        except RuntimeError:
-            pass  # the widget has gone (and ADB Central with it)
 
     # ---- ADB Central's minimum size ----
     def _take_minimum(self, report) -> None:
