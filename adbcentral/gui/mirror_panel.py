@@ -487,6 +487,48 @@ def _key_is_down(*codes) -> bool:
     return any(_win_api()[1].GetAsyncKeyState(code) & 0x8000 for code in codes)
 
 
+# Ctrl, Alt, Shift and Windows, left and right: (the key as the hardware has
+# it, the key a message names, its scan code, whether it is an "extended" one).
+_MODIFIERS = ((0xA2, 0x11, 0x1D, 0), (0xA3, 0x11, 0x1D, 1), (0xA4, 0x12, 0x38, 0), (0xA5, 0x12, 0x38, 1),
+              (0xA0, 0x10, 0x2A, 0), (0xA1, 0x10, 0x36, 0), (0x5B, 0x5B, 0x5B, 1), (0x5C, 0x5C, 0x5C, 1))
+
+
+def _held_modifiers() -> frozenset:
+    """The modifier keys held down now (see :func:`_key_is_down`)."""
+    if not _IS_WIN or QGuiApplication.platformName() != "windows":
+        return frozenset()
+    return frozenset(key for key, *_rest in _MODIFIERS if _key_is_down(key))
+
+
+def _let_go_of_keys(hwnd) -> None:
+    """Tell the scrcpy window *hwnd* that every modifier not held any more is
+    up.  A window forgets its keys when it loses the keyboard; scrcpy's does
+    not notice that inside another program's, and a key let go elsewhere
+    (Alt+Tab) stayed down for it.  With Alt "held", each letter is one of
+    scrcpy's shortcuts: z pauses the picture for good, o turns the device's
+    screen off; with Ctrl "held", typing and clicks do something else.  One
+    that is up already ignores it.  Posted: nothing waits for scrcpy."""
+    if not _IS_WIN or not hwnd:
+        return
+    try:
+        _ctypes, u = _win_api()
+        if not u.IsWindow(int(hwnd)):
+            return
+        held = _held_modifiers()
+        for key, named, scan, extended in _MODIFIERS:
+            if key not in held:
+                # WM_KEYUP: was down, goes up
+                u.PostMessageW(int(hwnd), 0x0101, named, _key_up(scan, extended))
+    except Exception:
+        pass
+
+
+def _key_up(scan: int, extended: int) -> int:
+    """A WM_KEYUP's lParam, as the signed number LPARAM is."""
+    value = 1 | scan << 16 | extended << 24 | 3 << 30
+    return value - (1 << 32)
+
+
 def _a_button_is_down() -> bool:
     if _IS_WIN and QGuiApplication.platformName() == "windows":
         return _key_is_down(1, 2, 4)  # VK_LBUTTON, VK_RBUTTON, VK_MBUTTON
@@ -2776,6 +2818,8 @@ class MirrorPanel(QWidget):
         """
         was, self._native_keyboard = self._native_keyboard, False
         self._native_kb_timer.stop()
+        if was:
+            _let_go_of_keys(self._child_hwnd)
         if not was or not self._child_hwnd:
             return
         if not _answering(self._child_hwnd):
@@ -3766,6 +3810,7 @@ class MirrorPanel(QWidget):
             if not self._view_through:
                 self._view_timer.stop()  # (it starts with the picture: _sync_video_host)
             return
+        self._let_go_of_keys_left_behind(int(host.winId()))
         if self._view_drag is not None:
             if _a_button_is_down():
                 return  # (until the drag ends)
@@ -3775,6 +3820,13 @@ class MirrorPanel(QWidget):
         if self._view_timer.interval() != pace:
             self._view_timer.setInterval(pace)
         self._set_view_through(over and _ctrl_is_down() and _in_front(int(host.winId())))
+
+    def _let_go_of_keys_left_behind(self, host) -> None:
+        """Whenever a modifier was let go, or the window went behind another
+        or came back: scrcpy may not have been told (see _let_go_of_keys)."""
+        before, self._keys_seen = self.__dict__.get("_keys_seen"), (_in_front(host), _held_modifiers())
+        if before is not None and (before[0] != self._keys_seen[0] or before[1] - self._keys_seen[1]):
+            _let_go_of_keys(self._child_hwnd)
 
     def _set_view_through(self, on: bool) -> None:
         on, child = bool(on), self._child_hwnd
