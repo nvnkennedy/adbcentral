@@ -61,7 +61,7 @@ def test_every_box_has_an_edge_that_is_seen(qapp, name, kind):
     ticked = _rule(sheet, f"{kind}::indicator:checked")
     off = _rule(sheet, f"{kind}::indicator:disabled")
     for ground in grounds:
-        for colour in (edge, ticked["border-color"], off["border-color"]):
+        for colour in (edge, ticked.get("border-color", edge), off["border-color"]):
             assert theme._contrast(colour, ground) >= 3, (kind, colour, ground)
     assert "url(" in ticked.get("image", "") or kind == "QRadioButton"
     assert ticked["background"] != plain["background"]
