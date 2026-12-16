@@ -1257,11 +1257,19 @@ class MainWindow(QMainWindow):
         m_view = mb.addMenu("&View")
         self._theme_toggle_action = m_view.addAction(ico("🌗"), "Toggle dark / light theme",
                                                      self.toggle_theme)
-        m_view.addAction(ico("📋"), "Toggle log panel", self.toggle_log)
+        # What can be shown or hidden has a box, ticked while it shows (and no
+        # icon: that would take the box's place).
+        self._log_action = m_view.addAction("Log", self.toggle_log)
+        self._log_action.setCheckable(True)
+        self._work_action = menu_key(
+            m_view.addAction("Work area", lambda: self.toggle_work_area()), "F11")
+        self._work_action.setCheckable(True)
+        self._work_action.setToolTip("Only the device tabs and their pages")
         tree = menu_key(m_view.addAction("Sessions", lambda: self._toggle_devices()), "Ctrl+B")
         tree.setCheckable(True)
         self._sessions_action = tree
         m_view.aboutToShow.connect(self._sync_sessions_action)
+        m_view.aboutToShow.connect(self._sync_view_boxes)
         m_view.addSeparator()
         self._layout_menu = m_view.addMenu(icons.icon("sliders", "blue"), "Layout")
         self._layout_menu.setToolTipsVisible(True)
@@ -5313,6 +5321,11 @@ class MainWindow(QMainWindow):
         if self.side_by_side.host_area != area:
             self.side_by_side.host_area = QSize(area)
             self.side_by_side.look_again()
+
+    def _sync_view_boxes(self) -> None:
+        log = getattr(self, "_log_dock", None)
+        self._log_action.setChecked(log is not None and not log.isHidden())
+        self._work_action.setChecked(getattr(self, "_work_area_saved", None) is not None)
 
     def _sync_sessions_action(self) -> None:
         self._sessions_action.setChecked(self._sessions_open())

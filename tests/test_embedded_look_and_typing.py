@@ -268,3 +268,30 @@ def test_new_session_is_never_styled_from_its_own_resize(window, monkeypatch):
     new = window._dev_btn
     needs = new.fontMetrics().horizontalAdvance(new.LABEL) + new.iconSize().width() + 18
     assert abs(new.full_width() - needs) <= 2  # (the font measured is the one it has)
+
+
+def test_what_can_be_shown_or_hidden_has_a_box_that_is_right(window):
+    view = next(a.menu() for a in window.menuBar().actions() if "View" in a.text())
+    log, work, tree = window._log_action, window._work_action, window._sessions_action
+    for action in (log, work, tree):
+        assert action in view.actions() and action.isCheckable() and action.icon().isNull()
+    window._toggle_devices(True)
+    view.aboutToShow.emit()
+    assert (log.isChecked(), work.isChecked(), tree.isChecked()) == (False, False, True)
+    log.trigger()
+    view.aboutToShow.emit()
+    assert log.isChecked() and not window._log_dock.isHidden()
+    work.trigger()
+    view.aboutToShow.emit()
+    assert work.isChecked() and not log.isChecked()
+    work.trigger()
+    view.aboutToShow.emit()
+    assert log.isChecked() and not work.isChecked()
+
+
+@pytest.mark.parametrize("name", theme.theme_names())
+def test_a_menus_boxes_are_large_and_strong(qapp, name):
+    box, colours = _rule(theme.stylesheet(name), "QMenu::indicator"), theme.palette(name)
+    assert int(box["width"][:-2]) + 2 * int(box["border"].split("px")[0]) >= 20
+    for ground in ("raised", "sel"):  # (also on the row under the pointer)
+        assert theme._contrast(box["border"].split()[-1], colours[ground]) >= 4.5

@@ -26,6 +26,22 @@ All notable changes are recorded here. Versions follow
 
 ### Fixed
 
+- **The embedded picture could stand still for good, without a word.** After Alt+Tab, scrcpy's
+  window went on taking Alt for held, as it does not notice inside another window that it lost
+  the keyboard; a plain z then was its key for "pause". Keys let go elsewhere are up for it too.
+  The same fault sent letters with Ctrl after a zoom.
+- **A picture that stands still is noticed**, whatever the reason: the same picture for a while,
+  and a device whose own screen changes meanwhile. The log says since when and what is known, and
+  the screen starts again by itself, twice at most in ten minutes, never during a recording.
+- **Reconnect goes on for as long as the tab is open**, in short tries, and is back when the
+  device answers; it gave up after three minutes, and each try took 20 seconds. Shift+R asks at
+  once in every state, with the terminal, the screen or the session tree in front; a closed
+  terminal took it for a letter.
+- **Play, pause, next and previous reach a web page too**, and are an error when nothing took
+  them. Android says OK to a media key that nobody hears.
+- **YouTube opens in its app, else in its web app, and in the browser only without either.** The
+  same holds for Maps, Spotify and the Play Store.
+- `| findstr word` works in the device's terminal, with /i /v /n /x /r and /c:"text".
 - **A folder copied to an SD card or USB stick of the device arrives whole**: on a card without
   file owners (FAT, exFAT) the device's adb service makes one missing folder, may not set its
   owner and gives up, so each try got one folder further and the log blamed missing rights.
@@ -67,9 +83,9 @@ All notable changes are recorded here. Versions follow
   another window. What the window really does is looked at, and it gets the keyboard back.
 - **A session opened from the session tree takes the typing**: its terminal has the keyboard
   without a click, also when the session is open already or its tab is clicked.
-- The log has a title row with a Close button that can be seen; Qt drew it dark on dark. Menu
-  entries that can be ticked show their box also while they are not ticked, and the edge of a box
-  that can't be changed is as clear as the others.
+- The log has a title row with a Close button that can be seen; Qt drew it dark on dark. The
+  menus' boxes are large and clear in both themes, also while they are not ticked, and View
+  shows one for the log, the work area and the sessions.
 - scrcpy or adb from winget was taken for the newest when GitHub or Google could not be read.
   The log says that a newer one may exist, and ADB Central asks again an hour later.
 - A host that deletes `ADBCentralWidget` while ADB Central starts or tells it something is

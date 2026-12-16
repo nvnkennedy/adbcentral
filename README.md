@@ -221,7 +221,7 @@ abort a run.
   is coloured by state: a green **Connected**, a red **Error** or amber
   **Warning** banner, and chips for the ADB server (click: its menu), the devices
   (click: the session tree) and the version (click: check for updates). The log panel
-  (**View → Toggle log panel**) filters
+  (**View → Log**) filters
   Normal, Verbose, Warnings + Errors or Errors only.
 - **Settings** — Appearance (terminal font, Android shell on a device terminal),
   Tools (adb / scrcpy paths), scrcpy (screen renderer, keep awake, screen off,

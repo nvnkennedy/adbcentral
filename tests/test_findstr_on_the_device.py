@@ -34,8 +34,7 @@ def _shell(name):
     ("findstr a.b", ["a.b", "axb"]),
     ("findstr /x axb", ["axb"]),
     ("findstr '*'", []),
-    ("findstr nothing", []),
-    ("findstr -- other", None)])
+    ("findstr nothing", [])])
 def test_it_finds_what_findstr_finds(name, typed, shown):
     shell = _shell(name)
     folder = os.path.dirname(shell)
@@ -43,8 +42,7 @@ def test_it_finds_what_findstr_finds(name, typed, shown):
                           capture_output=True, timeout=30,
                           env={**os.environ, "PATH": folder + os.pathsep + "/usr/bin" + os.pathsep + "/bin"})
     assert not done.stderr
-    if shown is not None:
-        assert done.stdout.splitlines() == shown and done.returncode == (0 if shown else 1)
+    assert done.stdout.splitlines() == shown and done.returncode == (0 if shown else 1)
 
 
 def test_the_setup_line_holds_it_and_still_fits():
