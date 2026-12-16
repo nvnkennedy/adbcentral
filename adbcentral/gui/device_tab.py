@@ -3980,6 +3980,21 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         "*) if ls --color=always -d / >/dev/null 2>&1; then "
         + _android_ls_function("--color=always") + "; fi;; esac; fi"
     )
+    # ``| findstr word`` as in a Windows shell, where the pipe runs on this PC:
+    # here it runs on the device, which has grep.  /i /v /n /x /r, /c:"text"
+    # (as it is), several words: any of them.  A shell function, so what was
+    # typed stays what it is, and another shell (su) does not have it.
+    _FINDSTR = (
+        "command -v findstr >/dev/null 2>&1 || findstr() { "
+        "local o= p= c= r= w= l=\"$(printf '\\nx')\"; l=\"${l%x}\"; "
+        "while [ $# -gt 0 ]; do case \"$1\" in /[iI]) o=\"$o -i\";; /[vV]) o=\"$o -v\";; "
+        "/[nN]) o=\"$o -n\";; /[xX]) o=\"$o -x\";; /[rR]) r=1;; "
+        "/[cC]:*) p=\"$p${p:+$l}${1#/?:}\"; c=1;; /[a-zA-Z]) ;; *) break;; esac; shift; done; "
+        "if [ -z \"$p\" ]; then [ $# -gt 0 ] || "
+        "{ echo 'findstr [/i] [/v] [/n] [/x] [/c:\"text\"] words [files]' >&2; return 2; }; "
+        "set -f; for w in $1; do p=\"$p${p:+$l}$w\"; done; set +f; shift; fi; "
+        "[ -n \"$c\" ] && [ -z \"$r\" ] && o=\"$o -F\"; grep $o -e \"$p\" \"$@\"; }"
+    )
     # how long the view's size must stay put before the device terminal
     # hears it while a program has the screen
     RESIZE_DELAY_MS = 250
@@ -4355,8 +4370,8 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._write(line)
 
     def _setup_line(self, cwd, size, *, plain=False) -> bytes:
-        """The hidden line.  *plain*: without the ``ls`` function, for a shell
-        that could not run the whole line: one that cannot read that function
+        """The hidden line.  *plain*: without its functions, for a shell
+        that could not run the whole line: one that cannot read a function
         drops the line, and the mark in it (bash does when its ``ls`` is an
         alias)."""
         steps = []
@@ -4368,6 +4383,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
                   for editor in ("emacs", "vi")]
         if not plain:  # ls in colour
             steps.append(self._LS_COLOURS + " 2>/dev/null")
+            steps.append(self._FINDSTR)
         if cwd and cwd != "/":
             steps.append("cd " + shlex.quote(cwd) + " 2>/dev/null")
         word = "again" if plain else "ready"
