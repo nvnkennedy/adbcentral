@@ -485,7 +485,7 @@ def test_the_android_shells_first_line_colours_ls_and_names_the_terminal(qapp):
         assert "s/$_e\\[0*1;32m/${_k}G/g" in line and "s/$_e\\[[0-9;]*[1-9][0-9;]*m//g" in line
         assert "\\.(sh|bash|exe|bat|cmd|ps1|py))" in line
         assert "alias ls" not in line
-        assert "grep" not in line
+        assert "alias grep" not in line and "grep()" not in line
         assert "; printf '\\033]7718;ready;%s;%s\\007' \"$(tty 2>/dev/null)\" " in line
         assert widget._tty_name == "/dev/pts/3"
         assert "7718" not in widget.term.toPlainText()

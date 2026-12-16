@@ -589,6 +589,7 @@ def test_a_cells_pages_and_its_more_menu(window):
         assert wanted in texts
     assert texts.count("Device health…") == 1
     # a dropped connection: Reconnect shows in the row as in the strip
+    a.btn_reconnect.hide()  # (the made-up device's shell is gone already)
     assert not row.btn_reconnect.isVisible()
     a.btn_reconnect.show()
     assert row.btn_reconnect.isVisible()
