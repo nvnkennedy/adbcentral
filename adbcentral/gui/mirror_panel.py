@@ -31,6 +31,7 @@ from ..results import OperationResult
 from ..scrcpy import AUDIO_FAILURES, scrcpy_failure
 from . import busy
 from . import scrcpy_watch
+from . import picture_watch
 from . import screen_limit
 from . import screen_registry
 from . import settings as settings_mod
@@ -39,7 +40,7 @@ from .device_commands import DeviceCommandDispatcher, command_error, input_displ
 from .fileutil import download_dir, saved_dialog
 from .flowlayout import ToolbarFlowLayout
 from .icons import icon as _icon
-from .qtutil import FunctionThread, elided, park_thread, thread_running
+from .qtutil import FunctionThread, close_jobs, elided, park_thread, run_job, thread_running
 from .record_bar import RecordBar
 from .session_drawer import COVER_CHANGED
 from .session_grid import frame_cell_of
@@ -2107,6 +2108,11 @@ class MirrorPanel(QWidget):
         self._view_through = False  # scrcpy's window lets the mouse through
         self._view_drag = None  # (where the drag began, the pan then)
         self._view_wheel_rest = 0  # wheel units short of a step (touchpads)
+        self._still_timer = QTimer(self)
+        self._still_timer.setInterval(self._STILL_LOOK_MS)
+        self._still_timer.timeout.connect(self._look_for_standstill)
+        self._still, self._still_jobs, self._still_restarts = None, [], []
+        self._still_paused = self._still_given_up = False
         self._view_timer = QTimer(self)
         self._view_timer.setInterval(self._VIEW_MS)
         self._view_timer.timeout.connect(self._check_view_mode)
@@ -3828,6 +3834,71 @@ class MirrorPanel(QWidget):
         if before is not None and (before[0] != self._keys_seen[0] or before[1] - self._keys_seen[1]):
             _let_go_of_keys(self._child_hwnd)
 
+    # ----- a picture that stands still (see picture_watch) -----
+    _STILL_LOOK_MS = 5000
+    _STILL_RESTARTS = 2  # in _STILL_WITHIN_S: after that it is only said
+    _STILL_WITHIN_S = 600.0
+
+    def _look_for_standstill(self) -> None:
+        """Every few seconds while the embedded picture shows: one look, on a
+        thread of its own (the window's picture, and now and then the device)."""
+        session, child = self._scrcpy, self._child_hwnd
+        if (session is None or not child or self._closing or self._still_jobs
+                or self._video_host is None or not self._video_host.isVisible()
+                or self._zoom > 1.0 or self._view_through
+                or self._recording or self._record_finalizing
+                or not hasattr(self.handler, "_run")):
+            return
+        if self._still is None or self._still[0] is not session:
+            display = (self._launch_spec or {}).get("display_id")
+            handler = self.handler
+            self._still = (session, picture_watch.Watch(
+                lambda: picture_watch.picture_of(child),
+                lambda: picture_watch.screen_of(handler, display)))
+        watch = self._still[1]
+
+        def look():
+            said = [line.strip() for line in (session.read_log() or "").splitlines() if line.strip()]
+            paused = next((not line.endswith("unpaused") for line in reversed(said)
+                           if "Display screen " in line), False)
+            return paused, (not paused and watch.look()), said[-1] if said else ""
+
+        run_job(self._still_jobs, look,
+                lambda found: self._after_standstill_look(session, watch, *found))
+
+    def _after_standstill_look(self, session, watch, paused, still, said) -> None:
+        if session is not self._scrcpy or self._closing:
+            return
+        if paused != self._still_paused:
+            self._still_paused = paused
+            if paused:
+                self.log.emit("[WARNING] the picture is paused: Alt+Z is scrcpy's key for it, "
+                              "Alt+Shift+Z goes on")
+        if not still:
+            return
+        since = time.strftime("%H:%M:%S", time.localtime(watch.since))
+        facts = (f"the picture has stood still since {since} although the device's screen changed "
+                 f"{watch.changes} times. scrcpy {getattr(session, 'scrcpy_version', None) or ''} runs "
+                 f"and its window {'answers' if _answering(self._child_hwnd) else 'does not answer'}; "
+                 f"it said last: {said[:160]!r}")
+        kept = keep_scrcpy_log(session, "still")
+        if kept:
+            facts += f" (its log: {kept})"
+        now = time.monotonic()
+        self._still_restarts = [t for t in self._still_restarts if now - t < self._STILL_WITHIN_S]
+        if len(self._still_restarts) >= self._STILL_RESTARTS or self._launch_spec is None:
+            watch.changes = 0
+            if not self._still_given_up:
+                self._still_given_up = True
+                self.log.emit(f"[WARNING] {facts}. It was started again {self._STILL_RESTARTS} times "
+                              "already, so it is left as it is: press Stop screen and Start")
+            return
+        self._still_restarts.append(now)
+        self.log.emit(f"[WARNING] {facts}. The screen starts again by itself")
+        spec = dict(self._launch_spec)
+        spec.pop("_retry", None)
+        self.start(**spec)
+
     def _set_view_through(self, on: bool) -> None:
         on, child = bool(on), self._child_hwnd
         # The window itself counts, not what was asked of it: one that stays
@@ -3863,6 +3934,8 @@ class MirrorPanel(QWidget):
         """scrcpy's window takes the mouse again (the screen stops, or leaves
         for a window of its own)."""
         self._view_timer.stop()
+        self._still_timer.stop()
+        self._still = None
         self._drag_timer.stop()
         self._view_drag = None
         self._set_view_through(False)
@@ -6605,6 +6678,8 @@ class MirrorPanel(QWidget):
             self._watch_child()
             self._host_sync_timer.start()  # (not while another page shows)
             self._view_timer.start()
+            self._still_paused = False
+            self._still_timer.start()
             self.status.setText("")
             self.status.hide()
             self._refresh_buttons()
@@ -6946,6 +7021,7 @@ class MirrorPanel(QWidget):
         self._max_hidden = []
         self._esc_restore.setEnabled(False)
         self._finalize_rec_async()
+        close_jobs(self._still_jobs)
         # keep still-running worker threads alive past this widget's destruction
         park_thread(self._shot)
 
