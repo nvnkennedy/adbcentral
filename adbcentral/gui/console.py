@@ -965,10 +965,19 @@ class AnsiConsole(QPlainTextEdit):
     # context menu and the toolbar behave identically in Android Shell as well
     # as local PowerShell/CMD.  The window's shortcuts would take keys the
     # console handles too (see _claims_key).
+    # (a device's shell that has closed; a PC's own starts with the first
+    # command, so a letter there is always the line's)
+    reconnects_with_shift_r = False
+
     def event(self, event):
-        if event.type() == QEvent.ShortcutOverride and self._claims_key(event):
-            event.accept()
-            return True
+        if event.type() == QEvent.ShortcutOverride:
+            if (self.reconnects_with_shift_r and not self._alive and event.key() == Qt.Key_R
+                    and event.modifiers() == Qt.ShiftModifier):
+                event.ignore()  # the device tab's: a text field would take it as a letter
+                return True
+            if self._claims_key(event):
+                event.accept()
+                return True
         return super().event(event)
 
     # Ctrl with these keys does something in line mode: the clipboard, select

@@ -1567,6 +1567,9 @@ class _EmbedContainer(QWidget):
         self._send_key = send_key
         self._on_key_release = on_key_release
         self._on_paste = on_paste
+        # () -> whether a screen shows that takes every key; without one the
+        # window's shortcuts work here too (Shift+R: reconnect)
+        self.takes_keys = None
         self.setFocusPolicy(Qt.StrongFocus)
 
     def focusNextPrevChild(self, next_child):
@@ -1599,7 +1602,7 @@ class _EmbedContainer(QWidget):
             super().keyReleaseEvent(event)
 
     def event(self, event):
-        if _swallow_shortcut_override(event):
+        if (self.takes_keys is None or self.takes_keys()) and _swallow_shortcut_override(event):
             return True
         return super().event(event)
 
@@ -2461,6 +2464,7 @@ class MirrorPanel(QWidget):
             on_key_release=self._release_key,
             on_paste=lambda text: self.log.emit(device_paste_message(text)),
         )
+        self.container.takes_keys = lambda: bool(self._child_hwnd or self._screencap)
         self.container.setMinimumHeight(self._PICTURE_MIN_H)
         self.container.installEventFilter(self)  # click margins -> focus mirror
         # Idle state shown over the video area: a device-shaped frame with the
