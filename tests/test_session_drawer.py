@@ -200,16 +200,30 @@ def test_without_room_the_tree_lies_over_the_page_and_the_choice_comes_back(make
     assert not _beside(win) and settings_mod.get("sessions_shown") is False
 
 
+def _settled_minimum(win):
+    """The smallest width once the window is laid out: it is larger for a moment
+    after a tab opens (how long depends on the machine)."""
+    seen = []
+
+    def same_for_a_while():
+        seen.append(embedding.minimum_report(win)["min_width"])
+        return len(seen) > 50 and len(set(seen[-50:])) == 1
+
+    assert _until(same_for_a_while)
+    return seen[-1]
+
+
 def test_the_tree_never_counts_in_the_windows_minimum(make):
     win = make(embedded=True)
     _open(win, "Pixel", "R5CT30ABCDE")
-    _wait(100)
     assert win._sessions_open()
-    beside = embedding.minimum_report(win)["min_width"]
+    beside = _settled_minimum(win)
     assert beside <= 617  # (an area a host gives it)
     win._sidebar_handle.click()
-    _wait(100)
-    assert embedding.minimum_report(win)["min_width"] == beside
+    assert not win._sessions_open()
+    assert _settled_minimum(win) == beside
+    win._sidebar_handle.click()
+    assert win._sessions_open() and _settled_minimum(win) == beside
 
 
 def test_typing_in_quick_connect_shows_the_tree_for_as_long(make):
