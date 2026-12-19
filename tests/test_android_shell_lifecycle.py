@@ -211,3 +211,35 @@ def test_a_reboot_pauses_the_terminal_shell_and_brings_it_back(qapp, device_tab)
     _settle(qapp, widget, " ────\nPD2318:/ $ ")
     assert "──── reconnected " in widget.term.toPlainText()
     assert widget.term._cwd == "/"
+
+
+@pytest.mark.parametrize("where", ["terminal", "reconnect button"])
+def test_after_the_device_is_back_the_keys_reach_the_new_shell(qapp, device_tab, where):
+    """(bench 17.12.: "after a reconnect sometimes the typing does not work", no log.)
+    The keyboard is in the terminal once the device is back, also after a click on
+    Reconnect (that button goes away), and what is typed reaches the new shell."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    tab, device = device_tab
+    widget = _terminal(qapp, tab, device)
+    tab.activateWindow()
+    widget.term.setFocus()
+    _pump(qapp, lambda: False, timeout=0.1)
+    tab._reboot_in_progress = True
+    tab.shell.pause_for_device_reboot()  # the device went
+    tab._enable_actions(False)
+    if where == "reconnect button":
+        tab.btn_reconnect.show()
+        tab.btn_reconnect.setFocus()
+        _pump(qapp, lambda: False, timeout=0.1)
+        tab.btn_reconnect.hide()  # (as reconnect_device does)
+    tab._on_reconnected(True)  # it is back
+    assert _pump(qapp, lambda: len(device.shells) == 2)
+    _settle(qapp, widget, "PD2318:/ $ ")
+    assert QApplication.focusWidget() is widget.term, QApplication.focusWidget()
+    QTest.keyClicks(QApplication.focusWidget(), "ls")
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key_Return)
+    assert _pump(qapp, lambda: b"ls\n" in b"".join(device.shells[1].sent), timeout=6.0)
+    assert _pump(qapp, lambda: "acct" in widget.term.toPlainText(), timeout=6.0)

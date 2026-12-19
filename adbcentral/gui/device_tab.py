@@ -1193,12 +1193,25 @@ class _TerminalWidgetBase(QWidget):
         layout.addWidget(toolbar)
         self._btn_clear = clr
 
+    def _typed_nowhere(self) -> None:
+        """Keys were typed while this terminal's shell cannot take them (see
+        AnsiConsole.typed_nowhere): one line in the log, with the way back."""
+        if getattr(self, "_adb_restart_paused", False):
+            why = "the shell waits for the device and reconnects by itself"
+        else:
+            why = "the shell is closed; Shift+R reconnects"
+        self.log.emit(f"[WARNING] {self._terminal_name()}: what is typed goes nowhere — {why}")
+
+    def _terminal_name(self) -> str:
+        return "Android terminal"
+
     def _attach_terminal(self, layout):
         """Wire the toolbar to ``self.term`` and add the terminal below it."""
         layout.setSpacing(0)  # (the rows above it end in a line of their own)
         self._sync_font_size()
         # A zoom in any terminal resizes every terminal; keep this label true.
         self.term.font_size_changed.connect(lambda _size: self._sync_font_size())
+        self.term.typed_nowhere.connect(self._typed_nowhere)
         self._btn_clear.clicked.connect(self.term.clear)
         self.btn_latest.toggled.connect(self.term.set_follow_latest)
         layout.addWidget(self.term, 1)
@@ -1888,6 +1901,9 @@ class _LocalShellWidget(_TerminalWidgetBase):
     LOCAL_CTRL_C_WAIT_S = 10.0
     # Hint shown (once a session) for a filter that holds its output back
     _HINT_COLOR = theme.ANSI_FG[90]
+
+    def _terminal_name(self) -> str:
+        return "PowerShell" if getattr(self, "shell_type", "") == "powershell" else "Command Prompt"
 
     def __init__(self, shell_type: str = "powershell", serial: str = None, handler=None, parent=None):
         # The same handler backs the device tab, so completion requests use the
@@ -4977,6 +4993,21 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         if focus:
             self.focus_terminal()
 
+    def _trace_keyboard(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        if self._closing:
+            return
+        focus = QApplication.focusWidget()
+        if focus is None:
+            where = "nowhere in ADB Central"
+        elif focus is self.term:
+            where = "in this terminal"
+        else:
+            where = f"in {type(focus).__name__} {focus.objectName() or ''}".rstrip()
+        active = "active" if self.window().isActiveWindow() else "not active"
+        self.trace.emit(f"Android terminal reconnected: the keyboard is {where}; the window is {active}")
+
     def _lost(self, state: str = "") -> None:
         """The connection went: one grey rule with the time, then each new
         *state* once, in grey under it (picture R5-D: never a line twice)."""
@@ -5002,6 +5033,9 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._lost_at, self._lost_states = None, []
         if getattr(self, "_lost_waiting", False):
             return  # (its first open: its prompt says it)
+        # Where the keyboard is once the reconnect is over (a typing that went
+        # nowhere after a reconnect left no trace): the log panel only.
+        QTimer.singleShot(400, self, self._trace_keyboard)
         self.term.notice(f"──── reconnected {time.strftime('%H:%M:%S')} · was away "
                          f"{away // 60}:{away % 60:02d} ────", theme.ECHO_BACK)
 

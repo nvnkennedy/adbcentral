@@ -637,3 +637,33 @@ def test_typing_right_after_opening_shows_none_of_the_first_line(qapp):
         assert text.count("acct") == 1
     finally:
         _close(widget)
+
+
+@pytest.mark.parametrize("how", ["reconnect", "dropped", "paused"])
+def test_typing_reaches_the_new_shell_when_a_full_screen_program_was_left_open(qapp, how):
+    """top or vi had the screen when the connection went: the new shell gets the keys
+    and its output shows (a screen left standing took them, and nothing showed)."""
+    widget, handler = _widget(qapp)
+    try:
+        term = widget.term
+        _ready(qapp, widget)
+        old = handler.sessions[0]
+        old._job = "top"  # (what is typed now is its input)
+        old.emit("\x1b[?1049h\x1b[H\x1b[2J top - 14:49:02 up 3 days\n  PID USER\n")
+        assert _pump(qapp, lambda: term._screen is not None), "the program's screen did not show"
+        if how == "dropped":
+            old.close()
+            assert _pump(qapp, lambda: "shell closed" in term.toPlainText() or term._screen is None)
+        elif how == "paused":
+            widget.pause_for_adb_restart()
+            _pump(qapp, lambda: False, timeout=0.2)
+        widget.reconnect()
+        assert _pump(qapp, lambda: len(handler.sessions) == 2)
+        _enter(term, "ls")
+        assert _pump(qapp, lambda: b"ls\n" in b"".join(handler.sessions[1].sent), timeout=6.0), (
+            handler.sessions[1].sent)
+        assert _pump(qapp, lambda: "acct" in term.toPlainText(), timeout=6.0), term.toPlainText()[-400:]
+        assert term._screen is None
+        assert b"ls\n" not in b"".join(old.sent[1:]), old.sent  # (nothing into the old one)
+    finally:
+        _close(widget)

@@ -308,11 +308,15 @@ class AnsiConsole(QPlainTextEdit):
     screen_changed = Signal(bool)
     # (columns, rows): the screen was resized with the view.
     screen_resized = Signal(int, int)
+    # A key was typed while no shell takes it (closed, or not open yet): once
+    # until the shell is there again, for the owner to say so in the log.
+    typed_nowhere = Signal()
 
     def __init__(self, send_fn=None, parent=None):
         super().__init__(parent)
         follow_text_size(self)
         self._send = send_fn                   # send_fn(bytes) -> to shell stdin
+        self._nowhere_said = False             # typed_nowhere was emitted for this closed time
         # editable=False would hide the caret; instead we keep it editable for a
         # blinking cursor but intercept ALL keys (keyPressEvent never calls super)
         # and block drops, so the user can never actually free-edit the buffer.
@@ -1257,6 +1261,7 @@ class AnsiConsole(QPlainTextEdit):
             self._cancel_paste()
         if alive:
             self._alive = True
+            self._nowhere_said = False
             self._erase_input()
             if self._emulate_prompt:
                 # at most one prompt: the owner may have shown it already
@@ -1626,6 +1631,15 @@ class AnsiConsole(QPlainTextEdit):
             self._enqueue(_Marker("end"))
         else:
             self._leave_screen()
+
+    def _typed_nowhere(self, event) -> None:
+        """A key that writes something reached a terminal whose shell cannot
+        take it: say so once (typed_nowhere) until the shell is there again.
+        Nothing was said, and typing after a lost connection seemed dead."""
+        if self._nowhere_said or not (event.text() or "").strip():
+            return
+        self._nowhere_said = True
+        self.typed_nowhere.emit()
 
     def _screen_takes_keys(self) -> bool:
         """Whether a program's screen shows and its terminal takes keys."""
@@ -3633,6 +3647,7 @@ class AnsiConsole(QPlainTextEdit):
         if self._scroll_key(key, ctrl):
             return
         if not self._send:
+            self._typed_nowhere(event)
             return
 
         # Standard clipboard bindings must take priority over terminal control
@@ -3659,6 +3674,7 @@ class AnsiConsole(QPlainTextEdit):
             self.reset_font()
             return
         if not self._alive:
+            self._typed_nowhere(event)
             return
         if ctrl and key == Qt.Key_C:
             if self._copy_selection():

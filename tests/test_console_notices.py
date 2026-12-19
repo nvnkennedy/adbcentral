@@ -644,3 +644,76 @@ def test_a_closed_shell_is_a_red_rule_naming_shift_r_and_back_says_how_long(qapp
     finally:
         widget.close_panel()
         widget.deleteLater()
+
+
+# ---- what is typed into a terminal that cannot take it is said, once (bench 17.12.:
+# "after a reconnect the typing does not work", and no log said anything)
+def _key(term, text):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+
+    term.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_A, Qt.NoModifier, text))
+
+
+def test_typing_into_a_closed_shell_is_said_once_in_the_log(qapp, monkeypatch):
+    widget = _android(qapp, monkeypatch)
+    said = []
+    widget.log.connect(said.append)
+    try:
+        term = widget.term
+        widget._show_banner_and_prompt()
+        widget._on_reader_closed()
+        for ch in "abc":
+            _key(term, ch)
+        lines = [line for line in said if "goes nowhere" in line]
+        assert lines == ["[WARNING] Android terminal: what is typed goes nowhere — the shell is closed; "
+                         "Shift+R reconnects"], said
+        widget.reconnect(focus=False)
+        widget._on_reader_closed()
+        _key(term, "d")  # (a new closed time: said again)
+        assert len([line for line in said if "goes nowhere" in line]) == 2
+    finally:
+        widget.close_panel()
+        widget.deleteLater()
+
+
+def test_typing_while_it_waits_for_the_device_says_it_reconnects_by_itself(qapp, monkeypatch):
+    widget = _android(qapp, monkeypatch)
+    said = []
+    widget.log.connect(said.append)
+    try:
+        widget._show_banner_and_prompt()
+        widget.pause_for_adb_restart()
+        _key(widget.term, "x")
+        assert [line for line in said if "goes nowhere" in line] == [
+            "[WARNING] Android terminal: what is typed goes nowhere — the shell waits for the device "
+            "and reconnects by itself"], said
+    finally:
+        widget.close_panel()
+        widget.deleteLater()
+
+
+def test_after_a_reconnect_the_log_says_where_the_keyboard_is(qapp, monkeypatch):
+    widget = _android(qapp, monkeypatch)
+    traced = []
+    widget.trace.connect(traced.append)
+    try:
+        widget._show_banner_and_prompt()
+        widget.pause_for_adb_restart()
+        widget.reconnect(focus=False)
+        _wait_ms(qapp, 600)
+        lines = [line for line in traced if line.startswith("Android terminal reconnected: the keyboard is ")]
+        assert len(lines) == 1, traced
+        assert "the window is active" in lines[0] or "the window is not active" in lines[0]
+    finally:
+        widget.close_panel()
+        widget.deleteLater()
+
+
+def _wait_ms(qapp, ms):
+    import time
+
+    until = time.monotonic() + ms / 1000
+    while time.monotonic() < until:
+        qapp.processEvents()
+        time.sleep(0.01)
