@@ -1881,7 +1881,9 @@ def test_a_saved_screenshot_is_the_raw_screen_made_into_a_png_here(fake_adb, tmp
     path = h.screenshot(str(tmp_path / "s.png"))
     with open(path, "rb") as fh:
         width, height, pixels = _png_pixels(fh.read())
-    assert (width, height) == (6, 3) and pixels == raw[header:]
+    opaque = bytearray(raw[header:])
+    opaque[3::4] = b"\xff" * (6 * 3)  # (always opaque: see test_the_saved_picture_is_opaque)
+    assert (width, height) == (6, 3) and pixels == bytes(opaque)
     assert not [c for c in fake_adb.calls if "screencap" in c and "-p" in c]  # the unit made no PNG
     line = next(text for text in said if "Screenshot saved" in text)
     assert "from the unit" in line and "PNG on the PC" in line and "write" in line
@@ -1916,3 +1918,65 @@ def test_live_view_frames_stay_pngs_of_the_unit(fake_adb):
     fake_adb.add("screencap", stdout=_SIG + b"frame")
     assert ADBHandler(ADBConfig(serial="x")).capture_png() == _SIG + b"frame"
     assert all("-p" in c for c in fake_adb.calls if "screencap" in c)
+
+
+# ---- the second reader's cases (19.12.)
+def test_a_warning_line_before_the_raw_screen_is_read_past(fake_adb, tmp_path):
+    """Units with several displays print a warning without -d (exec-out mixes it in)."""
+    raw = _raw(3, 2)
+    warning = b"[Warning] Multiple displays were found, but no display id was specified!\n"
+    fake_adb.add(lambda argv: "screencap" in argv and "-p" not in argv, stdout=warning + raw)
+    path = ADBHandler(ADBConfig(serial="x")).screenshot(str(tmp_path / "s.png"))
+    with open(path, "rb") as fh:
+        assert _png_pixels(fh.read())[:2] == (3, 2)
+
+
+def test_the_saved_picture_is_opaque(fake_adb, tmp_path):
+    """screencap's alpha is often 0: a PNG of it would be see-through."""
+    raw = _raw(2, 1, pixels=b"\x10\x20\x30\x00" * 2)
+    fake_adb.add(lambda argv: "screencap" in argv and "-p" not in argv, stdout=raw)
+    path = ADBHandler(ADBConfig(serial="x")).screenshot(str(tmp_path / "s.png"))
+    with open(path, "rb") as fh:
+        assert _png_pixels(fh.read())[2] == b"\x10\x20\x30\xff" * 2
+
+
+def test_a_moment_without_an_answer_does_not_end_the_raw_way(fake_adb, tmp_path):
+    png = _SIG + b"the unit's own"
+    fake_adb.add(lambda argv: "screencap" in argv and "-p" in argv, stdout=png)
+    raw_calls = []
+
+    def first_raw(argv):
+        if "screencap" in argv and "-p" not in argv:
+            raw_calls.append(argv)
+            return len(raw_calls) == 1
+        return False
+
+    fake_adb.add(first_raw, stdout=b"", returncode=1)  # (adb lost the device for a moment)
+    fake_adb.add(lambda argv: "screencap" in argv and "-p" not in argv, stdout=_raw(2, 2))
+    h = ADBHandler(ADBConfig(serial="x"))
+    h.screenshot(str(tmp_path / "1.png"))  # nothing came: as before, this time
+    path = h.screenshot(str(tmp_path / "2.png"))
+    with open(path, "rb") as fh:
+        assert _png_pixels(fh.read())[:2] == (2, 2)
+
+
+def test_a_device_over_the_network_makes_its_png_itself(fake_adb, tmp_path):
+    """Eight times the bytes over Wi-Fi is slower than the unit's own PNG."""
+    png = _SIG + b"the unit's own"
+    fake_adb.add("screencap", stdout=png)
+    h = ADBHandler(ADBConfig(serial="10.0.0.5:5555"))
+    path = h.screenshot(str(tmp_path / "s.png"))
+    with open(path, "rb") as fh:
+        assert fh.read() == png
+    assert all("-p" in c for c in fake_adb.calls if "screencap" in c)
+
+
+def test_the_raw_way_asks_only_for_the_display_asked(fake_adb, tmp_path):
+    """Its physical id once; no other id (capture_png's own ways decide the rest)."""
+    png = _SIG + b"the unit's own"
+    fake_adb.add(lambda argv: "screencap" in argv and "-p" in argv, stdout=png)
+    fake_adb.add(lambda argv: "screencap" in argv and "-p" not in argv, stdout=b"junk")
+    h = ADBHandler(ADBConfig(serial="x"))
+    h.screenshot(str(tmp_path / "s.png"), display_id=2)
+    raw_calls = [c for c in fake_adb.calls if "screencap" in c and "-p" not in c]
+    assert len(raw_calls) == 1

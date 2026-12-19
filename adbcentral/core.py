@@ -97,22 +97,25 @@ def _raw_screen(data: bytes):
     """``(width, height, RGBA bytes)`` of what ``screencap`` (without -p)
     printed, or None for anything else (another pixel format, a stride, cut
     short).  Its header is width, height and format, and since Android 9 a
-    colour space: 12 or 16 bytes."""
+    colour space: 12 or 16 bytes.  A line of text before it is read past: a
+    unit with several displays warns when no display is named, and exec-out
+    hands that over with the picture.  The picture is made opaque: screencap's
+    alpha is often 0, and a PNG of it would be see-through."""
     import struct
 
-    if len(data) < 12:
-        return None
-    width, height, fmt = struct.unpack_from("<III", data, 0)
-    if fmt not in _RAW_FORMATS or not (0 < width <= 32768 and 0 < height <= 32768):
-        return None
-    size = width * height * 4
-    for header in (16, 12):
-        if len(data) == header + size:
-            pixels = data[header:]
-            if fmt == 2:  # (RGBX: its fourth byte means nothing)
-                pixels = bytearray(pixels)
+    starts = [0] + [at + 1 for at, byte in enumerate(data[:4096]) if byte == 0x0A]
+    for start in starts:
+        if len(data) - start < 12:
+            break
+        width, height, fmt = struct.unpack_from("<III", data, start)
+        if fmt not in _RAW_FORMATS or not (0 < width <= 32768 and 0 < height <= 32768):
+            continue
+        size = width * height * 4
+        for header in (16, 12):
+            if len(data) - start == header + size:
+                pixels = bytearray(memoryview(data)[start + header:])
                 pixels[3::4] = b"\xff" * (width * height)
-            return width, height, bytes(pixels)
+                return width, height, pixels
     return None
 
 
@@ -6430,19 +6433,21 @@ class ADBHandler:
         that :func:`_raw_screen` reads (then that display is not asked again).
         For one picture, not Live View's frames: it is eight times the bytes."""
         refused = self.__dict__.setdefault("_raw_refused", set())
-        if display_id in refused:
-            return None
-        for disp in self._screencap_candidates(display_id):
-            try:
-                r = self._run(["exec-out", "screencap", *self._display_flag(disp)],
-                              timeout=60, binary=True, check=False)
-            except ADBError:
-                continue
-            screen = _raw_screen(self._bytes(r.stdout))
-            if screen is not None:
-                return screen
-        refused.add(display_id)
-        return None
+        if display_id in refused or is_network_serial(self.serial or ""):
+            return None  # (over a network eight times the bytes is slower than the unit's PNG)
+        # The display asked for, by the id screencap takes first; anything else
+        # is left to capture_png's ways, which never swap the display.
+        disp = (self._screencap_candidates(display_id) or [display_id])[0]
+        try:
+            r = self._run(["exec-out", "screencap", *self._display_flag(disp)],
+                          timeout=60, binary=True, check=False)
+        except ADBError:
+            return None  # (a moment without the device: the raw way stays)
+        data = self._bytes(r.stdout)
+        screen = _raw_screen(data)
+        if screen is None and r.exit_code == 0 and data:
+            refused.add(display_id)  # it answered, in a form this does not read
+        return screen
 
     def capture_png(
         self,
@@ -6736,8 +6741,10 @@ class ADBHandler:
                 with open(lp, "wb") as fh:
                     fh.write(data)
                 written = time.monotonic() - made
-                self._emit(logging.INFO, f"Screenshot saved: {lp} ({len(data) / 1e6:.1f} MB) · "
-                                         f"{steps} · write {written:.1f} s")
+                size = (f"{len(data) / 1e6:.1f} MB" if len(data) >= 100_000
+                        else f"{max(1, round(len(data) / 1000))} KB")
+                self._emit(logging.INFO, f"Screenshot saved: {lp} ({size}) · {steps} · "
+                                         f"write {written:.1f} s")
                 return lp
             return data
 
