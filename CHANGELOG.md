@@ -18,6 +18,9 @@ All notable changes are recorded here. Versions follow
   lost 14:49:02 · reconnects when the device is back" with each new state once under it, a
   green rule "reconnected 14:51:40 · was away 2:38", a red rule "shell closed 14:58:10 · Shift+R
   reconnects". A state is never written twice.
+- Zoom stops before the picture is larger than 4096 px: from there the screen stood for seconds
+  while scrcpy's window grew (measured: 4x of a wide screen 7 to 9 s, 8x 13 s and more). At the
+  largest step the + button is greyed, and its tooltip says why.
 - Every card is in one column at the lower right of the window: an error card stood in the
   middle at the bottom. The error card is the lowest, the activity card on top.
 

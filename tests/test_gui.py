@@ -998,3 +998,48 @@ def test_a_screenshot_says_at_once_that_the_picture_is_taken(qapp, monkeypatch, 
     assert "Display 1" in first[1] and "1920x720" in first[1]
     panel._shot.wait(5000)
     panel.deleteLater()
+
+
+# ---- zoom: never as far as the picture stands for seconds (18.12.: cap on wide screens)
+def test_the_largest_zoom_keeps_the_picture_under_the_edge_where_it_stands():
+    from adbcentral.gui import mirror_panel as mp
+
+    wide = 7680 / 1260  # a head unit's screen
+    assert mp._largest_zoom(1600, 400, wide) == 2.0  # 2x: 3200 px; 3x would be 4800
+    assert mp._largest_zoom(800, 400, wide) == 4.0  # a narrower place: 4x is 3200 px
+    assert mp._largest_zoom(400, 300, 9 / 16) == 8.0  # a phone, upright: 300 px high, 8x = 2400 px
+    assert mp._largest_zoom(4000, 2000, 2.0) == 1.0  # nothing larger fits: no zoom at all
+    assert all(mp._largest_zoom(w, 600, wide) * min(w, 600 * wide) <= mp._ZOOM_STAND_EDGE
+               for w in (300, 900, 1500, 2500))
+
+
+def test_zoom_in_stops_at_the_largest_and_says_why(qapp):
+    from adbcentral.gui.mirror_panel import MirrorPanel
+
+    class Handler:
+        serial = "mock_device"
+        config = None
+
+        def list_displays(self, safe=False):
+            return [{"id": 0, "size": "7680x1260"}]
+
+    panel = MirrorPanel(Handler(), {"name": "mock"})
+    panel.resize(1700, 700)
+    panel.show()
+    qapp.processEvents()
+    panel._video_aspect = 7680 / 1260
+    panel._child_hwnd = 1  # (a screen shows)
+    limit = panel._zoom_limit()
+    assert 1.0 < limit < 8.0
+    for _ in range(8):
+        panel._zoom_step(1)
+    assert panel._zoom == limit
+    assert not panel.btn_zoom_in.isEnabled()
+    assert panel.btn_zoom_in.toolTip().startswith(f"Largest zoom for this screen: {limit:g}×.")
+    panel._zoom_to(8.0)
+    assert panel._zoom == limit
+    panel._zoom_step(-1)
+    assert panel.btn_zoom_in.isEnabled() and not panel.btn_zoom_in.toolTip().startswith("Largest")
+    panel._child_hwnd = None
+    panel.close()
+    panel.deleteLater()
