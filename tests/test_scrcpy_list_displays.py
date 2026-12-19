@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import time
+import types
 
 import pytest
 
@@ -25,7 +26,9 @@ from adbcentral.exceptions import ScrcpyError
 @pytest.fixture
 def stand_in(monkeypatch):
     """``scrcpy`` is a Python child running the code given to the returned
-    function; what the listing started it with is in ``.commands``."""
+    function; what the listing started it with is in ``.commands``.  Only
+    adbcentral.scrcpy gets the stand-in: ``scrcpy.subprocess`` is the module
+    every other part of this process uses too."""
     real = subprocess.Popen
     commands = []
 
@@ -35,7 +38,10 @@ def stand_in(monkeypatch):
                 commands.append(list(cmd))
                 super().__init__([sys.executable, "-c", code], **kw)
 
-        monkeypatch.setattr(scrcpy.subprocess, "Popen", StandIn)
+        own = types.ModuleType("subprocess")
+        own.__dict__.update(vars(subprocess))
+        own.Popen = StandIn
+        monkeypatch.setattr(scrcpy, "subprocess", own)
 
     monkeypatch.setattr(scrcpy, "find_scrcpy", lambda path=None: "scrcpy")
     use.commands = commands
@@ -43,7 +49,21 @@ def stand_in(monkeypatch):
 
 
 def _alive(pid):
-    return pid in (proctree.snapshot() or {})
+    procs = proctree.snapshot()
+    assert procs, "the process list could not be read"  # (Linux reads it with ps)
+    return pid in procs
+
+
+def test_the_stand_in_is_scrcpys_alone(stand_in):
+    """Anything else the process starts runs what it asks for.  Linux lists
+    the processes with ps: run as the stand-in, every look left an "adb client"
+    behind, and the process list came back empty, so the test below could not
+    see whether the client had ended."""
+    stand_in("print('scrcpy stand-in')")
+    done = subprocess.run([sys.executable, "-c", "print('not scrcpy')"],
+                          capture_output=True, text=True, timeout=30)
+    assert done.stdout.strip() == "not scrcpy"
+    assert os.getpid() in (proctree.snapshot() or {})
 
 
 def test_the_timeout_holds_while_an_adb_client_keeps_the_output_open(stand_in, tmp_path):
