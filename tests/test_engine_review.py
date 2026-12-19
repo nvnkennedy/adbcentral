@@ -1837,3 +1837,82 @@ def test_a_failed_check_rolls_the_version_back(monkeypatch, tmp_path):
     # a bump with nothing published makes the next `patch` skip a number
     assert '"1.2.3"' in pyproject.read_text(encoding="utf-8")
     assert '"1.2.3"' in init.read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- #
+# a saved screenshot: the raw screen from the unit, the PNG made on the PC
+# (bench 17.12.: 3 to 6 s for one picture of 7680 x 1260, the unit made the PNG)
+# --------------------------------------------------------------------------- #
+def _raw(width, height, fmt=1, header=16, pixels=None):
+    import struct
+
+    pixels = bytes(range(256)) * (width * height * 4 // 256 + 1) if pixels is None else pixels
+    head = struct.pack("<III", width, height, fmt) + (b"\x00" * 4 if header == 16 else b"")
+    return head + pixels[: width * height * 4]
+
+
+def _png_pixels(data):
+    """(width, height, the rows' RGBA bytes) of a PNG made of filter-0 rows."""
+    import struct
+    import zlib
+
+    assert data[:8] == _SIG
+    width, height, depth, kind = struct.unpack(">IIBB", data[16:26])
+    assert (depth, kind) == (8, 6)
+    at, idat = 8, b""
+    while at < len(data):
+        size, name = struct.unpack(">I4s", data[at:at + 8])
+        if name == b"IDAT":
+            idat += data[at + 8:at + 8 + size]
+        at += 12 + size
+    rows = zlib.decompress(idat)
+    stride = width * 4
+    assert all(rows[i * (stride + 1)] == 0 for i in range(height))
+    return width, height, b"".join(rows[i * (stride + 1) + 1:(i + 1) * (stride + 1)] for i in range(height))
+
+
+@pytest.mark.parametrize("header", [16, 12])
+def test_a_saved_screenshot_is_the_raw_screen_made_into_a_png_here(fake_adb, tmp_path, header):
+    raw = _raw(6, 3, header=header)
+    fake_adb.add(lambda argv: "screencap" in argv and "-p" not in argv, stdout=raw)
+    said = []
+    h = ADBHandler(ADBConfig(serial="x"))
+    h.set_log_callback(said.append)
+    path = h.screenshot(str(tmp_path / "s.png"))
+    with open(path, "rb") as fh:
+        width, height, pixels = _png_pixels(fh.read())
+    assert (width, height) == (6, 3) and pixels == raw[header:]
+    assert not [c for c in fake_adb.calls if "screencap" in c and "-p" in c]  # the unit made no PNG
+    line = next(text for text in said if "Screenshot saved" in text)
+    assert "from the unit" in line and "PNG on the PC" in line and "write" in line
+
+
+def test_a_screen_without_alpha_is_saved_opaque(fake_adb, tmp_path):
+    raw = _raw(2, 2, fmt=2, pixels=b"\x10\x20\x30\x00" * 4)  # RGBX: its 4th byte means nothing
+    fake_adb.add(lambda argv: "screencap" in argv and "-p" not in argv, stdout=raw)
+    path = ADBHandler(ADBConfig(serial="x")).screenshot(str(tmp_path / "s.png"))
+    with open(path, "rb") as fh:
+        assert _png_pixels(fh.read())[2] == b"\x10\x20\x30\xff" * 4
+
+
+@pytest.mark.parametrize("answer", [b"", b"junk", "other format", "cut short"])
+def test_a_unit_without_a_usable_raw_screen_makes_the_png_as_before(fake_adb, tmp_path, answer):
+    raw = {"other format": _raw(2, 2, fmt=4), "cut short": _raw(4, 4)[:-5]}.get(answer, answer)
+    png = _SIG + b"the unit's own"
+    fake_adb.add(lambda argv: "screencap" in argv and "-p" in argv, stdout=png)
+    fake_adb.add(lambda argv: "screencap" in argv and "-p" not in argv, stdout=raw)
+    said = []
+    h = ADBHandler(ADBConfig(serial="x"))
+    h.set_log_callback(said.append)
+    path = h.screenshot(str(tmp_path / "s.png"))
+    with open(path, "rb") as fh:
+        assert fh.read() == png
+    line = next(text for text in said if "Screenshot saved" in text)
+    assert "the unit made the PNG" in line
+
+
+def test_live_view_frames_stay_pngs_of_the_unit(fake_adb):
+    """A raw picture is eight times the bytes: Live View's many frames keep -p."""
+    fake_adb.add("screencap", stdout=_SIG + b"frame")
+    assert ADBHandler(ADBConfig(serial="x")).capture_png() == _SIG + b"frame"
+    assert all("-p" in c for c in fake_adb.calls if "screencap" in c)

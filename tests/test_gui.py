@@ -968,3 +968,33 @@ def test_adb_init_thread(qapp):
     assert init_t.adb_path is None
 
 
+
+
+def test_a_screenshot_says_at_once_that_the_picture_is_taken(qapp, monkeypatch, tmp_path):
+    """(picture C, 18.12.) The card shows at once, with the display and its size."""
+    import adbcentral.gui.mirror_panel as mirror_mod
+    from adbcentral.gui.mirror_panel import MirrorPanel
+
+    class Handler:
+        serial = "mock_device"
+        config = None
+
+        def list_displays(self, safe=False):
+            return [{"id": 0, "size": "7680x1260"}, {"id": 1, "size": "1920x720"}]
+
+        def screenshot(self, path=None, display_id=None, safe=False):
+            return path
+
+    panel = MirrorPanel(Handler(), {"name": "mock"})
+    panel._got_displays(Handler().list_displays())
+    said = []
+    panel.log.connect(said.append)
+    monkeypatch.setattr(mirror_mod.QFileDialog, "getSaveFileName",
+                        lambda *_a, **_k: (str(tmp_path / "s.png"), "PNG image (*.png)"))
+    monkeypatch.setattr(mirror_mod, "saved_dialog", lambda *_a, **_k: None)  # (its own window)
+    panel._take_screenshot(display_id=1)
+    first = said[0].splitlines()
+    assert first[0] == "[INFO] Taking the picture…"
+    assert "Display 1" in first[1] and "1920x720" in first[1]
+    panel._shot.wait(5000)
+    panel.deleteLater()

@@ -19,6 +19,10 @@ All notable changes are recorded here. Versions follow
   before YouTube did, and a player that reacted late got a second key that undid the first. A key
   the device took without a change seen is a warning ("sent to …, not confirmed"), not an error;
   previous that starts the same video again counts. The device is asked less while waiting.
+- A saved screenshot is the device's raw screen, made into a PNG on the PC: a head unit took
+  3 to 6 s to make the PNG of its 7680 x 1260 screen itself. "Taking the picture…" shows at
+  once with the display and its size, and the saved line says how long each step took. A
+  device without a raw screen this reads makes the PNG as before; Live View is unchanged.
 - A virus scanner that reads a new adb or scrcpy file for a moment is waited for (two seconds
   at most): the update failed with "a file in it is still in use". A pause note that another
   ADB Central read at the very moment it was taken back stayed, and the others waited until its

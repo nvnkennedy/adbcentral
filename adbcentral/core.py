@@ -87,6 +87,57 @@ def _readable(fd) -> bool:
 _TOKEN_COUNTER = itertools.count()
 
 
+# A saved screenshot is the unit's raw screen made into a PNG on the PC: a head
+# unit took 3 to 6 s to make the PNG of 7680 x 1260 itself (bench, 17.12.).
+_RAW_FORMATS = {1: "RGBA", 2: "RGBX"}  # screencap's raw pixel formats this reads
+_PNG_LEVEL = 1  # zlib's fastest: the point is the time
+
+
+def _raw_screen(data: bytes):
+    """``(width, height, RGBA bytes)`` of what ``screencap`` (without -p)
+    printed, or None for anything else (another pixel format, a stride, cut
+    short).  Its header is width, height and format, and since Android 9 a
+    colour space: 12 or 16 bytes."""
+    import struct
+
+    if len(data) < 12:
+        return None
+    width, height, fmt = struct.unpack_from("<III", data, 0)
+    if fmt not in _RAW_FORMATS or not (0 < width <= 32768 and 0 < height <= 32768):
+        return None
+    size = width * height * 4
+    for header in (16, 12):
+        if len(data) == header + size:
+            pixels = data[header:]
+            if fmt == 2:  # (RGBX: its fourth byte means nothing)
+                pixels = bytearray(pixels)
+                pixels[3::4] = b"\xff" * (width * height)
+            return width, height, bytes(pixels)
+    return None
+
+
+def _png_of(width: int, height: int, pixels: bytes, level: int = _PNG_LEVEL) -> bytes:
+    """An RGBA PNG of *pixels* (rows of width * 4 bytes, no filter)."""
+    import struct
+    import zlib
+
+    stride = width * 4
+    rows = bytearray(height * (stride + 1))  # (each row: its filter byte 0, then its pixels)
+    view = memoryview(pixels)
+    for row in range(height):
+        at = row * (stride + 1) + 1
+        rows[at:at + stride] = view[row * stride:(row + 1) * stride]
+
+    def chunk(name: bytes, body: bytes) -> bytes:
+        return (struct.pack(">I", len(body)) + name + body
+                + struct.pack(">I", zlib.crc32(name + body) & 0xFFFFFFFF))
+
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(rows), level))
+            + chunk(b"IEND", b""))
+
+
 def _unique_token() -> str:
     """A name fragment unique within this process and across processes.
 
@@ -6373,6 +6424,26 @@ class ADBHandler:
         d = self._bytes(r.stdout)
         return self._as_png(d), r, len(d)
 
+    def _raw_capture(self, display_id=None):
+        """``(width, height, RGBA bytes)`` of the screen, the unit's raw
+        picture (``screencap`` without -p), or None when this unit gives none
+        that :func:`_raw_screen` reads (then that display is not asked again).
+        For one picture, not Live View's frames: it is eight times the bytes."""
+        refused = self.__dict__.setdefault("_raw_refused", set())
+        if display_id in refused:
+            return None
+        for disp in self._screencap_candidates(display_id):
+            try:
+                r = self._run(["exec-out", "screencap", *self._display_flag(disp)],
+                              timeout=60, binary=True, check=False)
+            except ADBError:
+                continue
+            screen = _raw_screen(self._bytes(r.stdout))
+            if screen is not None:
+                return screen
+        refused.add(display_id)
+        return None
+
     def capture_png(
         self,
         *,
@@ -6648,12 +6719,25 @@ class ADBHandler:
         the raw PNG bytes."""
 
         def _do():
-            data = self.capture_png(display_id=display_id, safe=False)
+            started = time.monotonic()
+            screen = self._raw_capture(display_id)
+            taken = time.monotonic()
+            if screen is not None:
+                data = _png_of(*screen)
+                made = time.monotonic()
+                steps = (f"from the unit {taken - started:.1f} s · "
+                         f"PNG on the PC {made - taken:.1f} s")
+            else:  # (the unit has no raw screen this reads: it makes the PNG, as before)
+                data = self.capture_png(display_id=display_id, safe=False)
+                made = time.monotonic()
+                steps = f"the unit made the PNG {made - started:.1f} s"
             if local_path:
                 lp = self._prepare_local_path(local_path)
                 with open(lp, "wb") as fh:
                     fh.write(data)
-                self._emit(logging.INFO, f"Screenshot saved: {lp} ({len(data)} bytes)")
+                written = time.monotonic() - made
+                self._emit(logging.INFO, f"Screenshot saved: {lp} ({len(data) / 1e6:.1f} MB) · "
+                                         f"{steps} · write {written:.1f} s")
                 return lp
             return data
 

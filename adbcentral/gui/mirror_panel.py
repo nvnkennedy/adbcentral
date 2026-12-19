@@ -5548,8 +5548,13 @@ class MirrorPanel(QWidget):
         if not path.lower().endswith(".png"):
             path += ".png"
         self.btn_shot.setEnabled(False)
-        disp_lbl = f" Display {display_id}" if display_id is not None else ""
-        self.log.emit(f"[INFO] Capturing screenshot{disp_lbl}…")
+        # At once, with the display and its size (the card's second line); the
+        # saved line says how long each step took (ADBHandler.screenshot)
+        index = self.cmb_display.findData(display_id)
+        where = self.cmb_display.itemText(index) if index >= 0 else ""
+        if not where or where == "default display":
+            where = f"Display {display_id}" if display_id is not None else ""
+        self.log.emit("[INFO] Taking the picture…" + (f"\n{where}" if where else ""))
         handler = self.handler
         self._shot_path = path
         self._shot = FunctionThread(
