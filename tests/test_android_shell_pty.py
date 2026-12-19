@@ -571,3 +571,69 @@ def test_a_form_feed_moves_down_a_line_instead_of_clearing(qapp):
         assert "PD2318:/ $ page 1\npage 2\n" in term.toPlainText()
     finally:
         _close(widget)
+
+
+# --------------------------------------------------------------------------- #
+# typing after a reconnect, and right after opening (bench 17.12.: "after a
+# reconnect sometimes the typing does not work"; "typing comes into view
+# right after opening")
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("how", ["reconnect", "dropped", "paused"])
+def test_typing_reaches_the_shell_after_a_reconnect(qapp, how):
+    widget, handler = _widget(qapp)
+    try:
+        term = widget.term
+        _ready(qapp, widget)
+        if how == "dropped":  # the device went: its shell ends
+            handler.sessions[0].close()
+            assert _pump(qapp, lambda: "disconnected" in term.toPlainText()), term.toPlainText()[-300:]
+        elif how == "paused":  # the adb server restarts
+            widget.pause_for_adb_restart()
+            _pump(qapp, lambda: False, timeout=0.2)
+        widget.reconnect()
+        assert _pump(qapp, lambda: len(handler.sessions) == 2)
+        _ready(qapp, widget)
+        _enter(term, "ls")
+        assert _pump(qapp, lambda: b"ls\n" in b"".join(handler.sessions[1].sent))
+        assert _pump(qapp, lambda: "acct" in term.toPlainText(), timeout=6.0), term.toPlainText()
+        _settle(qapp, widget, "PD2318:/ $ ")
+        assert term.toPlainText().count("acct") == 1
+    finally:
+        _close(widget)
+
+
+def test_a_line_typed_while_it_reconnects_runs_once_it_is_back(qapp):
+    widget, handler = _widget(qapp)
+    try:
+        term = widget.term
+        _ready(qapp, widget)
+        widget.reconnect()
+        _enter(term, "ls")  # at once: the new shell is not ready yet
+        assert _pump(qapp, lambda: len(handler.sessions) == 2)
+        shown = _pump(qapp, lambda: "acct" in term.toPlainText(), timeout=6.0)
+        sent = b"".join(handler.sessions[1].sent)
+        assert sent.count(b"ls\n") == 1, sent
+        assert shown and term.toPlainText().count("acct") == 1, (handler.sessions[1].sent, term.toPlainText())
+        assert "stty" not in term.toPlainText() and "7718" not in term.toPlainText()
+    finally:
+        _close(widget)
+
+
+def test_typing_right_after_opening_shows_none_of_the_first_line(qapp):
+    from adbcentral.gui.device_tab import _AndroidShellWidget
+
+    handler = _Handler()
+    widget = _AndroidShellWidget(handler, device_name="mock", info={"kind": "phone"}, autostart=False)
+    widget.resize(900, 500)
+    widget.ensure_started()
+    try:
+        term = widget.term
+        _enter(term, "ls")  # before the shell's first prompt
+        assert _pump(qapp, lambda: "acct" in term.toPlainText(), timeout=6.0), term.toPlainText()
+        _settle(qapp, widget, "PD2318:/ $ ", timeout=6.0)
+        text = term.toPlainText()
+        assert "stty" not in text and "7718" not in text and "set +o" not in text, text
+        assert b"".join(handler.sessions[0].sent).count(b"ls\n") == 1
+        assert text.count("acct") == 1
+    finally:
+        _close(widget)
