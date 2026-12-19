@@ -3,6 +3,23 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.6.0
+
+### Added
+
+- `--host-name` (`launch(host_name=...)`, `ADBCentralWidget(host_name=...)`): the name of the
+  program ADB Central lives in, for what ADB Central says of it.
+- The event `update_requested`: Check for updates inside another program tells that program to
+  update ADB Central (EMBEDDING.md, Events).
+
+### Fixed
+
+- Check for updates ends with a line that says what it found: "ADB Central 1.6.0 is the newest
+  (GitHub, 09:02)", or "GitHub did not answer (no answer in 6 s)" with the reason, which looked the
+  same as the newest before; and one line for adb and one for scrcpy. Inside another program it
+  said nothing after "Checking for updates…": it now says that program updates ADB Central, tells
+  it so, and checks adb and scrcpy.
+
 ## 1.5.0
 
 ### Added

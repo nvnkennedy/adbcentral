@@ -53,6 +53,7 @@ HTTP on `127.0.0.1`, protected by a token.
    | `--hide PARTS` | Leave out parts of ADB Central's window, comma separated: `menubar`, `ribbon` (the tab row's commands: New, Quick connect and ⛶; also `toolbar`), `sidebar` (the session tree; also `tree`), `statusbar`, `log`, `settings` (ADB Central's own ways to its settings, for a program that shows them on its own page: see [Settings](#settings)). |
    | `--layout LAYOUT` | View › Layout for this run, `standard` or `compact`, from the first paint (since 1.2.0; not saved). Give your own, so ADB Central never comes up in another one first. |
    | `--theme NAME` | The theme for this run, its key or its name (`dark` or `Black`, `light` or `White`), from the first paint (since 1.2.0; not saved). |
+   | `--host-name NAME` | Your program's name, for what ADB Central says of it: "NAME updates ADB Central" (since 1.6.0; `launch(host_name=...)`, `ADBCentralWidget(host_name=...)`). Without it: "The host program". |
 
 3. **Wait for the handshake file.** ADB Central writes it in one go when it is ready,
    usually within a few seconds:
@@ -465,6 +466,7 @@ POST /v1/device
 | `sidebar` | Since 1.4.0. `shown`: the session tree shows, or does not |
 | `recording_started` | Since 1.4.0. `serial`, `display`, `file`: a screen is being recorded |
 | `recording_stopped` | Since 1.4.0. The same, and `files` (every part), `saved` (true when they were finished, so a player opens them), `reason` (`stopped`, `closed`, `device-gone`, `hung`, `ended` or `failed`) and `error`. One for every `recording_started` |
+| `update_requested` | Since 1.6.0. Check for updates was asked for inside your program: ADB Central does not update itself there (your program installed it), so update it your way. adb and scrcpy are checked by ADB Central as usual |
 | `toast`, `progress` | Since 1.5.0. A message for the user; a transfer under way and its end (see [Toasts and progress](#toasts-and-progress)) |
 | `closing` | `reason` (since 1.3.0): `quit` (`POST /v1/quit`, its own File > Exit), `host_closed` (the area has gone) or `update` (it starts again as the new version). Said before anything is torn down: a recording may still be saved after it |
 

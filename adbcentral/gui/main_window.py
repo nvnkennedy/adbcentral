@@ -924,18 +924,21 @@ def _update_check_worker(cached=False):
 
 def _upgrade_check_worker():
     """The Upgrade button's check: ``done`` carries ``(can_update, latest,
-    blocker)``: whether pip can upgrade this copy of ADB Central, the newer
-    newest version on GitHub or "", and, when pip cannot, why not (see
-    :func:`_update_blocker`).  A newer version is reported either way: the
-    standalone exe and a source checkout were never told of one."""
+    blocker, answer)``: whether pip can upgrade this copy of ADB Central, the
+    newer newest version on GitHub or "", when pip cannot, why not (see
+    :func:`_update_blocker`), and what GitHub answered (``update.last_answer``:
+    its ``problem`` when it was not read).  A newer version is reported either
+    way: the standalone exe and a source checkout were never told of one."""
 
     def work():
         try:
-            from ..update import check
+            from .. import update
             blocker = _update_blocker()
-            return not blocker, check() or "", blocker
-        except Exception:
-            return False, "", ""
+            update.forget_answer()
+            latest = update.check() or ""
+            return not blocker, latest, blocker, update.last_answer()
+        except Exception as exc:
+            return False, "", "", {"problem": str(exc) or type(exc).__name__}
 
     return FunctionThread(work)
 
@@ -4556,6 +4559,16 @@ class MainWindow(QMainWindow):
             self._log("[WARNING] The adb server is busy (a restart or a share) — check "
                       "for updates once it has finished.")
             return
+        if embedding.is_embedded():
+            # The host program updates ADB Central (it installed this copy): it
+            # is told so (the control API's update_requested), and adb and
+            # scrcpy are checked here as alone.
+            host = embedding.active().host_name or "The host program"
+            self._log(f"[INFO] {host} updates ADB Central: it was asked to — now checking "
+                      f"adb and scrcpy…")
+            busy.tell("update_requested")
+            self.open_tools_window(update=True)
+            return
         self._log("Checking for updates…")
         self._upd_chk = _upgrade_check_worker()
         self._upd_chk.done.connect(self._upgrade_after_appcheck)
@@ -4564,7 +4577,8 @@ class MainWindow(QMainWindow):
     def _upgrade_after_appcheck(self, found):
         """What the Upgrade button's check found (see _upgrade_check_worker)."""
         from .. import update as _upd
-        can_update, latest, blocker = found
+        can_update, latest, blocker, *rest = found
+        answer = (rest[0] if rest else None) or {}
         newer = bool(latest) and _upd.is_newer(latest)
         if newer and can_update:
             self._do_self_update(latest)        # also updates adb/scrcpy, then restarts
@@ -4579,10 +4593,15 @@ class MainWindow(QMainWindow):
                 f"A newer ADB Central is available:\n\n    {self._version}  →  {latest}\n\n"
                 f"pip cannot update this copy: {blocker}.\n\n"
                 "adb and scrcpy are checked next.")
-        elif can_update:
-            self._log(
-                f"[OK] ADB Central {self._version} is the latest — now checking "
-                f"adb/scrcpy…")
+        elif answer.get("problem"):
+            # (not "the newest": nobody knows)
+            self._log(f"[WARNING] GitHub did not answer ({answer['problem']}) — a newer "
+                      f"ADB Central is not known; now checking adb and scrcpy…")
+        else:
+            when = (f" (GitHub, {time.strftime('%H:%M', time.localtime(answer['at']))})"
+                    if answer.get("at") else "")
+            self._log(f"[OK] ADB Central {self._version} is the newest{when} — now checking "
+                      f"adb and scrcpy…")
         # adb and scrcpy: the adb & scrcpy window checks them now and updates
         # what is outdated, with its progress and any error under each tool
         self.open_tools_window(update=True)

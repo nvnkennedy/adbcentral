@@ -1316,3 +1316,188 @@ def test_a_host_that_hides_the_menus_is_not_closed_by_ctrl_q(qapp, make_window, 
         win.set_ui_parts(menubar=True)
         _press(qapp, win, "Ctrl+Q")
         assert ran == [True]
+
+
+# --------------------------------------------------------------------------- #
+# Check for updates says what it found (1.6.0): GitHub not reached looked the
+# same as "the newest" and said nothing; inside a host it hands ADB Central's
+# own update to the host
+# --------------------------------------------------------------------------- #
+# The real lookup, taken while the tests are collected: for the whole run
+# conftest's _no_release_lookup puts a stand-in that answers None in its place.
+from adbcentral import update as _update_module  # noqa: E402
+
+_REAL_LATEST_RELEASE = _update_module.latest_release
+
+
+class _GitHubAnswer:
+    def __init__(self, url):
+        self.url = url
+
+    def geturl(self):
+        return self.url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+
+def _github(monkeypatch, answer):
+    """GitHub's releases page: *answer* is a release address, or an exception."""
+    from adbcentral import update
+
+    def urlopen(_request, timeout=None):
+        if isinstance(answer, BaseException):
+            raise answer
+        return _GitHubAnswer(answer)
+
+    monkeypatch.setattr(update.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(update, "latest_release", _REAL_LATEST_RELEASE)
+
+
+def _really_check(monkeypatch):
+    """The check reads GitHub's (stand-in) answer instead of blocked_copy's."""
+    from adbcentral import update
+
+    monkeypatch.setattr(update, "check", lambda: (lambda latest: latest if update.is_newer(latest)
+                                                  else None)(update.latest_release()))
+
+
+def test_github_not_answering_is_said_and_not_called_the_newest(
+        qapp, window, monkeypatch, blocked_copy, tools_window_checks):
+    import socket
+
+    _really_check(monkeypatch)
+    _github(monkeypatch, socket.timeout("timed out"))
+    window.upgrade_tools_gui()
+    _deliver(qapp, window._upd_chk)
+    said = [line for line in window.logged if "GitHub" in line]
+    assert said and said[-1].startswith("[WARNING] GitHub did not answer (no answer in 6 s)"), window.logged
+    assert "newer ADB Central is not known" in said[-1]
+    assert not any("is the newest" in line or "is the latest" in line for line in window.logged)
+    assert tools_window_checks[-1] == (True, True)  # adb and scrcpy are checked all the same
+    window._tools_window.close()
+
+
+def test_the_newest_is_said_with_where_and_when(
+        qapp, window, monkeypatch, blocked_copy, tools_window_checks):
+    from adbcentral import update
+
+    _really_check(monkeypatch)
+    _github(monkeypatch, f"{update.REPO_URL}/releases/tag/v{update.current_version()}")
+    window.upgrade_tools_gui()
+    _deliver(qapp, window._upd_chk)
+    said = [line for line in window.logged if "is the newest" in line]
+    assert len(said) == 1, window.logged
+    assert said[0].startswith(f"[OK] ADB Central {update.current_version()} is the newest (GitHub, ")
+    window._tools_window.close()
+
+
+@pytest.mark.parametrize("kind, words", [("timeout", "no answer in 6 s"), ("http", "HTTP 403"),
+                                         ("name", "getaddrinfo failed")])
+def test_why_github_did_not_answer(monkeypatch, kind, words):
+    import socket
+    import urllib.error
+
+    from adbcentral import update
+
+    problem = {"timeout": socket.timeout("timed out"),
+               "http": urllib.error.HTTPError("u", 403, "rate limit", None, None),
+               "name": urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))}[kind]
+    _github(monkeypatch, problem)
+    assert update.latest_release() is None
+    assert words in update.last_answer()["problem"]
+
+
+@pytest.mark.parametrize("name, says", [("Host X", "Host X updates ADB Central"),
+                                        (None, "The host program updates ADB Central")])
+def test_inside_a_host_the_update_is_handed_to_it(
+        qapp, window, monkeypatch, blocked_copy, tools_window_checks, name, says):
+    from adbcentral import update
+    from adbcentral.gui import busy, embedding
+
+    monkeypatch.setattr(embedding, "_ACTIVE", embedding.EmbedOptions(parent=4242, host_name=name))
+    monkeypatch.setattr(update, "check", lambda: pytest.fail("GitHub asked inside a host"))
+    told = []
+
+    def listen(event, **_data):
+        told.append(event)
+
+    busy.on_event(listen)
+    try:
+        window.upgrade_tools_gui()
+    finally:
+        busy.off_event(listen)
+    assert told == ["update_requested"]
+    assert window.logged[-1].startswith(f"[INFO] {says}"), window.logged
+    assert "checking adb and scrcpy" in window.logged[-1]
+    assert tools_window_checks[-1] == (True, True)
+    window._tools_window.close()
+
+
+def test_the_host_name_reaches_the_options():
+    from adbcentral.gui import embedding
+
+    options = embedding.parse(["--embed-into", "1234", "--host-name", "Host X"])
+    assert options.host_name == "Host X"
+    assert embedding.parse(["--embed-into", "1234"]).host_name is None
+
+
+def test_launch_passes_the_host_name(monkeypatch):
+    from adbcentral import embed
+
+    started = []
+
+    class Stop(Exception):
+        pass
+
+    def popen(args, **_kw):
+        started.append(args)
+        raise Stop
+
+    monkeypatch.setattr(embed.subprocess, "Popen", popen)
+    with pytest.raises(Stop):
+        embed.launch(77, host_name="Host X", timeout=1)
+    args = started[0]
+    assert args[args.index("--host-name") + 1] == "Host X"
+
+
+def test_after_check_for_updates_each_tool_has_a_line():
+    from adbcentral.gui.tools_window import check_lines
+
+    report = {"adb": {"version": "37.0.3", "latest": "37.0.3", "state": "up-to-date"},
+              "scrcpy": {"version": "5.0.1", "latest": "5.1", "state": "update-available"}}
+    assert check_lines(report, updating=True) == [
+        "[OK] adb 37.0.3 is the newest",
+        "[INFO] scrcpy 5.1 is out (you have 5.0.1) — updating…",
+    ]
+    report = {"adb": {"version": "37.0.3", "latest": None, "state": "unknown",
+                      "error": "Google did not answer"},
+              "scrcpy": {"version": None, "latest": "5.1", "state": "not-found"}}
+    assert check_lines(report, updating=True) == [
+        "[WARNING] adb 37.0.3: its newest release could not be read (Google did not answer)",
+        "[INFO] scrcpy is not on this PC — installing 5.1…",
+    ]
+
+
+def test_the_widget_passes_the_host_name_only_when_given(qapp, monkeypatch):
+    from adbcentral import embed_qt
+
+    asked = []
+
+    def launch(_parent, **options):
+        asked.append(options)
+        raise embed_qt.ADBCentralError("stop here")
+
+    monkeypatch.setattr(embed_qt, "launch", launch)
+    for name in ("Host X", None):
+        view = embed_qt.ADBCentralWidget(autostart=False, host_name=name)
+        view.start()
+        until = time.monotonic() + 10
+        while len(asked) < (1 if name else 2) and time.monotonic() < until:
+            qapp.processEvents()
+            time.sleep(0.01)
+        view.deleteLater()
+    assert asked[0]["host_name"] == "Host X" and "host_name" not in asked[1]

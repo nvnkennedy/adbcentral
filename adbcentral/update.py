@@ -42,19 +42,57 @@ def _version_of_release(url: str | None) -> str | None:
     return found.group(1) if found else None
 
 
+# What latest_release heard last: {"version", "problem", "at"} (see last_answer).
+_LAST_ANSWER: dict = {}
+
+
+def _why_not(exc: BaseException, timeout: float) -> str:
+    """Why GitHub's releases page could not be read, in a few words."""
+    import socket
+    import urllib.error
+
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, (socket.timeout, TimeoutError)):
+        return f"no answer in {timeout:g} s"
+    text = str(getattr(reason, "strerror", None) or reason or "").strip()
+    return text or type(reason).__name__
+
+
 def latest_release(timeout: float = 6.0) -> str | None:
-    """The newest version on GitHub Releases, or None if it cannot be reached.
+    """The newest version on GitHub Releases, or None if it cannot be reached
+    (:func:`last_answer` then says why).
 
     Read from where :data:`RELEASES_PAGE` redirects to: GitHub's API allows 60
     requests an hour from one address, which a shared office address spends."""
+    import time
+
     try:
         req = urllib.request.Request(
             RELEASES_PAGE, headers={"User-Agent": "ADB Central"}, method="HEAD"
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return _version_of_release(resp.geturl())
-    except Exception:
+            version = _version_of_release(resp.geturl())
+    except Exception as exc:
+        _LAST_ANSWER.clear()
+        _LAST_ANSWER.update(version=None, problem=_why_not(exc, timeout), at=time.time())
         return None
+    _LAST_ANSWER.clear()
+    _LAST_ANSWER.update(version=version, at=time.time(),
+                        problem=None if version else "its answer named no release")
+    return version
+
+
+def last_answer() -> dict:
+    """What the last :func:`latest_release` heard: ``version`` (None when
+    GitHub was not read), ``problem`` (why not, or None) and ``at`` (when);
+    empty before the first."""
+    return dict(_LAST_ANSWER)
+
+
+def forget_answer() -> None:
+    _LAST_ANSWER.clear()
 
 
 def wheel_url(version: str) -> str:

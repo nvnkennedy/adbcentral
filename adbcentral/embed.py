@@ -499,7 +499,7 @@ def command(exe: Optional[str] = None) -> list:
 def launch(parent: Optional[int] = None, *, exe: Optional[str] = None, hide: Sequence[str] = (),
            api_port: int = 0, timeout: float = 90.0, extra_args: Sequence[str] = (),
            layout: Optional[str] = None, theme: Optional[str] = None,
-           hosting: str = "child") -> Embedded:
+           hosting: str = "child", host_name: Optional[str] = None) -> Embedded:
     """Start ADB Central inside the window *parent* (a window handle: ``int(
     widget.winId())`` in Qt), or as a window of its own when None, and wait
     until its control API answers.
@@ -514,6 +514,8 @@ def launch(parent: Optional[int] = None, *, exe: Optional[str] = None, hide: Seq
     *hosting* (1.3.0, Windows): ``"child"`` makes ADB Central a child window of
     *parent*; ``"owned"`` a window of its own that is kept over it, so that
     neither program can freeze the other (EMBEDDING.md, "Two ways to hold it").
+    *host_name* (1.6.0): the host program's name, for what ADB Central says of
+    it ("<name> updates ADB Central"); without it, "the host program".
     Raises ADBCentralError when it did not start within
     *timeout* seconds (its first start may fetch adb and scrcpy)."""
     if hosting not in ("child", "owned"):
@@ -532,6 +534,8 @@ def launch(parent: Optional[int] = None, *, exe: Optional[str] = None, hide: Seq
         args += ["--layout", str(layout)]
     if theme:
         args += ["--theme", str(theme)]
+    if host_name:  # (an older ADB Central ignores it)
+        args += ["--host-name", str(host_name)]
     args += [str(a) for a in extra_args]
     env = dict(os.environ, **{TOKEN_ENV: token})
     try:

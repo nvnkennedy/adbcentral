@@ -52,6 +52,7 @@ class EmbedOptions:
     theme: Optional[str] = None  # the theme for this run (a theme key)
     window_ties: bool = True  # --window-ties off: gui/window_ties does nothing
     hosting: str = "child"  # how it lives there: "child" or "owned" (see owned_window)
+    host_name: Optional[str] = None  # the host program's name, for what ADB Central says of it
 
     @property
     def embedded(self) -> bool:
@@ -123,6 +124,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help="how to live there: child (a child window, the default) or owned (a window of its "
              "own laid over that one, so that neither program can freeze the other)")
     parser.add_argument(
+        "--host-name", dest="host_name", metavar="NAME",
+        help="the name of the program ADB Central lives in, for what it says of that program "
+             "(\"<NAME> updates ADB Central\")")
+    parser.add_argument(
         "--window-ties", dest="window_ties", choices=("on", "off"), type=str.lower,
         default="on", metavar="ON|OFF",
         help="off: leave the hidden ties between this program's windows and the host's as "
@@ -154,7 +159,8 @@ def parse(argv) -> EmbedOptions:
     return EmbedOptions(parent=known.parent, api_port=known.api_port,
                         handshake=known.handshake, hide=tuple(known.hide or ()),
                         layout=known.layout, theme=known.theme, hosting=known.hosting,
-                        window_ties=known.window_ties != "off")
+                        window_ties=known.window_ties != "off",
+                        host_name=(known.host_name or "").strip() or None)
 
 
 def take_token(environ=None) -> Optional[str]:
