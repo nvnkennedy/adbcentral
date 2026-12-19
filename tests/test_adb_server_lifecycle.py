@@ -14,7 +14,7 @@ import types
 
 import pytest
 
-from adbcentral import devices, tools, toolsdl
+from adbcentral import devices, scrcpy, tools, toolsdl
 
 
 class _Launcher:
@@ -446,10 +446,11 @@ def own_name(monkeypatch):
         return []
 
     monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
-    monkeypatch.setattr(devices, "_OWN_NAME", {"lookup": None, "ips": frozenset()}, raising=False)
+    monkeypatch.setattr(socket, "getfqdn", lambda host="": name)
+    monkeypatch.setattr(scrcpy, "_OWN_NAME", {"lookup": None, "since": 0.0, "ips": frozenset()})
     yield world
     world.release.set()
-    lookup = getattr(devices, "_OWN_NAME", {}).get("lookup")
+    lookup = scrcpy._OWN_NAME["lookup"]
     if lookup is not None:
         lookup.join(5)
 
