@@ -14,6 +14,11 @@ All notable changes are recorded here. Versions follow
 
 ### Fixed
 
+- Play / pause, next and previous send one key, to the app whose sound it is: with the home
+  screen in front and YouTube paused, the home screen got the media key and YouTube's own key
+  before YouTube did, and a player that reacted late got a second key that undid the first. A key
+  the device took without a change seen is a warning ("sent to …, not confirmed"), not an error;
+  previous that starts the same video again counts. The device is asked less while waiting.
 - Check for updates ends with a line that says what it found: "ADB Central 1.6.0 is the newest
   (GitHub, 09:02)", or "GitHub did not answer (no answer in 6 s)" with the reason, which looked the
   same as the newest before; and one line for adb and one for scrcpy. Inside another program it

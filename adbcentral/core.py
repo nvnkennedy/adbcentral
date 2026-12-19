@@ -2896,8 +2896,10 @@ class ADBHandler:
         """Control what plays.  *action*: play-pause | play | pause | next |
         previous | stop | fast-forward | rewind | mute.
 
-        The first five go to whatever plays, a web page too, and are checked:
-        ADBError when nothing took it (see :mod:`adbcentral.mediakeys`)."""
+        The first five go to whatever plays, a web page too, as one key, and
+        are checked: ``"→ <app>"`` when it took it, ``"sent to <app>, not
+        confirmed (…)"`` when no change was seen, ADBError when nothing could
+        take it (see :mod:`adbcentral.mediakeys`)."""
         def _do():
             if action in mediakeys.KEYS:
                 def ask():
@@ -2907,9 +2909,14 @@ class ADBHandler:
                     res = self._logged_run(f"media {action}", self._shell_args(*words), timeout=15)
                     return not self._output_failed(res, extra=("can't find service",))
 
-                took = mediakeys.press(ask, run, action)
+                took = mediakeys.press(ask, run, action,
+                                       youtube=getattr(self, "_youtube_pages", ()))
                 self._emit(logging.DEBUG, f"  -> media {action}: {took}")
-                return True
+                if took == "not known":
+                    return True
+                if took.startswith("sent to ") or took == "it plays already":
+                    return took
+                return f"→ {took}"
             r = self._logged_run(
                 f"media {action}",
                 self._shell_args("cmd", "media_session", "dispatch", action),
@@ -3125,6 +3132,8 @@ class ADBHandler:
                 return True
         self._emit(logging.INFO, f"{target}: no app or web app of its own on this device, "
                                  "so the browser gets it")
+        if word == "youtube":  # (its media keys: YouTube's own keys in those, see mediakeys)
+            self._youtube_pages = frozenset(any_link)
         return False
 
     def web_search(self, query: str, *, safe: Optional[bool] = None):
