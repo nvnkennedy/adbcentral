@@ -31,6 +31,10 @@ All notable changes are recorded here. Versions follow
   before YouTube did, and a player that reacted late got a second key that undid the first. A key
   the device took without a change seen is a warning ("sent to …, not confirmed"), not an error;
   previous that starts the same video again counts. The device is asked less while waiting.
+- What is typed into a terminal whose shell is closed, or waits for the device, is said once in the
+  log ("what is typed goes nowhere — the shell is closed; Shift+R reconnects"): typing after a
+  lost connection seemed dead, and no line said why. After a reconnect the log panel says where
+  the keyboard is.
 - A divider moved between two sessions side by side kept its place when the window was made
   small and large again at once: the grid built anew read the old place. A setting saved a
   moment later is now read back at once, and one saved at once wins over it.
