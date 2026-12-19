@@ -295,3 +295,30 @@ def test_a_menus_boxes_are_large_and_strong(qapp, name):
     assert int(box["width"][:-2]) + 2 * int(box["border"].split("px")[0]) >= 20
     for ground in ("raised", "sel"):  # (also on the row under the pointer)
         assert theme._contrast(box["border"].split()[-1], colours[ground]) >= 4.5
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_enter_on_a_session_opens_it_once_and_the_next_enters_go_to_it(window, pinned):
+    """(Found in other programs on the bench, 17.12.: Enter on a session, then
+    Enter again, opened five.)  Enter on a row opens one; the Enters after it
+    reach the session that opened, while it connects and once it has, never
+    the tree: a device opened again is another session ("full")."""
+    window.store.save({"name": "One", "type": "usb", "serial": "AAA1", "pinned": pinned})
+    window.refresh_sessions()
+    window._toggle_devices(True)
+    _wait()
+    rows = window.pinned_list if pinned else window.session_list
+    row = next(i for i in range(rows.count()) if rows.item(i).data(Qt.UserRole) == "One")
+    rows.setCurrentRow(row)
+    rows.setFocus()
+    _wait(30)
+    QTest.keyClick(rows, Qt.Key_Return)
+    _wait(60)
+    assert len(window.all_pages()) == 1
+    for press in range(4):
+        if press == 2:
+            _connect(window.current_page())
+            _wait(150)
+        QTest.keyClick(QApplication.focusWidget() or rows, Qt.Key_Return)
+        _wait(QApplication.doubleClickInterval() + 100)  # (past the double click: each a press of its own)
+    assert len(window.all_pages()) == 1, [window.page_title(p) for p in window.all_pages()]
