@@ -68,10 +68,13 @@ def test_the_stand_in_is_scrcpys_alone(stand_in):
 
 def test_the_timeout_holds_while_an_adb_client_keeps_the_output_open(stand_in, tmp_path):
     """The stand-in's child is scrcpy's adb client: it inherits the output and
-    outlives scrcpy unless it is ended with it."""
+    outlives scrcpy unless it is ended with it.  The stand-in starts slowly, as
+    Python does on a PC that is busy: with 2 s for the listing it was ended
+    before it had started its client and named it."""
     note = tmp_path / "client.pid"
     stand_in(
         "import subprocess, sys, time\n"
+        "time.sleep(3)\n"  # (a busy PC)
         "client = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
         f"open({str(note)!r}, 'w').write(str(client.pid))\n"
         "print('INFO: scrcpy-server: 1 file pushed', flush=True)\n"
@@ -81,8 +84,8 @@ def test_the_timeout_holds_while_an_adb_client_keeps_the_output_open(stand_in, t
     try:
         started = time.monotonic()
         with pytest.raises(ScrcpyError, match="timed out"):
-            scrcpy.list_displays("HU1", timeout=2.0)
-        assert time.monotonic() - started < 15  # before: when the client ended, a minute later
+            scrcpy.list_displays("HU1", timeout=10.0)
+        assert time.monotonic() - started < 30  # before: when the client ended, a minute later
         client = int(note.read_text())
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and _alive(client):
