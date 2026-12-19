@@ -19,6 +19,10 @@ All notable changes are recorded here. Versions follow
   before YouTube did, and a player that reacted late got a second key that undid the first. A key
   the device took without a change seen is a warning ("sent to …, not confirmed"), not an error;
   previous that starts the same video again counts. The device is asked less while waiting.
+- A virus scanner that reads a new adb or scrcpy file for a moment is waited for (two seconds
+  at most): the update failed with "a file in it is still in use". A pause note that another
+  ADB Central read at the very moment it was taken back stayed, and the others waited until its
+  time ran out.
 - Check for updates ends with a line that says what it found: "ADB Central 1.6.0 is the newest
   (GitHub, 09:02)", or "GitHub did not answer (no answer in 6 s)" with the reason, which looked the
   same as the newest before; and one line for adb and one for scrcpy. Inside another program it

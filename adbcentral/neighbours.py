@@ -78,10 +78,17 @@ def say(kind: str, state: str, reason: str = "", seconds: float = 60.0) -> None:
 
 
 def unsay(kind: str) -> None:
-    try:
-        os.remove(_path(kind))
-    except OSError:
-        pass
+    """Take the note back.  Windows does not remove a file that another process
+    reads at this instant: left there, the others waited until its time ran
+    out.  Half a second at most."""
+    for _ in range(50):
+        try:
+            os.remove(_path(kind))
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(0.01)
 
 
 def others(kind: str) -> List[Note]:

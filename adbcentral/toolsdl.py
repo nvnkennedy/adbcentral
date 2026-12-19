@@ -449,6 +449,20 @@ def _clear_old_copies(dest: str) -> None:
             shutil.rmtree(os.path.join(parent, name), ignore_errors=True)
 
 
+def _move_aside(folder: str, to: str, tries: int = 10) -> None:
+    """Rename *folder*; a virus scanner that reads a file in it just now is
+    waited for, two seconds at most (an adb server that runs holds its exe for
+    good: that still fails, after the wait)."""
+    for left in range(tries, 0, -1):
+        try:
+            os.rename(folder, to)
+            return
+        except PermissionError:
+            if os.name != "nt" or left == 1:
+                raise
+            time.sleep(0.2)
+
+
 @adbproc.starting()  # (never while a pause lets a host program replace these files)
 def _swap_dir(new_dir: str, dest: str) -> None:
     """Replace *dest* with *new_dir* atomically-ish: move the old directory
@@ -468,7 +482,7 @@ def _swap_dir(new_dir: str, dest: str) -> None:
     if os.path.isdir(dest):
         old = _aside(dest)
         try:
-            os.rename(dest, old)
+            _move_aside(dest, old)
         except OSError as exc:
             raise ADBError(
                 f"cannot replace {dest} — a file in it is still in use "
