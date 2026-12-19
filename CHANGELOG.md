@@ -31,6 +31,9 @@ All notable changes are recorded here. Versions follow
   before YouTube did, and a player that reacted late got a second key that undid the first. A key
   the device took without a change seen is a warning ("sent to …, not confirmed"), not an error;
   previous that starts the same video again counts. The device is asked less while waiting.
+- A divider moved between two sessions side by side kept its place when the window was made
+  small and large again at once: the grid built anew read the old place. A setting saved a
+  moment later is now read back at once, and one saved at once wins over it.
 - A saved screenshot is the device's raw screen, made into a PNG on the PC: a head unit took
   3 to 6 s to make the PNG of its 7680 x 1260 screen itself. "Taking the picture…" shows at
   once with the display and its size, and the saved line says how long each step took. A

@@ -567,6 +567,12 @@ def save(data: dict) -> None:
 
 
 def get(key: str, default=None):
+    # A value set for later is already this value (see set_later).  Read
+    # without the lock: a read never waits for a write (one held up by another
+    # process holds the lock), and one look into a dict is whole by itself.
+    waiting = _pending.get(key, _NOT_SET)
+    if waiting is not _NOT_SET:
+        return _copy_value(waiting)
     loaded = _cached_if_current()
     if loaded is None:
         with _LOCK:
@@ -588,6 +594,9 @@ def update(changes: dict) -> None:
     if not changes:
         return
     with _LOCK, _file_lock(settings_file()):
+        for key, value in changes.items():  # (a value set now wins over one set for later)
+            if _pending.get(key, _NOT_SET) is not value:
+                _pending.pop(key, None)
         data = _load_for_change()
         data.update(changes)
         save(data)
@@ -600,6 +609,7 @@ def set(key: str, value) -> None:
 
 # ---- debounced writes (e.g. Ctrl+wheel zoom: many notches, one fsync) ----
 _pending: dict = {}
+_NOT_SET = object()
 _pending_timer = None
 _PENDING_DELAY_S = 0.6
 
@@ -609,6 +619,7 @@ def set_later(key: str, value, delay: float = _PENDING_DELAY_S) -> None:
 
     Repeated calls coalesce into a single write, so zooming a terminal with
     the mouse wheel no longer fsyncs settings.json on the UI thread per notch.
+    :func:`get` returns the new value at once.
     """
     global _pending_timer
     with _LOCK:
@@ -628,13 +639,19 @@ def flush_pending() -> None:
             _pending_timer.cancel()
             _pending_timer = None
         changes = dict(_pending)
-        _pending.clear()
     if not changes:
         return
     try:
         update(changes)
     except (OSError, ValueError) as exc:
         warnings.warn(f"ADB Central could not save settings: {exc}", RuntimeWarning, stacklevel=2)
+    finally:
+        # (only now: until it is in the file, get reads it from here; one set
+        # again meanwhile stays for its own write)
+        with _LOCK:
+            for key, value in changes.items():
+                if _pending.get(key, _NOT_SET) is value:
+                    del _pending[key]
 
 
 import atexit  # noqa: E402  (registered after flush_pending exists)

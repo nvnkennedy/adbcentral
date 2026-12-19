@@ -79,3 +79,23 @@ def test_the_unused_ribbon_density_setting_is_gone(settings_file):
     settings_file.write_text(json.dumps({"compact_ribbon": False, "theme": "slate"}),
                              encoding="utf-8")
     assert settings.get("theme") == "slate"
+
+
+def test_a_value_set_for_later_is_read_back_at_once(settings_file):
+    """A divider moved, then the window made small and large again within the
+    0.6 s before the write: the grid built anew read the old place (GitHub's
+    Windows runner, 19.12.: half and half instead of 61 %)."""
+    settings.set_later("grid_shares", ["0.61", "0.5", "0.5"], delay=30)
+    try:
+        assert settings.get("grid_shares") == ["0.61", "0.5", "0.5"]
+    finally:
+        settings.flush_pending()
+    assert settings.get("grid_shares") == ["0.61", "0.5", "0.5"]
+
+
+def test_a_value_set_now_wins_over_one_set_for_later(settings_file):
+    settings.set_later("brief", "dark", delay=30)
+    settings.set("brief", "light")
+    assert settings.get("brief") == "light"
+    settings.flush_pending()  # (the older one is not written over it)
+    assert settings.get("brief") == "light"
