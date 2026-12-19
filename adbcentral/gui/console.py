@@ -1273,9 +1273,9 @@ class AnsiConsole(QPlainTextEdit):
             self._commit_edit("")
             self._line = ""
             self._cpos = 0
-            if show_disconnect_notice:
-                self.key_notice("[shell disconnected]  Press ", "Shift+R", " to reconnect",
-                                theme.ECHO_ERROR)
+            if show_disconnect_notice:  # (a rule with the time, as every reconnect line)
+                self.key_notice(f"──── shell closed {time.strftime('%H:%M:%S')} ·", "Shift+R",
+                                "reconnects ────", theme.ECHO_ERROR)
 
     def set_emulate_prompt(self, enabled: bool):
         """Enable or disable synthetic Android shell prompt emulation."""

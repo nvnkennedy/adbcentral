@@ -586,7 +586,7 @@ def test_typing_reaches_the_shell_after_a_reconnect(qapp, how):
         _ready(qapp, widget)
         if how == "dropped":  # the device went: its shell ends
             handler.sessions[0].close()
-            assert _pump(qapp, lambda: "disconnected" in term.toPlainText()), term.toPlainText()[-300:]
+            assert _pump(qapp, lambda: "shell closed" in term.toPlainText()), term.toPlainText()[-300:]
         elif how == "paused":  # the adb server restarts
             widget.pause_for_adb_restart()
             _pump(qapp, lambda: False, timeout=0.2)

@@ -7,6 +7,8 @@ screen instead of leaving a blank line; anywhere else it is a line feed."""
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytest.importorskip("PySide6")
@@ -477,7 +479,6 @@ def test_android_stop_shows_one_prompt_after_the_notice(qapp, monkeypatch):
         widget.deleteLater()
 
 
-CLOSED = "[shell disconnected]  Press  Shift+R  to reconnect"
 
 
 def test_the_key_that_reconnects_stands_out(qapp, monkeypatch):
@@ -510,16 +511,15 @@ def test_android_disconnect_and_reconnect_leave_no_blank_lines(qapp, monkeypatch
         _out(term, "log line\n")
         widget._on_reader_closed()
         _render(term)
-        assert term.toPlainText().endswith(f"{ANDROID}logcat\nlog line\n{CLOSED}\n")
+        assert re.search(rf"{re.escape(ANDROID)}logcat\nlog line\n{_CLOSED.pattern}\n$", term.toPlainText())
         widget.reconnect(focus=False)
         _render(term)
-        assert term.toPlainText().endswith(f"log line\n{CLOSED}\n{ANDROID}")
+        assert re.search(rf"log line\n{_CLOSED.pattern}\n{_BACK.pattern}\n{re.escape(ANDROID)}$",
+                         term.toPlainText()), term.toPlainText()[-300:]
         widget.pause_for_adb_restart()
         _render(term)
-        assert term.toPlainText().endswith(
-            f"{CLOSED}\n{ANDROID}\n"
-            "  ↻  ADB server restarting — this shell will reconnect automatically.\n"
-        )
+        assert re.search(rf"{re.escape(ANDROID)}\n{_LOST.pattern}\n  ADB server restarting\n$",
+                         term.toPlainText()), term.toPlainText()[-300:]
     finally:
         widget.close_panel()
         widget.deleteLater()
@@ -570,3 +570,77 @@ def test_enter_with_text_selected_copies_it_and_runs_nothing(qapp):
         assert sent[-1] == b"dir\n"
     finally:
         con.deleteLater()
+
+
+# ---- reconnect lines (picture R5-D, the same in every terminal of the four programs)
+_LOST = re.compile(r"──── connection lost \d\d:\d\d:\d\d · reconnects when the device is back ────")
+_BACK = re.compile(r"──── reconnected \d\d:\d\d:\d\d · was away \d+:\d\d ────")
+_CLOSED = re.compile(r"──── shell closed \d\d:\d\d:\d\d · Shift\+R reconnects ────")
+
+
+def _color_of(term, text):
+    return term.document().find(text).charFormat().foreground().color().name()
+
+
+def test_a_lost_connection_is_one_grey_rule_and_each_new_state_once(qapp, monkeypatch):
+    from adbcentral.gui import theme
+
+    widget = _android(qapp, monkeypatch)
+    try:
+        term = widget.term
+        widget._show_banner_and_prompt()
+        widget.pause_for_adb_restart()
+        widget.pause_for_adb_restart()  # the same state again: no line
+        widget._pause_notice()
+        widget.pause_for_device_reboot()  # a new state: one line
+        _render(term)
+        text = term.toPlainText()
+        assert len(_LOST.findall(text)) == 1, text
+        assert text.count("  ADB server restarting\n") == 1 and text.count("  Device rebooting\n") == 1, text
+        assert "will reconnect automatically" not in text
+        assert _color_of(term, "connection lost") == theme.ECHO_LOST
+        assert _color_of(term, "Device rebooting") == theme.ECHO_LOST
+    finally:
+        widget.close_panel()
+        widget.deleteLater()
+
+
+def test_back_is_a_green_rule_with_the_time_away(qapp, monkeypatch):
+    from adbcentral.gui import theme
+
+    widget = _android(qapp, monkeypatch)
+    try:
+        term = widget.term
+        widget._show_banner_and_prompt()
+        widget.pause_for_adb_restart()
+        widget.reconnect(focus=False)
+        _render(term)
+        text = term.toPlainText()
+        assert len(_BACK.findall(text)) == 1 and text.index("connection lost") < text.index("reconnected"), text
+        assert _color_of(term, "reconnected") == theme.ECHO_BACK
+        widget.reconnect(focus=False)  # nothing was lost: no line
+        _render(term)
+        assert len(_BACK.findall(term.toPlainText())) == 1
+    finally:
+        widget.close_panel()
+        widget.deleteLater()
+
+
+def test_a_closed_shell_is_a_red_rule_naming_shift_r_and_back_says_how_long(qapp, monkeypatch):
+    from adbcentral.gui import theme
+
+    widget = _android(qapp, monkeypatch)
+    try:
+        term = widget.term
+        widget._show_banner_and_prompt()
+        widget._on_reader_closed()
+        _render(term)
+        text = term.toPlainText()
+        assert len(_CLOSED.findall(text)) == 1, text
+        assert _color_of(term, "shell closed") == theme.ECHO_ERROR
+        widget.reconnect(focus=False)
+        _render(term)
+        assert len(_BACK.findall(term.toPlainText())) == 1
+    finally:
+        widget.close_panel()
+        widget.deleteLater()

@@ -14,6 +14,7 @@
   as a device-terminal shell.
 """
 
+import re
 import pytest
 
 pytest.importorskip("PySide6")
@@ -151,7 +152,8 @@ def test_a_terminal_first_shown_during_the_hold_opens_after_it(qapp, device_tab)
     tab.show_subtab("shell")
     widget = tab.shell.android_widget
     widget.update_identity({"kind": "phone"})
-    assert _pump(qapp, lambda: "reconnect automatically" in widget.term.toPlainText())
+    assert _pump(qapp, lambda: "the shell opens when the device is back" in widget.term.toPlainText())
+    assert "connection lost" not in widget.term.toPlainText()  # (it never had one)
     assert device.shells == [] and not widget.term._alive
     tab._release_terminals()
     assert _pump(qapp, lambda: len(device.shells) == 1)
@@ -171,8 +173,8 @@ def test_a_failed_adb_restart_offers_reconnect_and_frees_the_shell(qapp, device_
     tab.finish_adb_restart(False)
     assert not tab.btn_reconnect.isHidden()
     assert not widget._adb_restart_paused
-    assert _pump(qapp, lambda: "ADB restart failed — press Reconnect or Restart shell"
-                 in widget.term.toPlainText())
+    assert _pump(qapp, lambda: re.search(r"──── ADB restart failed \d\d:\d\d:\d\d · Reconnect or "
+                                         r"Restart shell opens it again ────", widget.term.toPlainText()))
     widget.restart_shell()
     assert len(device.shells) == 2 and widget.term._alive
     _settle(qapp, widget, "PD2318:/ $ ")
@@ -187,8 +189,10 @@ def test_a_successful_adb_restart_brings_the_terminal_shell_back(qapp, device_ta
     assert device.shells[1].tty
     _settle(qapp, widget, "PD2318:/ $ ")
     text = widget.term.toPlainText()
-    assert text.endswith("ADB server restarting — this shell will reconnect automatically.\n"
-                         "PD2318:/ $ ")
+    assert re.search(r"──── connection lost \d\d:\d\d:\d\d · reconnects when the device is back ────\n"
+                     r"  ADB server restarting\n"
+                     r"──── reconnected \d\d:\d\d:\d\d · was away \d+:\d\d ────\n"
+                     r"PD2318:/ \$ $", text), text[-400:]
 
 
 def test_a_reboot_pauses_the_terminal_shell_and_brings_it_back(qapp, device_tab):
@@ -199,11 +203,11 @@ def test_a_reboot_pauses_the_terminal_shell_and_brings_it_back(qapp, device_tab)
     tab._reboot_in_progress = True
     tab.shell.pause_for_device_reboot()
     assert not device.shells[0].running
-    assert _pump(qapp, lambda: "Device rebooting — this shell will reconnect automatically."
-                 in widget.term.toPlainText())
+    assert _pump(qapp, lambda: "  Device rebooting\n" in widget.term.toPlainText())
     tab._on_reconnected(True)  # the device is back
     assert len(device.shells) == 2 and device.shells[1].tty
     # a rebooted device's shell starts at / (and so does the prompt)
     assert b"cd " not in device.shells[1].sent[0]
-    _settle(qapp, widget, "reconnect automatically.\nPD2318:/ $ ")
+    _settle(qapp, widget, " ────\nPD2318:/ $ ")
+    assert "──── reconnected " in widget.term.toPlainText()
     assert widget.term._cwd == "/"

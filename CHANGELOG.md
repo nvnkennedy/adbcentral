@@ -14,6 +14,10 @@ All notable changes are recorded here. Versions follow
 
 ### Changed
 
+- The Android terminal's reconnect lines, the same in every terminal: a grey rule "connection
+  lost 14:49:02 · reconnects when the device is back" with each new state once under it, a
+  green rule "reconnected 14:51:40 · was away 2:38", a red rule "shell closed 14:58:10 · Shift+R
+  reconnects". A state is never written twice.
 - Every card is in one column at the lower right of the window: an error card stood in the
   middle at the bottom. The error card is the lowest, the activity card on top.
 

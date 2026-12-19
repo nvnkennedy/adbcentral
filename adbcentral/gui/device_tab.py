@@ -3599,7 +3599,8 @@ class _LocalShellWidget(_TerminalWidgetBase):
         (command, cwd), self._adb_resume = self._adb_resume, None
         if not (self.session and self.session.running):
             return
-        self.term.notice(f"↻  device back — reopening adb shell in {cwd}", theme.ECHO_WARN)
+        self.term.notice(f"──── device back {time.strftime('%H:%M:%S')} · reopening adb shell in "
+                         f"{cwd} ────", theme.ECHO_BACK)
         self._send_adb_shell(command, cwd)
 
     def reopen(self):
@@ -4037,6 +4038,10 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._banner_pending = False
         self._banner_waited = False
         self._adb_restart_paused = False
+        # The connection went (picture R5-D): when, and the states said since
+        # (each once); None while it is there.
+        self._lost_at = None
+        self._lost_states = []
         self._pause_reason = ""
         # "unknown": the next shell open asks the device for user@host;
         # "pending": the tab's connect-time probe will deliver it;
@@ -4892,7 +4897,9 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._opened_by_fallback = False
         if held:
             self.term.feed(held)  # what the shell printed before it ended
-        self.term.set_alive(False)
+        self.term.set_alive(False)  # (its red rule: closed, Shift+R reconnects)
+        if self._lost_at is None:
+            self._lost_at, self._lost_states = time.time(), []
         self.disconnected.emit()
 
     def _fall_back_to_pipe(self, text: str) -> None:
@@ -4966,8 +4973,37 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self.term._cwd = self.term._prev_cwd = "/"  # where a new adb shell starts
         if self._open(focus=focus):
             self.term.set_alive(True)
+            self._back()
         if focus:
             self.focus_terminal()
+
+    def _lost(self, state: str = "") -> None:
+        """The connection went: one grey rule with the time, then each new
+        *state* once, in grey under it (picture R5-D: never a line twice)."""
+        if self._lost_at is None:
+            self._lost_at, self._lost_states = time.time(), []
+            self._lost_waiting = not self._opened_at  # (never open yet: nothing was lost)
+            if self._lost_waiting:
+                self.term.notice(f"──── waiting {time.strftime('%H:%M:%S')} · the shell opens when "
+                                 "the device is back ────", theme.ECHO_LOST)
+            else:
+                self.term.notice(f"──── connection lost {time.strftime('%H:%M:%S')} · reconnects "
+                                 "when the device is back ────", theme.ECHO_LOST)
+        if state and state not in self._lost_states:
+            self._lost_states.append(state)
+            self.term.notice(f"  {state}", theme.ECHO_LOST, new_stream=False)
+
+    def _back(self) -> None:
+        """The shell is open again after a loss: a green rule with the time and
+        how long it was away."""
+        if self._lost_at is None:
+            return
+        away = max(0, int(time.time() - self._lost_at))
+        self._lost_at, self._lost_states = None, []
+        if getattr(self, "_lost_waiting", False):
+            return  # (its first open: its prompt says it)
+        self.term.notice(f"──── reconnected {time.strftime('%H:%M:%S')} · was away "
+                         f"{away // 60}:{away % 60:02d} ────", theme.ECHO_BACK)
 
     def pause_for_device_reboot(self):
         """Close only the Android stream while the device is rebooting.
@@ -4995,10 +5031,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._pause_notice()
 
     def _pause_notice(self):
-        self.term.notice(
-            f"  ↻  {self._pause_reason} — this shell will reconnect automatically.",
-            theme.ECHO_WARN,
-        )
+        self._lost(self._pause_reason)
 
     def adb_restart_failed(self):
         """Restart ADB failed, so nothing reconnects this shell by itself: say
@@ -5008,7 +5041,8 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         self._adb_restart_paused = False
         if self._started:
             self.term.notice(
-                "ADB restart failed — press Reconnect or Restart shell", theme.ECHO_ERROR
+                f"──── ADB restart failed {time.strftime('%H:%M:%S')} · Reconnect or Restart "
+                "shell opens it again ────", theme.ECHO_ERROR
             )
 
     def _on_prompt(self, is_root, identity=""):
