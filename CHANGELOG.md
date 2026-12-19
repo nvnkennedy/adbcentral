@@ -12,6 +12,11 @@ All notable changes are recorded here. Versions follow
 - The event `update_requested`: Check for updates inside another program tells that program to
   update ADB Central (EMBEDDING.md, Events).
 
+### Changed
+
+- Every card is in one column at the lower right of the window: an error card stood in the
+  middle at the bottom. The error card is the lowest, the activity card on top.
+
 ### Fixed
 
 - Play / pause, next and previous send one key, to the app whose sound it is: with the home
