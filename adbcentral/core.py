@@ -3123,12 +3123,12 @@ class ADBHandler:
                                      "-d", target, "-p", package), timeout=20)
                 if not self._output_failed(res):
                     self._emit(logging.INFO, f"{target}: opened by {package}")
-                    if word == "youtube":
+                    # (its web app: a page with YouTube's letters; YouTube's own
+                    # app has media controls, its media keys are the keys)
+                    if word == "youtube" and package not in self._URL_APPS[hint]:
                         self._youtube_pages = frozenset({package})
                     return True
             elif self._launch_package(package):
-                if word == "youtube":
-                    self._youtube_pages = frozenset({package})
                 return True
         for component in named:  # (an installed web app: an icon of its own, no link)
             res = self._logged_run(f"start {component}",

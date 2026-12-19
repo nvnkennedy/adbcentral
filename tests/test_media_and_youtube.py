@@ -46,7 +46,7 @@ class _Device:
 
     def run(self, words):
         self.sent.append(words[:3] if words[0] == "cmd" else words)
-        toggles = {"started": "paused", "paused": "started"}
+        toggles = {"started": "paused", "paused": "started", "stopped": "started"}
         if words[:2] == ["cmd", "media_session"]:
             if self.session:
                 if words[3] == "previous" and self.position is not None:
@@ -280,3 +280,22 @@ def test_a_look_that_fails_after_the_key_is_no_error():
     said = mk.press(ask, device.run, "pause", wait=lambda s: now.__setitem__(0, now[0] + s),
                     clock=lambda: now[0])
     assert said.startswith("sent to com.maker.youtube, not confirmed") and len(device.sent) == 1
+
+
+def test_a_page_whose_paused_player_says_stopped_still_gets_the_key():
+    """A web page may stop its sound when it pauses: that is still its player."""
+    device = _Device(page="stopped", owner=BROWSER, hears=("keyevent 39",))
+    device.press("play-pause", youtube={BROWSER})
+    assert device.sent == [["input", "keyevent", "39"]]
+
+
+def test_the_youtube_app_itself_is_not_marked_for_youtubes_letters(fake_adb):
+    from test_engine_cli_features import handler as make
+
+    anyone = f"  {BROWSER}/.Main"
+    fake_adb.add("@@B", stdout="\n".join(
+        [anyone, "  com.google.android.youtube/.UrlActivity", "@@B", anyone, "@@L", anyone, "@@E"]))
+    fake_adb.add("am start", stdout="Starting: Intent { }")
+    device = make()
+    assert device.open_url("youtube") is True
+    assert not device._youtube_pages  # (an app has media controls: its own keys are the media keys)

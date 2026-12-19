@@ -97,13 +97,17 @@ class Playing:
 
     def own_player(self, app: str):
         """The state of *app*'s own player (one in its process) that counts:
-        "started", "paused", or "" for none (an idle one, the sounds of a home
-        screen, is none); None when the device did not say whose they are."""
+        "started", "paused" (also one that says stopped: a web page may stop
+        its sound when it pauses), or "" for none (an idle or released one, the
+        sounds of a home screen, is none); None when the device did not say
+        whose they are."""
         if self.owners is None:
             return None
         states = {self.players.get(piid) for piid, pid in self.player_pids.items()
                   if self.owners.get(pid) == app}
-        return "started" if "started" in states else "paused" if "paused" in states else ""
+        if "started" in states:
+            return "started"
+        return "paused" if states & {"paused", "stopped"} else ""
 
 
 def _state(text: str) -> str:
