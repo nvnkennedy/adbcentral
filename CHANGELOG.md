@@ -3,6 +3,17 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.6.2
+
+### Fixed
+
+- On a Mac whose own name never resolves, asking whether the adb server is shared (the window
+  does, and `adbcentral serve`) waited for good: macOS has no 127.0.0.2, so ADB Central looked
+  up this PC's own name, and that look-up never came back. It now takes the address connections
+  leave this PC from (asking no name) and waits for its own name 1 s at most.
+- The same look-up told whether an adb server given by address is this PC's own (the device list
+  and the mirror ask it): it waits 1 s at most too.
+
 ## 1.6.1
 
 ### Fixed
