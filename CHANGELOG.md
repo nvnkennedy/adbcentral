@@ -3,6 +3,13 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.6.1
+
+### Fixed
+
+- Pause when nothing plays says "it is paused already" (or "nothing plays") and sends no key, as Play
+  says "it plays already": it was a red error, "nothing is playing on the device".
+
 ## 1.6.0
 
 ### Added
