@@ -54,11 +54,13 @@ class Playing:
         # {pid: app} of the processes that play; None when the device did not say
         self.owners = None
         if told:
-            self.owners = {}
+            named = {}
             for line in owners.splitlines():
                 words = line.split()
                 if len(words) >= 2 and words[0].isdigit():
-                    self.owners[words[0]] = words[1].split(":")[0]  # (an app's other process: its app)
+                    named[words[0]] = words[1].split(":")[0]  # (an app's other process: its app)
+            # (no name at all: its processes could not be read - not "nobody's")
+            self.owners = named if named or "piid:" not in audio.lower() else None
         # {package: (state, what is on, item)} of the active sessions, first one
         # first, and {package: position in ms} (a track started again: it jumps back)
         self.sessions = {}
@@ -93,12 +95,15 @@ class Playing:
     def playing(self) -> bool:
         return self.sounding or any(state == "playing" for state, *_rest in self.sessions.values())
 
-    def plays_itself(self, app: str):
-        """Whether *app* makes a sound of its own (a player in its process);
-        None when the device did not say whose the sounds are."""
+    def own_player(self, app: str):
+        """The state of *app*'s own player (one in its process) that counts:
+        "started", "paused", or "" for none (an idle one, the sounds of a home
+        screen, is none); None when the device did not say whose they are."""
         if self.owners is None:
             return None
-        return any(self.owners.get(pid) == app for pid in self.player_pids.values())
+        states = {self.players.get(piid) for piid, pid in self.player_pids.items()
+                  if self.owners.get(pid) == app}
+        return "started" if "started" in states else "paused" if "paused" in states else ""
 
 
 def _state(text: str) -> str:
@@ -107,16 +112,16 @@ def _state(text: str) -> str:
         number.group(0) if number else "", text.lower())
 
 
-def _took(action: str, before: Playing, now: Playing) -> bool:
-    """Whether *action* has shown an effect."""
+def _took(action: str, before: Playing, now: Playing, target: str = "") -> bool:
+    """Whether *action* to *target* has shown an effect."""
     if action in ("next", "previous"):
         if now.sessions != before.sessions:
             return True
-        if action == "previous":  # (the same track from its start: its position jumps back)
-            for app, then in before.positions.items():
-                position = now.positions.get(app)
-                if then is not None and position is not None and position + 1500 < then:
-                    return True
+        if action == "previous" and target:  # (the same track from its start: back to its start)
+            then, position = before.positions.get(target), now.positions.get(target)
+            if then is not None and position is not None and position < then and (
+                    position <= 1500 or position + 1500 < then):
+                return True
         # (a page's player: the old sound ends, and another begins)
         return set(now.players) != set(before.players)
     if action == "play":
@@ -129,7 +134,9 @@ def _took(action: str, before: Playing, now: Playing) -> bool:
 
 
 def _is_youtube(app: str, youtube) -> bool:
-    return bool(app) and ("youtube" in app.lower() or app in set(youtube or ()))
+    """Whether YouTube is open in *app*: one ADB Central opened it in (a
+    browser, its web app); a name alone does not say so."""
+    return bool(app) and app in set(youtube or ())
 
 
 def press(ask, run, action: str, *, wait=time.sleep, clock=time.monotonic, youtube=()) -> str:
@@ -137,8 +144,8 @@ def press(ask, run, action: str, *, wait=time.sleep, clock=time.monotonic, youtu
     ``"sent to <app>, not confirmed (…)"`` when no change was seen.
 
     *ask()* returns what :data:`ASK` prints, *run(words)* runs a device
-    command and says whether it worked.  *youtube*: the apps YouTube was
-    opened in (a browser), besides any with "youtube" in its name.  Raises
+    command and says whether it worked.  *youtube*: the apps ADB Central
+    opened YouTube in (a browser, its web app).  Raises
     ADBError when nothing could take it, or the device refused the key."""
     said = ask()
     if "@@I" not in said:  # (a device that tells nothing: as Android does it)
@@ -158,9 +165,11 @@ def press(ask, run, action: str, *, wait=time.sleep, clock=time.monotonic, youtu
     # web page).  When the device does not say whose the sounds are: the old
     # guess, a sound while no session plays.  (A head unit's radio always has a
     # session: what sounds, or did, without one that plays is the page in front.)
-    own = before.plays_itself(front) if front else False
-    if own is None:
+    state = before.own_player(front) if front else ""
+    if state is None:
         own = bool(before.players) and not playing
+    else:  # (a session that plays wins over a page that waits)
+        own = state == "started" or (state == "paused" and not playing)
     if front and own and front not in before.sessions:
         target = front
         if _is_youtube(front, youtube) and not before.typing:
@@ -179,7 +188,11 @@ def press(ask, run, action: str, *, wait=time.sleep, clock=time.monotonic, youtu
     until = clock() + SETTLE_S
     while True:
         wait(POLL_S)
-        if _took(action, before, Playing(ask())):
+        try:
+            now = ask()
+        except Exception:  # (the key went: a look that failed is no change seen, never an error)
+            now = ""
+        if "@@I" in now and _took(action, before, Playing(now), target):  # (no answer: no change)
             return target
         if clock() >= until:
             return f"sent to {target}, not confirmed (no change seen in {SETTLE_S:g} s)"

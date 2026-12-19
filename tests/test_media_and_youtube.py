@@ -197,3 +197,86 @@ def test_the_browser_that_got_youtube_counts_as_youtube(fake_adb):
     device = make()
     assert device.open_url("youtube") is True
     assert BROWSER in device._youtube_pages
+
+
+# ---- the second reader's cases (19.12.)
+def test_a_playing_session_wins_over_a_paused_page_in_front():
+    """The radio plays, a paused YouTube page is in front: Pause is for the radio;
+    YouTube's k would have started the video while the radio went on."""
+    device = _Device(session=["com.radio", "PLAYING", "FM"], page="paused", owner=BROWSER,
+                     hears=("keyevent 39",))
+    assert device.press("pause", youtube={BROWSER}) == "com.radio"
+    assert device.sent == [["cmd", "media_session", "dispatch"]] and device.page == "paused"
+
+
+def test_an_idle_player_of_the_app_in_front_makes_it_no_page():
+    """A home screen keeps an idle player (its sounds): the key is still YouTube's."""
+    device = _Device(session=["com.maker.youtube", "PAUSED", "a video"], page="idle",
+                     front="com.maker.home", owner="com.maker.home")
+    assert device.press("next") == "com.maker.youtube"
+    assert device.sent == [["cmd", "media_session", "dispatch"]]
+
+
+def test_an_empty_answer_while_waiting_is_no_change():
+    """adb did not answer one look: that is not "it took it"."""
+    device = _Device(session=["com.maker.youtube", "PLAYING", "a video"], late=5.0)
+    asked = []
+
+    def ask():
+        asked.append(1)
+        return device.ask() if len(asked) == 1 else ""
+
+    now = device.now
+    said = mk.press(ask, device.run, "pause", wait=lambda s: now.__setitem__(0, now[0] + s),
+                    clock=lambda: now[0])
+    assert said.startswith("sent to com.maker.youtube, not confirmed")
+
+
+def test_a_device_that_names_no_app_for_a_sound_is_guessed_as_before():
+    device = _Device(page="started", owner="", hears=("keyevent 39",))
+    assert device.press("play-pause", youtube={BROWSER}) == BROWSER
+    assert device.sent == [["input", "keyevent", "39"]]
+
+
+def test_previous_from_early_in_a_track_is_taken():
+    device = _Device(session=["com.maker.youtube", "PLAYING", "a video"], position=1000)
+    assert device.press("previous") == "com.maker.youtube"
+
+
+def test_a_name_with_youtube_alone_is_no_page_of_youtube():
+    """Only where ADB Central opened YouTube itself are YouTube's letters sent."""
+    device = _Device(page="started", front="com.google.android.youtube",
+                     owner="com.google.android.youtube", hears=("keyevent 85",))
+    assert device.press("play-pause") == "com.google.android.youtube"
+    assert device.sent == [["input", "keyevent", "85"]]
+
+
+def test_the_youtube_hint_ends_with_another_link(fake_adb):
+    from test_engine_cli_features import handler as make
+
+    anyone = f"  {BROWSER}/.Main"
+    fake_adb.add("@@B", stdout="\n".join([anyone, "@@B", anyone, "@@L", anyone, "@@E"]))
+    fake_adb.add("am start", stdout="Starting: Intent { }")
+    device = make()
+    device.open_url("youtube")
+    assert BROWSER in device._youtube_pages
+    device.open_url("https://example.com/")
+    assert not device._youtube_pages
+
+
+def test_a_look_that_fails_after_the_key_is_no_error():
+    """The key went: a look that times out says "not confirmed", never an error
+    that has the user press again."""
+    device = _Device(session=["com.maker.youtube", "PLAYING", "a video"], late=5.0)
+    asked = []
+
+    def ask():
+        asked.append(1)
+        if len(asked) > 1:
+            raise ADBError("adb did not answer within 15 s")
+        return device.ask()
+
+    now = device.now
+    said = mk.press(ask, device.run, "pause", wait=lambda s: now.__setitem__(0, now[0] + s),
+                    clock=lambda: now[0])
+    assert said.startswith("sent to com.maker.youtube, not confirmed") and len(device.sent) == 1

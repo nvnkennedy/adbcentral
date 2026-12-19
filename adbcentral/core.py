@@ -3066,6 +3066,8 @@ class ADBHandler:
         def _do():
             target = self._normalise_url(self.WEB_SHORTCUTS.get(str(url).strip().lower(), url))
             hint = next((hint for hint in self._URL_APPS if hint in target.lower()), None)
+            # (where YouTube is open, for its media keys: another link opens over it)
+            self._youtube_pages = frozenset()
             if hint is not None and self._open_in_its_own(target, hint):
                 return True
             r = self._logged_run(
@@ -3121,14 +3123,20 @@ class ADBHandler:
                                      "-d", target, "-p", package), timeout=20)
                 if not self._output_failed(res):
                     self._emit(logging.INFO, f"{target}: opened by {package}")
+                    if word == "youtube":
+                        self._youtube_pages = frozenset({package})
                     return True
             elif self._launch_package(package):
+                if word == "youtube":
+                    self._youtube_pages = frozenset({package})
                 return True
         for component in named:  # (an installed web app: an icon of its own, no link)
             res = self._logged_run(f"start {component}",
                                    self._shell_args("am", "start", "-n", component), timeout=20)
             if not self._output_failed(res):
                 self._emit(logging.INFO, f"{target}: opened by {component}")
+                if word == "youtube":
+                    self._youtube_pages = frozenset({component.split("/")[0]})
                 return True
         self._emit(logging.INFO, f"{target}: no app or web app of its own on this device, "
                                  "so the browser gets it")
