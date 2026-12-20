@@ -359,9 +359,12 @@ def _stop_started_tools() -> None:
     and the adb server it started.
 
     A mirror window or an adb daemon left running keeps the device busy after
-    the app is gone. Settings → Startup turns both off.  A server ADB Central did
-    not start (Android Studio's, a script's, one already running when it
-    opened) is never stopped, and neither is one shared with other machines
+    the app is gone. Settings → Startup keeps the server for the next start,
+    or both running; ``ADBCENTRAL_KEEP_ADB_SERVER=1`` keeps the server for an
+    ADB Central a program holds, without changing the user's Settings (see
+    :func:`_keep_adb_server`).  A server ADB Central did not start (Android
+    Studio's, a script's, one already running when it opened) is never
+    stopped, and neither is one shared with other machines
     (``adbcentral serve``): it exists for them, not for this app.  The
     PowerShell / CMD terminals the closing tabs ended are waited for (briefly),
     so no shell or command they ran outlives the app.
@@ -379,9 +382,10 @@ def _stop_started_tools() -> None:
         from . import settings as settings_mod
 
         stop = settings_mod.get("stop_adb_on_exit", True)
-        keep_server = settings_mod.get("keep_adb_server", True)
+        keep_server = settings_mod.get("keep_adb_server", False)
     except Exception:
-        stop, keep_server = True, True
+        stop, keep_server = True, False
+    keep_server = _keep_adb_server(keep_server)
     if stop:
         try:
             from .. import scrcpy
@@ -410,6 +414,21 @@ def _stop_started_tools() -> None:
             end_server_launchers()  # a launcher still starting a server, never the server
     except Exception:
         pass
+
+
+def _keep_adb_server(setting: bool) -> bool:
+    """Whether the adb server ADB Central started stays when it closes:
+    ``ADBCENTRAL_KEEP_ADB_SERVER`` (``1`` keeps it, ``0`` stops it) when set,
+    else *setting* (Settings → Startup).  The variable is for a program that
+    holds ADB Central and goes on using the server after it: it sets it for
+    its own ADB Central only, where the setting is the user's, read by their
+    own ADB Central too."""
+    value = (os.environ.get("ADBCENTRAL_KEEP_ADB_SERVER") or "").strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    return bool(setting)
 
 
 # How long the way out waits on the adb server: another thread can hold its

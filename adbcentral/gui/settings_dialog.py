@@ -502,10 +502,10 @@ class SettingsDialog(QDialog):
         self.keep_adb_server.setToolTip(
             "Starting the adb server takes about 5 seconds (adb's own start and its USB scan). "
             "Left running, the next start of ADB Central shows the devices with its window, "
-            "as after Android Studio. Untick to stop the server ADB Central started when it "
+            "as after Android Studio. Off: the server ADB Central started stops when it "
             "closes."
         )
-        self.keep_adb_server.setChecked(bool(self.cfg.get("keep_adb_server", True)))
+        self.keep_adb_server.setChecked(bool(self.cfg.get("keep_adb_server", False)))
         # (it only means something while ADB Central closes what it started)
         self.keep_adb_server.setEnabled(self.stop_adb_on_exit.isChecked())
         self.stop_adb_on_exit.toggled.connect(self.keep_adb_server.setEnabled)

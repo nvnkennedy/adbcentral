@@ -51,6 +51,16 @@ def test_the_old_keep_awake_default_moves_to_scrcpys_own(monkeypatch, tmp_path):
     assert settings_mod.get("scrcpy_stay_awake") is True  # ticked since: kept
 
 
+def test_the_old_keep_the_adb_server_default_moves_to_stopping_it(monkeypatch, tmp_path):
+    """1.7.0: closing ADB Central stops the adb server it started.  Older
+    files wrote every default, "keep it for the next start" (on) too."""
+    assert settings_mod.DEFAULTS["keep_adb_server"] is False
+    _use_file(monkeypatch, tmp_path, {"settings_version": 6, "keep_adb_server": True})
+    assert settings_mod.get("keep_adb_server") is False
+    _use_file(monkeypatch, tmp_path, {"settings_version": 7, "keep_adb_server": True})
+    assert settings_mod.get("keep_adb_server") is True  # ticked since: kept
+
+
 def test_current_file_keeps_chosen_values(monkeypatch, tmp_path):
     path = _use_file(
         monkeypatch, tmp_path,
@@ -71,7 +81,7 @@ def test_upgrade_is_recorded_so_a_later_choice_sticks(monkeypatch, tmp_path):
     assert settings_mod.get("scrcpy_stay_awake") is False
     settings_mod.set("theme", "dark")
     stored = json.loads(path.read_text(encoding="utf-8"))
-    assert stored["settings_version"] == settings_mod.DEFAULTS["settings_version"] == 6
+    assert stored["settings_version"] == settings_mod.DEFAULTS["settings_version"] == 7
     settings_mod.set("scrcpy_stay_awake", True)
     settings_mod.set("term_font_size", 10)
     monkeypatch.setattr(settings_mod, "_cache", None)

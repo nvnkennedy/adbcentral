@@ -869,6 +869,12 @@ PySide6 the executable of the Windows wheel is started (see
   `adbcentral.embed` and `ADBCentralWidget`, which handle this for you. Requests that
   only read (`devices`, `tabs`, `ui`, `info`) never wait for more than half a second:
   when ADB Central's window is busy, they answer with what it showed at its last look.
+- **The adb server when ADB Central closes.** Since 1.7.0 ADB Central stops the adb server it
+  started when it closes (a server it did not start, or one shared with other PCs, it never
+  stops). A program that goes on using adb after that sets `ADBCENTRAL_KEEP_ADB_SERVER=1`
+  in the environment ADB Central starts with: it keeps the server for your ADB Central only.
+  Don't set `keep_adb_server` through [Settings](#settings) for this: that is the user's own
+  setting, which their own ADB Central reads too.
 - **Keyboard.** A click in ADB Central gives it the keyboard, as in any window.
   `/v1/focus` does the same from code while your window is the active one.
 - **Dialogs and menus** of ADB Central open in front of your window, and belong to it.

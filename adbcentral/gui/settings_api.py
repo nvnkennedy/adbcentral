@@ -273,8 +273,10 @@ def _sections() -> list:
              _field("keep_adb_server", "Keep the adb server running for the next start", "bool",
                     "Starting the adb server takes about 5 seconds (adb's own start and its USB "
                     "scan). Left running, the next start shows the devices with the window. "
-                    "Untick to stop the server ADB Central started when it closes. Only while "
-                    "stop_adb_on_exit is on (off, nothing is stopped)."),
+                    "Off: the server ADB Central started stops when it closes. Only while "
+                    "stop_adb_on_exit is on (off, nothing is stopped). Shared with the "
+                    "user's own ADB Central: a program holding ADB Central keeps the server "
+                    "for its own with ADBCENTRAL_KEEP_ADB_SERVER=1 instead."),
              _field("duplicate_device_action", "A saved target that is open", "choice",
                     "Another session without the screen: every page except Remote Control, "
                     "opened without asking. Terminal only: Android Shell, PowerShell and Command "

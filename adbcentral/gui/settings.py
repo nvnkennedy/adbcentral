@@ -51,7 +51,7 @@ SCREEN_BACKENDS = ("scrcpy", "screencap")
 
 DEFAULTS = {
     # Bumped when a stored value needs a one-time upgrade (see _load_cached).
-    "settings_version": 6,
+    "settings_version": 7,
     "theme": "dark",  # key from adbcentral.gui.theme.THEMES
     # The most recent dark and light theme: the ribbon's dark/light toggle
     # returns to these (Black / White: the only two themes since 1.2.0).
@@ -124,9 +124,10 @@ DEFAULTS = {
     # Closing ADB Central closes what it started: any scrcpy window, and the adb
     # server (unless this PC is sharing its devices with `adbcentral serve`).
     "stop_adb_on_exit": True,
-    # ...but the adb server stays for the next start (starting it takes about
-    # 5 s: adb's own start and USB scan), as after Android Studio.
-    "keep_adb_server": True,
+    # Kept for the next start instead when this is on (starting it takes
+    # about 5 s: adb's own start and USB scan), as after Android Studio.  On
+    # by default from 1.1.0 to 1.6.3.
+    "keep_adb_server": False,
     "recent_network_hosts": [],
     "recent_remote_hosts": [],
     # remembered admin login for the remote 'serve' deploy (ADB Server button).
@@ -381,6 +382,10 @@ def _load_cached() -> dict:
                 # started scrcpy as it is started by hand (scrcpy: off).
                 if version < 5 and data.get("scrcpy_stay_awake") is True:
                     data["scrcpy_stay_awake"] = DEFAULTS["scrcpy_stay_awake"]
+                # Closing ADB Central kept the adb server it started, by
+                # default, until it was made to close what it started.
+                if version < 7 and data.get("keep_adb_server") is True:
+                    data["keep_adb_server"] = DEFAULTS["keep_adb_server"]
                 # Record the upgrade so the next save stores the current version
                 # and a value chosen afterwards is never reset again.
                 data["settings_version"] = DEFAULTS["settings_version"]

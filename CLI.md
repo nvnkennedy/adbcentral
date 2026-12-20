@@ -125,6 +125,7 @@ step failed), and `logcat` streams plain lines.
 | `ADBCENTRAL_SCRCPY` | Path to the scrcpy executable to use (the same rule). |
 | `ADBCENTRAL_AUTO_FETCH=0` | Never install or update adb / scrcpy automatically (offline, CI or locked-down machines); `adbcentral update` still works. |
 | `ADBCENTRAL_SYSTEM_FETCH=0` | On Windows, never read Google's or GitHub's pages through the Windows network settings (Windows PowerShell with the system proxy, also one from a configuration script, and this account's sign-in to it); only Python's own client. |
+| `ADBCENTRAL_KEEP_ADB_SERVER` | `1`: the window leaves the adb server it started running when it closes; `0`: it stops it. Unset: Settings › Startup decides (stop, since 1.7.0). For a program that holds ADB Central and goes on using adb: the setting is the user's own. |
 | `ADBCENTRAL_AUDIO_PIPE=0` | `adbcentral audio`: scrcpy records to a file ADB Central reads as it grows, not into a pipe. |
 | `ANDROID_ADB_SERVER_PORT` | adb's own variable: moves the local adb server off port 5037. ADB Central follows it everywhere the default port applies (its server checks, the device list and `--adb-port 5037`). |
 | `VISUAL`, `EDITOR` | The editor `adbcentral edit` opens. |
