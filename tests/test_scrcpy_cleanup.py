@@ -45,12 +45,14 @@ def _sleeper(seconds=60.0):
 
 def test_a_hard_stop_ends_scrcpys_adb_clients_but_spares_the_adb_server(unclosable, monkeypatch):
     proc = _sleeper()  # "scrcpy.exe"
+    # made-up adb processes, never the stand-in's own number (a runner gave it 9001, 20.12.)
+    client, server, push, other = [p for p in range(9001, 9010) if p != proc.pid][:4]
     table = {
         proc.pid: ProcInfo(proc.pid, 1, "scrcpy.exe", 100.0),
-        9001: ProcInfo(9001, proc.pid, "adb.exe", 101.0),  # adb shell ... app_process
-        9002: ProcInfo(9002, 9001, "adb.exe", 102.0),  # the adb server that client started
-        9003: ProcInfo(9003, proc.pid, "adb.exe", 103.0),  # an adb push still running
-        9004: ProcInfo(9004, 1, "adb.exe", 90.0),  # somebody else's adb
+        client: ProcInfo(client, proc.pid, "adb.exe", 101.0),  # adb shell ... app_process
+        server: ProcInfo(server, client, "adb.exe", 102.0),  # the adb server that client started
+        push: ProcInfo(push, proc.pid, "adb.exe", 103.0),  # an adb push still running
+        other: ProcInfo(other, 1, "adb.exe", 90.0),  # somebody else's adb
     }
     ended = []
     monkeypatch.setattr(proctree, "snapshot", lambda: dict(table))
@@ -60,9 +62,9 @@ def test_a_hard_stop_ends_scrcpys_adb_clients_but_spares_the_adb_server(unclosab
         scrcpy.ScrcpySession(proc, "S1").stop(timeout=0.3)
         assert time.monotonic() - started < 10
         assert proc.poll() is not None  # scrcpy itself is gone too
-        assert sorted(ended) == sorted([proc.pid, 9001, 9003])
+        assert sorted(ended) == sorted([proc.pid, client, push])
         assert ended[-1] == proc.pid  # its children first
-        assert 9002 not in ended and 9004 not in ended
+        assert server not in ended and other not in ended
     finally:
         if proc.poll() is None:
             proc.kill()
