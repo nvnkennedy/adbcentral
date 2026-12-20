@@ -3,6 +3,28 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.7.0
+
+### Changed
+
+- Closing ADB Central stops the adb server it started, as it closes its scrcpy windows (since
+  1.1.0 the server stayed for the next start). Settings › Startup › "Keep the adb server running
+  for the next start" keeps it; a file of an earlier release has it on (it stored every default)
+  and is moved to off once. A server ADB Central did not start, or one shared with other PCs, is
+  never stopped.
+
+### Added
+
+- `ADBCENTRAL_KEEP_ADB_SERVER=1` keeps the adb server for an ADB Central a program holds, which
+  goes on using adb after it closes, without changing the user's own Settings (`0` stops it).
+
+### Fixed
+
+- Opening a device could hold the window for seconds after another program on this PC updated
+  ADB Central's own adb: the window ran the new copy to read its release, and the first run of a
+  copy just swapped in takes seconds on Windows. The window now goes on with the adb it found
+  before while the new copy is read on a thread of its own, and uses the new one from then on.
+
 ## 1.6.3
 
 ### Fixed
