@@ -3,6 +3,15 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.6.3
+
+### Fixed
+
+- A push's or a pull's progress could stand still for several seconds: one look at the copy's
+  sizes that was held up for a moment (Windows keeping a file busy) made the next look wait four
+  times as long. The pace now follows the shorter of the last two looks; looks that are always
+  slow (a great many files, a slow device) are still spaced out.
+
 ## 1.6.2
 
 ### Fixed
