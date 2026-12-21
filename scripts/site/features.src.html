@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="white">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADB Central: features</title>
+<meta name="description" content="Everything ADB Central does, one feature at a time: terminal, logcat, mirroring, file transfer, apps, device controls, phone, root, head unit displays, remote devices and more.">
+<link rel="icon" href="favicon.ico">
+@@HEAD@@
+</head>
+<body>
+
+@@NAV@@
+
+<main>
+  <section class="guide-hero">
+    <div class="wrap">
+      <h1>Everything it does</h1>
+      <p>One feature at a time: what it is for, where it is in the GUI, and the same thing on
+      the CLI and in Python. The pictures are from ADB Central 1.8.0; click one to see it in full size.
+      The dark panels marked as sketches are there to try.</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap doc">
+      <nav class="doc-toc" aria-label="Features">
+        <h2>On a device</h2>
+        <a href="#terminal">Interactive shell</a>
+        <a href="#logcat">Live logcat</a>
+        <a href="#screens">Mirroring and capture</a>
+        <a href="#files">File transfer</a>
+        <a href="#apps">Apps</a>
+        <a href="#controls">Device controls</a>
+        <a href="#phone">Phone</a>
+        <a href="#root">Root & mount</a>
+        <a href="#head-units">Head units and IVI Displays</a>
+        <h2>Across devices</h2>
+        <a href="#several">Several devices</a>
+        <a href="#remote">Remote devices</a>
+        <a href="#serve">Serve & deploy</a>
+        <h2>The program</h2>
+        <a href="#embed">Inside your own program</a>
+        <a href="#themes">Black and White</a>
+        <a href="#self-update">Sets itself up, updates itself</a>
+      </nav>
+      <div class="doc-body">
+      <article class="feature fx" id="terminal">
+        <h3>Interactive shell</h3>
+        <p class="desc">A real <code>adb shell</code> with history, tab completion, copy and paste,
+          and programs that ask for input. The same pane switches to PowerShell or Command Prompt.</p>
+        <figure class="shot">
+          <button type="button" class="zoom crop-tl" data-full="shots/terminal.png" aria-label="Show the picture in full size">
+            <img src="shots/terminal.png" width="1600" height="1000" loading="lazy" alt="ADB Central's terminal with an Android shell: getprop, df and pm commands and their output">
+          </button>
+          <figcaption>The Android shell on a vivo V2318 with Android 16. The serial is blurred.</figcaption>
+        </figure>
+        <ul class="points">
+            <li><b>Stop</b> sends a real Ctrl+C to a runaway command such as <code>logcat</code> and keeps the shell, also over a remote adb server.</li>
+            <li>PowerShell and Command Prompt have ADB Central's <code>adb</code> first on PATH and <code>ANDROID_SERIAL</code> set, so Python, Git and your own scripts run as in a normal console.</li>
+            <li><code>| findstr word</code> works in the device's shell.</li>
+            <li>When the device drops off, the terminal says since when, and reconnects for as long as the tab is open.</li>
+          </ul>
+        <div class="try">
+          <div class="con">
+            <div class="con-bar" role="tablist" aria-label="Shell">
+              <button type="button" role="tab" data-term="android" aria-selected="true">Android shell</button>
+              <button type="button" role="tab" data-term="ps" aria-selected="false">PowerShell</button>
+              <button type="button" role="tab" data-term="cmd" aria-selected="false">Command Prompt</button>
+            </div>
+            <pre class="con-out" id="term-out"></pre>
+          </div>
+          <p class="try-note">A sketch you can try: switch between the three shells.</p>
+        </div>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Open a device › Terminal</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL shell -- \
+  getprop ro.build.version.release</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>r = dev.shell("getprop ro.product.model")
+print(r.stdout, r.ok)
+
+sess = dev.open_shell()
+sess.send("ls /sdcard\n")</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#shell">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="logcat">
+        <h3>Live logcat</h3>
+        <p class="desc">Filter by level, tag, app or a live regex. Highlight marks words such as
+          <code>error|anr|crash</code> in the line without hiding the rest.</p>
+        <figure class="shot">
+          <button type="button" class="zoom crop-tl" data-full="shots/logcat.png" aria-label="Show the picture in full size">
+            <img src="shots/logcat.png" width="1600" height="1000" loading="lazy" alt="ADB Central's Logcat page: coloured log lines with the words denied, changed and Exception highlighted">
+          </button>
+          <figcaption>A filtered stream, with "denied", "changed" and "Exception" highlighted.</figcaption>
+        </figure>
+        <ul class="points">
+            <li>Under a flood the view stays responsive, and every line is archived to disk, so Save writes the complete log.</li>
+            <li>Scroll up and the view stays put while lines keep coming. <b>↓ Latest</b> shows how many came.</li>
+            <li>The Crashes preset starts a crash hunt with one click.</li>
+            <li>Logs save in colour as HTML, ANSI or RTF, or as plain text.</li>
+          </ul>
+        <div class="try">
+          <div class="con">
+            <div class="con-bar">
+              <div class="lc-levels" role="group" aria-label="Lowest level shown">
+                <button type="button" data-lv="0" aria-pressed="true" title="Verbose and up">V</button>
+                <button type="button" data-lv="1" aria-pressed="false" title="Debug and up">D</button>
+                <button type="button" data-lv="2" aria-pressed="false" title="Info and up">I</button>
+                <button type="button" data-lv="3" aria-pressed="false" title="Warnings and up">W</button>
+                <button type="button" data-lv="4" aria-pressed="false" title="Errors only">E</button>
+              </div>
+              <label class="lc-hl">Highlight
+                <input id="lc-hl" type="text" value="error|anr|crash" spellcheck="false" autocomplete="off" aria-label="Highlight regex">
+              </label>
+              <button type="button" class="push solid" id="lc-pause" aria-pressed="false">Pause</button>
+            </div>
+            <div class="lc-view">
+              <div id="lc-out" tabindex="0" aria-label="Sample log lines"></div>
+              <button type="button" id="lc-latest" hidden>↓ Latest</button>
+            </div>
+            <div class="lc-foot"><span id="lc-count">0 lines</span><span>sample lines of a head unit</span></div>
+          </div>
+          <p class="try-note">A sketch you can try: pick a level, change the highlight, scroll up and watch ↓ Latest count.</p>
+        </div>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Open a device › Logcat › Start</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL logcat --tag ActivityManager \
+  --match "ANR|FATAL" --save crash.log</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.logcat(tag="ActivityManager", match="ANR",
+           on_line=print, save_to="crash.log")</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#logcat">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="screens">
+        <h3>Mirroring and capture</h3>
+        <p class="desc">scrcpy inside the tab or in a window of its own, started the way you would
+          start it by hand. On a head unit, IVI Displays puts every display side by side.</p>
+        <figure class="shot">
+        <button type="button" class="zoom" data-full="shots/remote-white.png" data-full-black="shots/remote-black.png" aria-label="Show the picture in full size">
+          <img class="only-white" src="shots/remote-white.png" width="1600" height="1000" alt="ADB Central's Remote Control page: a phone's screen in the middle, with navigation, media and quick setting buttons beside it">
+          <img class="only-black" src="shots/remote-black.png" width="1600" height="1000" alt="The same Remote Control page in the Black theme">
+        </button>
+        <figcaption>Remote Control in ADB Central 1.8.0: the device's screen, and its controls beside it.</figcaption>
+      </figure>
+        <ul class="points">
+            <li><b>Record</b> uses scrcpy's own <code>--record</code>. A red line above the picture shows the time and the file until you press Stop and save.</li>
+            <li>Where scrcpy cannot run, an ADB screencap renderer shows the picture. Screenshots and recording also work over RDP.</li>
+          </ul>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Remote Control › Start screen</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL scrcpy
+adbcentral -s SERIAL scrcpy --automotive-audio
+adbcentral -s SERIAL screenshot shot.png
+adbcentral -s SERIAL record clip.mp4 --time-limit 20</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>from adbcentral import ScrcpyOptions
+
+sess = dev.mirror(ScrcpyOptions(max_size=1280, bit_rate="8M"))
+sess.wait()
+dev.screenshot("shot.png")
+dev.screen_record("clip.mp4", time_limit=20)</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#mirror">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="files">
+        <h3>File transfer</h3>
+        <p class="desc">This PC and the device side by side. Push, pull, or drag and drop, also from Explorer.</p>
+        <figure class="shot">
+          <button type="button" class="zoom crop-files" data-full="shots/files.png" aria-label="Show the picture in full size">
+            <img src="shots/files.png" width="1600" height="1000" loading="lazy" alt="ADB Central's File Transfer page: a folder of this PC on the left, the phone's /sdcard on the right, Push and Pull between them">
+          </button>
+          <figcaption>platform-tools on the PC, /sdcard on the phone.</figcaption>
+        </figure>
+        <ul class="points">
+            <li>After a folder copy both sides are compared. What is missing is copied by name, and a file that was refused is named with the reason.</li>
+            <li>Double-click opens a device file in its app on the PC, and saving sends it back to the device.</li>
+            <li>A pull over a file that exists replaces it only once the new one is whole.</li>
+            <li>New folder, rename, delete, copy and paste work in both panes.</li>
+          </ul>
+        <div class="try">
+          <div class="xfer" id="xfer">
+            <div class="xfer-panes">
+              <div class="pane" data-side="pc"><div class="pane-head">This PC<small>platform-tools</small></div><ul></ul></div>
+              <div class="pane" data-side="dev"><div class="pane-head">Device<small>/sdcard</small></div><ul></ul></div>
+            </div>
+            <div class="xfer-bar">
+              <button type="button" id="xfer-push" disabled>Push</button>
+              <button type="button" id="xfer-pull" disabled>Pull</button>
+              <span id="xfer-msg">Pick a file on either side.</span>
+              <i id="xfer-prog"></i>
+            </div>
+          </div>
+          <p class="try-note">A sketch you can try: pick a file, then Push or Pull.</p>
+        </div>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Open a device › Transfer</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL push app.apk /data/local/tmp/
+adbcentral -s SERIAL pull /sdcard/Download/log.txt .</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.push("app.apk", "/data/local/tmp/")
+dev.pull("/sdcard/Download/log.txt", "log.txt")</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#files">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="apps">
+        <h3>Apps</h3>
+        <p class="desc">List, install, uninstall, clear data, start and stop packages. Split APKs install too.</p>
+        <ul class="points">
+            <li>Third-party only filters the list down to what was installed on top of the system.</li>
+            <li><code>--grant</code> gives an app its permissions at install, so a test does not stop at a permission dialog.</li>
+            <li>Packages show in columns, and each one has Start, Stop, Clear data and Uninstall.</li>
+          </ul>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Open a device › Apps › Install APK(s)…</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL packages --third-party
+adbcentral -s SERIAL install app.apk --grant
+adbcentral -s SERIAL uninstall com.example.app</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.list_packages(third_party=True)
+dev.install("app.apk", grant_perms=True)
+dev.install_multiple(["base.apk", "split_config.apk"])
+dev.uninstall("com.example.app")</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#apps">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="controls">
+        <h3>Device controls</h3>
+        <p class="desc">One click for system keys, media, Wi-Fi, Bluetooth, airplane mode, hotspot,
+          screen and brightness. Every one is also a command and a Python call.</p>
+        <ul class="points">
+            <li><b>Wi-Fi › Connect</b> joins a known network with one click. Its password stays in Windows Credential Manager and is never on a command line or in the log.</li>
+            <li><b>Apps &amp; web</b> holds shortcuts of your own: an app of the device, or a web address.</li>
+            <li>An on-screen keyboard types into the device.</li>
+          </ul>
+        <div class="try">
+          <div class="pad" id="pad">
+            <div class="pad-row"><span>Navigation</span>
+              <button type="button" data-cli="key back" data-py='dev.keyevent("back")'>Back</button>
+              <button type="button" data-cli="key home" data-py='dev.keyevent("home")'>Home</button>
+              <button type="button" data-cli="key recents" data-py='dev.keyevent("recents")'>Recents</button>
+            </div>
+            <div class="pad-row"><span>Media</span>
+              <button type="button" data-cli="media play-pause" data-py='dev.media("play-pause")'>Play / pause</button>
+            </div>
+            <div class="pad-row"><span>Quick settings</span>
+              <button type="button" data-toggle="wifi" data-fn="set_wifi" aria-pressed="false">Wi-Fi</button>
+              <button type="button" data-toggle="bluetooth" data-fn="set_bluetooth" aria-pressed="false">Bluetooth</button>
+              <button type="button" data-toggle="airplane" data-fn="set_airplane" aria-pressed="false">Airplane mode</button>
+            </div>
+            <div class="pad-row"><span>Screen</span>
+              <button type="button" data-cli="screen off" data-py="dev.screen_off()">Screen off</button>
+              <button type="button" data-cli="screen on" data-py="dev.screen_on()">Screen on</button>
+            </div>
+            <div class="pad-out" aria-live="polite">
+              <div><span><i style="background:var(--green)"></i>CLI</span><code id="pad-cli">Press a button above.</code></div>
+              <div><span><i style="background:var(--blue)"></i>Python</span><code id="pad-py">&nbsp;</code></div>
+            </div>
+          </div>
+          <p class="try-note">A sketch you can try: every button shows the command and the Python call it stands for.</p>
+        </div>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Open a device › Remote Control › Device controls</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL key home
+adbcentral -s SERIAL media play-pause
+adbcentral -s SERIAL wifi on        # bluetooth | airplane | hotspot
+adbcentral -s SERIAL screen off
+adbcentral -s SERIAL open https://maps.google.com
+adbcentral -s SERIAL text "hello world"</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.keyevent("home"); dev.media("play-pause")
+dev.set_wifi(True); dev.set_hotspot(True); dev.screen_off()
+dev.open_url("https://maps.google.com"); dev.input_text("hello world")</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#controls">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="phone">
+        <h3>Phone</h3>
+        <p class="desc">A dialler with a keypad, Call, End and Answer, the call state, and recent calls with call back.</p>
+        <ul class="points">
+            <li>Messages open as a draft on the device, where you press Send. Nothing is sent or rung by accident.</li>
+            <li>The pill shows Idle, Ringing or In call, and Checking while the device does not answer.</li>
+            <li>A head unit without a phone gets a page that says what the device has, and a button for its own phone app.</li>
+          </ul>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Open a device › Phone</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL call 1800123456
+adbcentral -s SERIAL call-log --limit 20
+adbcentral -s SERIAL send-sms 1800123456 "on my way"</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.call("1800123456")
+dev.end_call()
+for c in dev.call_log(20):
+    print(c)
+dev.send_sms("1800123456", "on my way")</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#phone">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="root">
+        <h3>Root & mount</h3>
+        <p class="desc"><code>root</code>, <code>unroot</code>, <code>remount</code>,
+          <code>mount -o remount,rw /</code>, and verity off or on with the reboot it needs. For engineering builds.</p>
+        <ul class="points">
+            <li>Works over Wi-Fi too. ADB Central connects the device again after adbd restarts and checks that it runs as asked.</li>
+            <li>On a build that does not allow <code>adb root</code>, the item is off and says so.</li>
+            <li>The shield beside a Files page's device folder is a button for the same actions.</li>
+          </ul>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Open a device › More ▾ › Root and mount</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL root
+adbcentral -s SERIAL mount-rw
+adbcentral -s SERIAL disable-verity
+adbcentral -s SERIAL unroot</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev.root()
+dev.remount()
+dev.mount_rw()
+dev.disable_verity()</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#root">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="head-units">
+        <h3>Head units and IVI Displays</h3>
+        <p class="desc">ADB Central reads from the device whether it is an Android Automotive head
+          unit, a TV, a watch, a tablet or a phone. A head unit is then treated like one.</p>
+        <figure class="shot">
+          <div class="sketch">
+          <div class="displays" id="displays">
+            <div class="disp" data-disp="centre">
+              <div class="disp-head">Centre stack <span><button type="button" class="rec">Record</button><button type="button" class="go">Start</button></span></div>
+              <div class="recline"><i></i><span class="rectime">00:00</span><span>centre.mp4</span><button type="button" class="recstop">Stop and save</button></div>
+              <div class="screen">
+                <span class="off">not started</span>
+                <svg viewBox="0 0 200 125" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                  <rect width="200" height="125" fill="#0e1218"/>
+                  <path d="M0 30 H200 M0 78 H200 M52 0 V125 M128 0 V125" stroke="#232a34" stroke-width="7"/>
+                  <path d="M0 54 L80 54 L104 100 L200 100" stroke="#1b2029" stroke-width="5" fill="none"/>
+                  <path class="route" d="M22 112 V78 H128 V30 H178" stroke="#7ba2ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+                  <circle cx="22" cy="112" r="5" fill="#fff"/>
+                  <circle cx="178" cy="30" r="6" fill="#ffb000"/>
+                </svg>
+              </div>
+            </div>
+            <div class="disp" data-disp="cluster">
+              <div class="disp-head">Cluster <span><button type="button" class="go">Start</button></span></div>
+              <div class="screen">
+                <span class="off">not started</span>
+                <svg viewBox="0 0 200 125" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+                  <path d="M40 96 A60 60 0 0 1 160 96" fill="none" stroke="#2a303a" stroke-width="9" stroke-linecap="round"/>
+                  <path d="M40 96 A60 60 0 0 1 100 36" fill="none" stroke="#3ddc84" stroke-width="9" stroke-linecap="round"/>
+                  <line class="needle" x1="100" y1="96" x2="100" y2="44" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+                  <circle cx="100" cy="96" r="6" fill="#fff"/>
+                  <text x="100" y="118" text-anchor="middle" fill="#919cab" font-size="9">km/h</text>
+                </svg>
+              </div>
+            </div>
+            <div class="disp" data-disp="passenger">
+              <div class="disp-head">Passenger <span><button type="button" class="go">Start</button></span></div>
+              <div class="screen">
+                <span class="off">not started</span>
+                <svg viewBox="0 0 200 125" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+                  <rect x="24" y="22" width="52" height="52" rx="6" fill="#8457e8"/>
+                  <g class="eq" fill="#fff"><rect x="36" y="38" width="5" height="22"/><rect x="44" y="38" width="5" height="22"/><rect x="52" y="38" width="5" height="22"/><rect x="60" y="38" width="5" height="22"/></g>
+                  <rect x="90" y="30" width="78" height="8" rx="4" fill="#f2f5f8"/>
+                  <rect x="90" y="46" width="52" height="6" rx="3" fill="#515b69"/>
+                  <rect x="24" y="92" width="150" height="5" rx="2.5" fill="#2a303a"/>
+                  <rect class="prog" x="24" y="92" width="40" height="5" rx="2.5" fill="#3ddc84"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+          </div>
+          <figcaption>This one is a sketch you can try, not a screenshot. Press Start, then Record.</figcaption>
+        </figure>
+        <ul class="points">
+            <li><a href="#screens">IVI Displays</a> shows cluster, centre stack and passenger display side by side.</li>
+            <li>Screen sound comes as car playback, and play, pause, next and previous go the way the steering wheel sends them.</li>
+            <li>Where there is no Play Store, the App store tile asks once which app is the store and keeps the answer for that model.</li>
+          </ul>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Open a device › Remote Control › IVI Displays</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral -s SERIAL info
+adbcentral -s SERIAL scrcpy --automotive-audio
+adbcentral -s SERIAL media play-pause</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#mirror">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="several">
+        <h3>Several devices</h3>
+        <p class="desc">Up to four sessions side by side on a big screen, and tabs on a small one.</p>
+        <ul class="points">
+            <li><b>Tools › Screens</b> shows every connected device's screen at once, a head unit once per display.</li>
+            <li><b>Run a command on all devices</b> sends one command to every open device.</li>
+            <li>Pinned sessions sit beside the start page and open with one click.</li>
+            <li>One device is one entry in the session tree, with its serial under the name.</li>
+          </ul>
+        <div class="try">
+          <div class="tiles" id="tiles" data-n="2">
+            <div class="con-bar"><label>Sessions side by side</label>
+              <button type="button" data-n="1" aria-pressed="false">1</button>
+              <button type="button" data-n="2" aria-pressed="true">2</button>
+              <button type="button" data-n="4" aria-pressed="false">4</button>
+            </div>
+            <div class="tiles-grid">
+              <div class="tile"><b>Head unit</b><small>Logcat</small><i></i><i></i><i></i><i></i></div>
+              <div class="tile"><b>Phone</b><small>Terminal</small><i></i><i></i><i></i></div>
+              <div class="tile"><b>Tablet</b><small>Transfer</small><i></i><i></i><i></i><i></i></div>
+              <div class="tile"><b>Head unit 2</b><small>Remote Control</small><i></i><i></i></div>
+            </div>
+          </div>
+          <p class="try-note">A sketch you can try: one, two or four sessions.</p>
+        </div>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">+ New session</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral devices
+adbcentral -s SERIAL info</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#extras">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="remote">
+        <h3>Remote devices</h3>
+        <p class="desc">The head unit is plugged into a lab PC and you sit somewhere else. Point ADB
+          Central at that PC's adb server and work on whatever is connected there.</p>
+        <figure class="shot">
+          <div class="lab" aria-label="Your PC reaches the lab PC over the network; the devices are plugged into the lab PC">
+            <div class="box"><b>Your PC</b><small>ADB Central, or a script</small></div>
+            <div class="wire"><i></i><i></i><span>network</span></div>
+            <div class="box"><b>lab-pc-01</b><small>shares its adb server</small>
+              <ul><li>head unit</li><li>phone</li></ul>
+            </div>
+          </div>
+        </figure>
+        <ul class="points">
+            <li>Terminal, screen, files and the rest work as on a device at your own desk.</li>
+            <li>The lab PC only has to share its adb server. <a href="#serve">Serve and deploy</a> sets that up.</li>
+            <li>This is the setup for a lab unit you reach over RDP.</li>
+          </ul>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Connect a device › Remote › Scan devices there</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral devices --adb-host lab-pc-01
+adbcentral --adb-host lab-pc-01 -s DEVICE \
+  shell -- pm list packages</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>dev = ADBHandler(ADBConfig(
+    adb_server_host="lab-pc-01", serial="DEVICE"))
+dev.connect()</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#remote">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="serve">
+        <h3>Serve & deploy</h3>
+        <p class="desc">Share this PC's devices with one command, or push the same setup to lab PCs
+          from your own machine over WinRM.</p>
+        <ul class="points">
+            <li><code>--startup-task</code> keeps the sharing across reboots, with nobody logged in.</li>
+            <li><code>--test</code> checks a host before anything on it is changed.</li>
+            <li>Stop sharing &amp; remove auto-start undoes all of it with one click.</li>
+            <li>Deploy uses WinRM with NTLM. Each target needs WinRM on and admin rights.</li>
+          </ul>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Device › Share this PC's devices over the network…</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code># on the PC with the device
+adbcentral serve --startup-task
+adbcentral serve --uninstall-startup
+
+# or push it to lab PCs from here
+adbcentral deploy-serve lab-pc-01 -u "DOMAIN\user" --test
+adbcentral deploy-serve lab-pc-01 lab-pc-02 -u "DOMAIN\user"</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>from adbcentral.devices import (
+    start_shared_server, install_serve_task)
+start_shared_server()
+install_serve_task()
+
+from adbcentral.remote_deploy import deploy_serve
+deploy_serve(["lab-pc-01", "lab-pc-02"],
+             "DOMAIN\\user", "password", on_status=print)</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#serve">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="embed">
+        <h3>Inside your own program</h3>
+        <p class="desc">The whole app can live in a window of your program and be driven from it.
+          It runs as a process of its own in the area you give it, follows its size, and closes with it.</p>
+        <ul class="points">
+            <li>PyQt5, PySide6, PyQt6, Qt C++, Tk, wxPython, C# WinForms and WPF, Win32, Delphi or Electron.</li>
+            <li>Your program drives it through a control API: JSON over HTTP on 127.0.0.1, with a token.</li>
+            <li><a href="https://github.com/nvnkennedy/adbcentral/blob/main/EMBEDDING.md">EMBEDDING.md</a> has every request and the code for each framework.</li>
+          </ul>
+        <div class="mode"><span class="tag py">Qt for Python</span>
+          <div class="code"><pre><code>from adbcentral.embed_qt import ADBCentralWidget
+
+view = ADBCentralWidget(hide=("menubar",))
+view.started.connect(
+    lambda: view.client.open("SERIAL", page="files"))
+layout.addWidget(view)</code></pre></div></div>
+        <div class="mode"><span class="tag py">Tk, wxPython</span>
+          <div class="code"><pre><code>from adbcentral.embed import launch
+
+tadb = launch(parent=area_window_handle)
+tadb.open("SERIAL", page="logcat")
+print(tadb.shell("SERIAL", "getprop ro.product.model"))</code></pre></div></div>
+        <div class="mode"><span class="tag cli">Any language</span>
+          <div class="code"><pre><code>ADBCentral.exe --embed-into &lt;window handle&gt;
+               --api-port 0 --handshake-file &lt;file&gt;
+
+GET  /v1/devices
+POST /v1/open    {"serial": "…", "page": "files"}
+POST /v1/device  {"serial": "…", "method": "shell", "args": ["…"]}</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#embed">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="themes">
+        <h3>Black and White</h3>
+        <p class="desc">Two themes. Black has white text and vivid colours on a black page. White has near-black text on a white one.</p>
+        <ul class="points">
+            <li>One click switches between them.</li>
+            <li>Text is 10.5 pt, and nothing is under 9 pt.</li>
+            <li>The status bar is coloured by state, and every section has its own icon colour.</li>
+            <li>The window opens on 1366 x 768 and on Full HD at 150 %.</li>
+          </ul>
+        <div class="try">
+          <div class="swatches">
+            <button type="button" class="swatch sw-white" data-theme-set="white"><b>White</b><span>near-black text on white</span><i></i><i></i><i></i></button>
+            <button type="button" class="swatch sw-black" data-theme-set="black"><b>Black</b><span>white text, vivid colours</span><i></i><i></i><i></i></button>
+          </div>
+          <p class="try-note">This site has the same two. Pick one.</p>
+        </div>
+        <p class="desc more"><a href="guide.html#extras">Step by step in the usage guide</a></p>
+      </article>
+
+      <article class="feature fx" id="self-update">
+        <h3>Sets itself up, updates itself</h3>
+        <p class="desc"><code>adb</code> and <code>scrcpy</code> install themselves on first run, and ADB Central updates itself.</p>
+        <ul class="points">
+            <li>Check for updates upgrades ADB Central from GitHub, refreshes the tools and restarts.</li>
+            <li>The Windows app, which pip cannot update, is told when a newer version is out and how to get it.</li>
+            <li><code>adbcentral doctor</code> shows what is installed and what is missing.</li>
+          </ul>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step">Tools › Check for updates</p></div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral self-update      # ADB Central, adb and scrcpy
+adbcentral upgrade-tools    # only adb and scrcpy
+adbcentral doctor           # what is installed, what is missing</code></pre></div></div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>from adbcentral import upgrade_tools
+
+upgrade_tools()</code></pre></div></div>
+        <p class="desc more"><a href="guide.html#update">Step by step in the usage guide</a></p>
+      </article>
+      </div>
+    </div>
+  </section>
+</main>
+
+@@FOOT@@
+
+<dialog class="lightbox" id="lightbox" aria-label="Picture in full size">
+  <img alt="">
+  <form method="dialog"><button aria-label="Close the picture">Close</button></form>
+</dialog>
+
+<script src="site.js"></script>
+<script src="rich.js"></script>
+</body>
+</html>

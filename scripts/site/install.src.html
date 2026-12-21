@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="white">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADB Central: install</title>
+<meta name="description" content="Install ADB Central as a Windows app or with pip, on Windows, Linux and macOS: what the first run does, how adb and scrcpy are installed, connecting the first device, updating and building from source.">
+<link rel="icon" href="favicon.ico">
+@@HEAD@@
+</head>
+<body>
+
+@@NAV@@
+
+<main>
+  <section class="guide-hero">
+    <div class="wrap">
+      <h1>Install</h1>
+      <p>Two ways, and both give you the full GUI: the Windows app, which needs no Python,
+      or the pip package, which also gives you the CLI and the Python API. The current
+      version is <b data-rel="ver">1.8.0</b><span data-rel="date"> from 21 December 2026</span>.</p>
+      <div class="guide-toc">
+        <a href="#windows">Windows app</a><a href="#pip">With pip</a><a href="#first-session">A first session</a>
+        <a href="#tools">adb and scrcpy</a><a href="#first-device">First device</a>
+        <a href="#check">Check the setup</a><a href="#update">Update</a>
+        <a href="#source">From source</a><a href="#get">Where the files are</a>
+      </div>
+      <div class="ospick" id="ospick">
+        <span>Your system</span>
+        <div class="seg" role="group" aria-label="Your system">
+          <button type="button" data-os-set="windows">Windows</button>
+          <button type="button" data-os-set="linux">Linux</button>
+          <button type="button" data-os-set="macos">macOS</button>
+        </div>
+        <small id="os-note"></small>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+
+      <article class="feature" id="windows">
+        <h3>Windows app, no Python needed</h3>
+        <p class="desc" data-os="linux macos">The app download is for Windows. On Linux and
+        macOS, install <a href="#pip">with pip</a>. This is what Windows users get:</p>
+        <ol class="stepline">
+          <li><b>Download</b><span><code data-rel="zipname">ADBCentral-1.8.0-win64.zip</code></span></li>
+          <li><b>Unzip</b><span>into a folder of its own</span></li>
+          <li><b>Double-click</b><span><code>ADBCentral.exe</code></span></li>
+        </ol>
+        <div class="firstrun" id="firstrun">
+          <div class="fr-bar"><span>ADBCentral.exe, first run</span><button type="button" id="fr-play">Double-click it</button></div>
+          <div class="fr-body">
+            <ul class="fr-steps">
+              <li>adb<span>installed through winget</span></li>
+              <li>scrcpy<span>installed through winget</span></li>
+              <li>Desktop shortcut<span>added</span></li>
+            </ul>
+            <div class="fr-start">
+              <h4><img src="icon.png" alt="" width="26" height="26">ADB Central</h4>
+              <a href="#first-device">Connect a device<small>USB, Wi-Fi or a remote PC</small></a>
+              <a href="#first-device">Save a target<small>Without connecting</small></a>
+              <a href="#first-device">Discover Wi-Fi devices<small>Android 11 and later</small></a>
+              <a href="#first-device">Pair a device<small>Wireless debugging</small></a>
+            </div>
+          </div>
+        </div>
+        <p class="try-note">A sketch of the first run. The four tiles are the app's start page.</p>
+        <p class="desc after">The first run installs <code>adb</code> and <code>scrcpy</code>
+        through winget, with no administrator prompt, and adds a desktop shortcut. From then
+        on ADB Central keeps them at their newest releases by itself, once a day.</p>
+        <p><a class="btn btn-solid" data-rel="zip" href="https://github.com/nvnkennedy/adbcentral/releases/latest">
+          Download for Windows <small data-rel="size">38 MB</small></a></p>
+      </article>
+
+      <article class="feature" id="pip">
+        <h3>With pip: CLI, Python API and GUI</h3>
+        <p class="desc">ADB Central is on PyPI. It needs Python 3.8 or newer and has no
+        other dependencies.</p>
+        <div class="code"><button class="copy" type="button" data-copy="pip install adbcentral">Copy</button>
+<pre><code>pip install adbcentral</code></pre></div>
+        <p class="desc">Then use any of these:</p>
+        <div class="table-wrap">
+          <table class="cmds">
+            <tr><th>You type</th><th>You get</th></tr>
+            <tr><td><code>adbcentral-gui</code></td><td>The app.</td></tr>
+            <tr><td><code>adbcentral &lt;command&gt;</code></td><td>The CLI. <a href="cli.html">All commands</a>.</td></tr>
+            <tr><td><code>import adbcentral</code></td><td>The Python API. <a href="guide.html">Examples for every feature</a>.</td></tr>
+          </table>
+        </div>
+        <p class="desc" data-os="windows"><b>On Windows</b> the package already includes the app: it carries
+        the same executable, which is why the download is about 37 MB, so
+        <code>adbcentral-gui</code> starts even without PySide6.</p>
+        <p class="desc" data-os="linux macos"><b>On Linux or macOS</b> the GUI runs from the Python code, so add
+        the GUI extra:</p>
+        <div class="code" data-os="linux macos"><button class="copy" type="button" data-copy='pip install "adbcentral[gui]"'>Copy</button>
+<pre><code>pip install "adbcentral[gui]"</code></pre></div>
+        <div class="table-wrap">
+          <table class="cmds">
+            <tr><th>Extra</th><th>What it adds</th></tr>
+            <tr><td><code>[gui]</code></td><td>PySide6, to run the GUI from the Python code.</td></tr>
+            <tr><td><code>[winrm]</code></td><td>The remote <code>serve</code> deploy over WinRM.</td></tr>
+            <tr><td><code>[all]</code></td><td>GUI and WinRM support together.</td></tr>
+            <tr><td><code>[completion]</code></td><td>Tab-completion for the CLI in your shell.</td></tr>
+          </table>
+        </div>
+        <p><a class="btn btn-line" href="https://pypi.org/project/adbcentral/">adbcentral on PyPI</a></p>
+      </article>
+
+      <article class="feature" id="first-session">
+        <h3>A first session</h3>
+        <p class="desc">Recorded on Windows with a phone on USB and ADB Central 1.8.0, and shortened.
+        The serial and the user folder are replaced.</p>
+        <div class="con replay">
+          <div class="con-bar"><label>PowerShell</label><button type="button" class="push" id="replay-again">Replay</button></div>
+          <pre class="con-out" id="replay-out"></pre>
+        </div>
+      </article>
+
+      <article class="feature" id="tools">
+        <h3>adb and scrcpy</h3>
+        <p class="desc">ADB Central does not ship adb or scrcpy. They install themselves on
+        first use, so they never need to be on your PATH.</p>
+        <div class="table-wrap">
+          <table class="cmds">
+            <tr><th>System</th><th>adb</th><th>scrcpy</th></tr>
+            <tr data-os-row="windows"><td>Windows</td><td>Through winget. Without winget, into <code>~/.adbcentral/tools</code>.</td><td>The same.</td></tr>
+            <tr data-os-row="macos"><td>macOS</td><td>Into <code>~/.adbcentral/tools</code>.</td><td>Install it with the system's package manager. ADB Central finds it on PATH.</td></tr>
+            <tr data-os-row="linux"><td>Linux, x86-64</td><td>Into <code>~/.adbcentral/tools</code>.</td><td>Install it with the system's package manager.</td></tr>
+            <tr><td>Other Linux</td><td>Install it with the system's package manager.</td><td>The same.</td></tr>
+          </table>
+        </div>
+        <p class="desc">Once a day ADB Central brings both to their newest releases, while
+        the adb server keeps running. Settings › Tools shows which copies run and turns this
+        off, as does <code>ADBCENTRAL_AUTO_FETCH=0</code>.</p>
+      </article>
+
+      <article class="feature" id="first-device">
+        <h3>Connect the first device</h3>
+        <p class="desc">Everything operates on one device. How you point at it is the only
+        thing that changes between USB, network and a device on another PC.</p>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <ol class="steps">
+            <li>Click <b>Connect a device</b> on the start page.</li>
+            <li>Choose how it is connected: <b>USB</b>, <b>Network</b> (IP and port) or
+            <b>Remote</b> (a device on another PC's adb server).</li>
+            <li>For Wi-Fi, <b>Discover Wi-Fi devices</b> and <b>Pair device</b> find and pair
+            wireless-debugging devices (Android 11 and later).</li>
+          </ol>
+        </div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral devices                              # what's attached here
+adbcentral -s R5CT30ABCDE info                  # a USB serial
+adbcentral -s 192.168.1.50:5555 info            # a network device
+adbcentral -s SERIAL wireless                   # USB device -> Wi-Fi adb in one step
+adbcentral --adb-host lab-pc-01 devices         # devices on another PC's server</code></pre></div>
+        </div>
+        <div class="mode"><span class="tag py">Python</span>
+          <div class="code"><pre><code>from adbcentral import ADBHandler, ADBConfig
+
+dev = ADBHandler(ADBConfig(serial="R5CT30ABCDE"))
+dev.connect()</code></pre></div>
+        </div>
+        <p class="desc">The <a href="guide.html#connect">usage guide</a> goes on from here.</p>
+      </article>
+
+      <article class="feature" id="check">
+        <h3>Check the setup</h3>
+        <div class="code"><pre><code>adbcentral doctor           # report what's installed / missing
+adbcentral version          # the releases of ADB Central, adb and scrcpy, and where they are
+adbcentral tools status     # which copies run, the newest releases, every other copy
+adbcentral tools doctor     # why Google or GitHub can or cannot be reached from this PC</code></pre></div>
+      </article>
+
+      <article class="feature" id="update">
+        <h3>Update</h3>
+        <div class="mode"><span class="tag gui">GUI</span>
+          <p class="step"><b>Tools › Check for updates / Upgrade</b>, or a click on the
+          version chip in the status bar. It checks GitHub Releases for a newer ADB Central,
+          updates it, refreshes adb and scrcpy, and restarts. The Windows app, which pip
+          cannot update, is told when a newer version is out and how to get it.</p>
+        </div>
+        <div class="mode"><span class="tag cli">CLI</span>
+          <div class="code"><pre><code>adbcentral self-update      # upgrade ADB Central itself, then adb/scrcpy
+adbcentral update           # bring adb and scrcpy to their newest releases now</code></pre></div>
+        </div>
+        <p class="desc">What changed in each version is on the <a href="releases.html">releases page</a>.</p>
+      </article>
+
+      <article class="feature" id="source">
+        <h3>Build from source</h3>
+        <div class="code"><pre><code>git clone https://github.com/NVNKENNEDY/adbcentral && cd adbcentral
+pip install -r requirements.txt
+python -m adbcentral.gui            # run the GUI from source
+python scripts/build_exe.py         # build the versioned Windows exe in dist/
+python tests/test_offline.py        # offline checks</code></pre></div>
+      </article>
+
+      <article class="feature" id="get">
+        <h3>Where the files are</h3>
+        <p class="desc">Every release is on GitHub with three files: the Windows app as a
+        zip, the wheel, and the source package. The wheel and the source package are on
+        PyPI too.</p>
+        <div class="cta">
+          <a class="btn btn-solid" href="https://github.com/nvnkennedy/adbcentral/releases">Releases on GitHub</a>
+          <a class="btn btn-line" href="https://pypi.org/project/adbcentral/">adbcentral on PyPI</a>
+          <a class="btn btn-line" href="releases.html">Release notes on this site</a>
+        </div>
+      </article>
+
+    </div>
+  </section>
+</main>
+
+@@FOOT@@
+
+<script src="site.js"></script>
+<script src="rich.js"></script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="white">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADB Central: releases</title>
+<meta name="description" content="Every ADB Central release with its date, its notes and its files: the Windows app, the wheel, and the links to GitHub and PyPI.">
+<link rel="icon" href="favicon.ico">
+@@HEAD@@
+</head>
+<body>
+
+@@NAV@@
+
+<main>
+  <section class="guide-hero">
+    <div class="wrap">
+      <h1>Releases</h1>
+      <p>Every release, with what changed and its files. The newest is
+      <b data-rel="ver">1.8.0</b><span data-rel="date"> from 21 December 2026</span>.</p>
+      <p class="rel-status" id="rel-status">Reading the releases from GitHub…</p>
+      <div class="upd" id="upd">
+        <div class="upd-bar">
+          <span id="upd-msg">Connected</span>
+          <button type="button" id="upd-act" hidden>Upgrade</button>
+          <button type="button" class="chip" id="upd-chip"><i></i>ADB Central v<span id="upd-ver">1.7.0</span></button>
+          <i id="upd-fill"></i>
+        </div>
+        <p class="try-note">A sketch of the app's status bar. Click the version chip, as in the app, to check for updates.</p>
+      </div>
+      <div class="cta">
+        <a class="btn btn-solid" data-rel="zip" href="https://github.com/nvnkennedy/adbcentral/releases/latest">
+          Download the newest for Windows <small data-rel="size">38 MB</small></a>
+        <a class="btn btn-line" href="https://github.com/nvnkennedy/adbcentral/releases">Releases on GitHub</a>
+        <a class="btn btn-line" href="https://pypi.org/project/adbcentral/#history">History on PyPI</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="timeline" id="rel-time" aria-label="All releases on a line of time"></div>
+      <div class="rel-find" id="rel-find">
+        <input type="search" placeholder="Search the notes, for example wifi or scrcpy" aria-label="Search the release notes">
+        <span></span>
+      </div>
+    </div>
+    <div class="wrap rel-all" id="rel-all">
+      <noscript><p>The release list is read from GitHub with JavaScript. Without it, see the
+      <a href="https://github.com/nvnkennedy/adbcentral/releases">releases on GitHub</a> or the
+      <a href="https://github.com/nvnkennedy/adbcentral/blob/main/CHANGELOG.md">changelog</a>.</p></noscript>
+    </div>
+  </section>
+</main>
+
+@@FOOT@@
+
+<script src="site.js"></script>
+<script src="rich.js"></script>
+</body>
+</html>

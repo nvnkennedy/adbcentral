@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="white">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADB Central: releases</title>
+<meta name="description" content="Every ADB Central release with its date, its notes and its files: the Windows app, the wheel, and the links to GitHub and PyPI.">
+<link rel="icon" href="favicon.ico">
+<script>
+  (function () {
+    var d = document.documentElement, t = null;
+    try { t = localStorage.getItem("adbc-theme"); } catch (e) {}
+    if (t !== "black" && t !== "white") {
+      t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "black" : "white";
+    }
+    d.setAttribute("data-theme", t);
+    d.className = "js";
+  })();
+</script>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html">
+      <img src="icon.png" alt="" width="32" height="32"><span>ADB Central</span>
+    </a>
+    <nav class="nav-links" aria-label="Site">
+      <a href="features.html">Features</a>
+      <a href="install.html">Install</a>
+      <a href="guide.html">Guide</a>
+      <a href="cli.html">CLI</a>
+      <a href="releases.html">Releases</a>
+      <a href="https://github.com/nvnkennedy/adbcentral">GitHub</a>
+    </nav>
+    <button class="theme-btn" type="button" id="theme-toggle" aria-label="Switch theme">
+      <svg class="ic-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      <svg class="ic-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+  </div>
+</header>
+
+<main>
+  <section class="guide-hero">
+    <div class="wrap">
+      <h1>Releases</h1>
+      <p>Every release, with what changed and its files. The newest is
+      <b data-rel="ver">1.8.0</b><span data-rel="date"> from 21 December 2026</span>.</p>
+      <p class="rel-status" id="rel-status">Reading the releases from GitHub…</p>
+      <div class="upd" id="upd">
+        <div class="upd-bar">
+          <span id="upd-msg">Connected</span>
+          <button type="button" id="upd-act" hidden>Upgrade</button>
+          <button type="button" class="chip" id="upd-chip"><i></i>ADB Central v<span id="upd-ver">1.7.0</span></button>
+          <i id="upd-fill"></i>
+        </div>
+        <p class="try-note">A sketch of the app's status bar. Click the version chip, as in the app, to check for updates.</p>
+      </div>
+      <div class="cta">
+        <a class="btn btn-solid" data-rel="zip" href="https://github.com/nvnkennedy/adbcentral/releases/latest">
+          Download the newest for Windows <small data-rel="size">38 MB</small></a>
+        <a class="btn btn-line" href="https://github.com/nvnkennedy/adbcentral/releases">Releases on GitHub</a>
+        <a class="btn btn-line" href="https://pypi.org/project/adbcentral/#history">History on PyPI</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="timeline" id="rel-time" aria-label="All releases on a line of time"></div>
+      <div class="rel-find" id="rel-find">
+        <input type="search" placeholder="Search the notes, for example wifi or scrcpy" aria-label="Search the release notes">
+        <span></span>
+      </div>
+    </div>
+    <div class="wrap rel-all" id="rel-all">
+      <noscript><p>The release list is read from GitHub with JavaScript. Without it, see the
+      <a href="https://github.com/nvnkennedy/adbcentral/releases">releases on GitHub</a> or the
+      <a href="https://github.com/nvnkennedy/adbcentral/blob/main/CHANGELOG.md">changelog</a>.</p></noscript>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <span>ADB Central is written by Naveen Daniel Kennedy and released under GPL v3.
+      <a href="https://github.com/nvnkennedy/adbcentral/blob/main/adbcentral/licenses/THIRD-PARTY-NOTICES.md">Third-party notices</a></span>
+    <nav aria-label="Project">
+      <a href="https://github.com/nvnkennedy/adbcentral">GitHub</a>
+      <a href="https://pypi.org/project/adbcentral/">PyPI</a>
+      <a href="https://github.com/nvnkennedy/adbcentral/discussions">Discussions</a>
+      <a href="https://github.com/nvnkennedy/adbcentral/issues">Report a bug</a>
+    </nav>
+  </div>
+</footer>
+
+<script src="site.js"></script>
+<script src="rich.js"></script>
+</body>
+</html>
