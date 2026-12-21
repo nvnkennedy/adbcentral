@@ -332,3 +332,30 @@ def test_an_open_network_kept_without_a_vault_still_joins(qapp, settings_file, m
     monkeypatch.setitem(sys.modules, "keyring", None)  # (no keyring: import fails)
     wifi_networks.add("Guest")
     assert wifi_networks.known() == ["Guest"] and wifi_networks.password("Guest") == ""
+
+
+def test_a_wpa2_network_is_never_joined_as_open_when_its_password_is_gone(
+        qapp, settings_file, monkeypatch):
+    import sys
+    import types
+
+    from adbcentral.gui import wifi_networks
+
+    vault = {}
+    monkeypatch.setitem(sys.modules, "keyring", types.SimpleNamespace(
+        get_password=lambda service, user: vault.get((service, user)),
+        set_password=lambda service, user, secret: vault.__setitem__((service, user), secret),
+        delete_password=lambda service, user: vault.pop((service, user))))
+    wifi_networks.add("Office", "s3cret pass")
+    wifi_networks.add("Guest")
+    assert wifi_networks.password("Office") == "s3cret pass"
+    assert wifi_networks.password("Guest") == ""
+    vault.clear()  # (taken out of Credential Manager by hand)
+    with pytest.raises(RuntimeError, match="no password of Office is kept"):
+        wifi_networks.password("Office")
+    monkeypatch.setitem(sys.modules, "keyring", None)  # (keyring gone)
+    with pytest.raises(RuntimeError, match="can't be read"):
+        wifi_networks.password("Office")
+    assert wifi_networks.password("Guest") == ""
+    wifi_networks.forget("Guest")
+    assert wifi_networks.known() == ["Office"]

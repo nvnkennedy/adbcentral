@@ -72,6 +72,7 @@ real head unit:
 - finding an app store by its package name;
 - the hotspot commands (`cmd connectivity start-tethering wifi`, `cmd tethering start wifi`);
 - Wi-Fi Connect on Android Automotive;
+- the list of paired Bluetooth devices on Android 14 and later (masked addresses);
 - adb root and remount over Wi-Fi. These follow what a head unit's adb printed, against a
   simulated device.
 

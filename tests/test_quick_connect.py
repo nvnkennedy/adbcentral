@@ -159,3 +159,10 @@ def test_a_name_in_brackets_keeps_them(fake_adb):
         "Bonded devices:\n  XX:XX:XX:XX:12:34 [BR/EDR][ 0x240404 ] [TV] Samsung 7 Series\n"
         "  00:11:22:33:44:55 [ DUAL ] [Car] Kit\n\n"))
     assert _handler([]).paired_bluetooth() == ["[TV] Samsung 7 Series", "[Car] Kit"]
+
+
+def test_a_device_of_unknown_type_is_named_without_its_question_marks(fake_adb):
+    fake_adb.add("dumpsys bluetooth_manager", stdout=(
+        "Bonded devices:\n  XX:XX:XX:XX:12:34 [ ???? ][ 0x0 ] Car Kit\n"
+        "  00:11:22:33:44:55 [ ??? ] Phone\n\n"))
+    assert _handler([]).paired_bluetooth() == ["Car Kit", "Phone"]

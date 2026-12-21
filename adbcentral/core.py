@@ -2956,7 +2956,7 @@ class ADBHandler:
                 if not inside:
                     continue
                 row = re.match(r"^\s+((?:[0-9A-Fa-fX]{2}:){5}[0-9A-Fa-fX]{2})\s*"
-                               r"(?:\[\s*(?:BR/EDR|LE|DUAL|0x[0-9A-Fa-f]+)\s*\]\s*)*(.*)$",
+                               r"(?:\[\s*(?:BR/EDR|LE|DUAL|\?+|0x[0-9A-Fa-f]+)\s*\]\s*)*(.*)$",
                                line, re.I)
                 if row is None:
                     break
