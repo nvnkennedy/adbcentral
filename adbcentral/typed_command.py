@@ -62,9 +62,10 @@ def _shell_part(line: str, rest) -> str:
     if found is None:  # (a serial in quotes: the words, as adb joins them)
         return " ".join(rest[1:])
     command = (found.group(1) or "").strip()
-    if len(command) >= 2 and command[0] == command[-1] and command[0] in "\"'" \
-            and command[0] not in command[1:-1]:
-        command = command[1:-1].strip()
+    if len(command) >= 2 and command[0] == command[-1] and command[0] in "\"'":
+        words = _words(command)
+        if words is not None and len(words) == 1:  # (one quoted word: the whole command)
+            command = words[0].strip()
     return command
 
 
@@ -99,8 +100,8 @@ def read(text: str, serial: str = "") -> Typed:
                          typed=typed)
         if rest[0] == "shell":
             command = _shell_part(line, rest)
-            note = elsewhere or ("" if command else "adb shell alone opens a shell: say the "
-                                                    "command to run in it")
+            note = elsewhere if command else ("adb shell alone opens a shell: say the "
+                                              "command to run in it")
             return Typed("shell", target, command, note=note, typed=typed)
         return Typed("adb", target, args=tuple(rest), note=elsewhere, typed=typed)
     first = line.split(maxsplit=1)[0] if line else ""

@@ -175,6 +175,7 @@ def test_a_terminal_made_taller_follows_again(qapp):
 
     widget = _AndroidShellWidget(_Handler(), device_name="mock", info={"kind": "phone"},
                                  autostart=False)
+    widget.ensure_started = lambda: None  # (shown for its size only: no shell is opened)
     try:
         term = widget.term
         widget.resize(600, 300)
@@ -191,6 +192,35 @@ def test_a_terminal_made_taller_follows_again(qapp):
         term._echo("more\n" * 80)
         qapp.processEvents()
         assert bar.value() == bar.maximum() and widget.btn_latest.is_following()
+    finally:
+        widget.close()
+        widget.deleteLater()
+
+
+def test_one_wheel_notch_up_in_a_terminal_pauses_it(qapp):
+    """The terminal's own follow check allows 2 lines: 3 up (a wheel notch)
+    is reading, and new output must not pull the view back down."""
+    from adbcentral.gui.device_tab import _AndroidShellWidget
+
+    from test_android_shell_lifecycle import _Handler
+
+    widget = _AndroidShellWidget(_Handler(), device_name="mock", info={"kind": "phone"},
+                                 autostart=False)
+    widget.ensure_started = lambda: None  # (shown for its size only: no shell is opened)
+    try:
+        term = widget.term
+        widget.resize(600, 300)
+        widget.show()
+        term._echo("line\n" * 200)
+        qapp.processEvents()
+        bar = term.verticalScrollBar()
+        bar.setValue(bar.maximum() - 3)
+        qapp.processEvents()
+        assert not widget.btn_latest.is_following()
+        where = bar.value()
+        term._echo("more\n" * 5)
+        qapp.processEvents()
+        assert bar.value() == where
     finally:
         widget.close()
         widget.deleteLater()

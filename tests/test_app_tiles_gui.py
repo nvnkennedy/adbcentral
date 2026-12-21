@@ -322,3 +322,13 @@ def test_a_vault_that_cannot_be_read_never_joins_as_an_open_network(
     finally:
         panel.close_panel()
         panel.deleteLater()
+
+
+def test_an_open_network_kept_without_a_vault_still_joins(qapp, settings_file, monkeypatch):
+    import sys
+
+    from adbcentral.gui import wifi_networks
+
+    monkeypatch.setitem(sys.modules, "keyring", None)  # (no keyring: import fails)
+    wifi_networks.add("Guest")
+    assert wifi_networks.known() == ["Guest"] and wifi_networks.password("Guest") == ""

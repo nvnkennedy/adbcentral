@@ -64,6 +64,17 @@ All notable changes are recorded here. Versions follow
   restarts adbd over Wi-Fi does the same. `adb root` said OK when adbd had not come back as root
   within 20 s: it now says so as a warning.
 
+### Not yet tried on a head unit
+
+Each change above has tests against simulated devices, and these were not yet seen working on a
+real head unit:
+- the media keys' way through `cmd car_service inject-key`;
+- finding an app store by its package name;
+- the hotspot commands (`cmd connectivity start-tethering wifi`, `cmd tethering start wifi`);
+- Wi-Fi Connect on Android Automotive;
+- adb root and remount over Wi-Fi. These follow what a head unit's adb printed, against a
+  simulated device.
+
 ## 1.7.0
 
 ### Changed

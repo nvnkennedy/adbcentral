@@ -152,3 +152,10 @@ def test_bluetooth_connect_switches_it_on_and_opens_its_page(fake_adb):
     sent = [" ".join(call[1:]) for call in fake_adb.calls]
     assert [line for line in sent if "bluetooth" in line and "enable" in line]
     assert [line for line in sent if "android.settings.BLUETOOTH_SETTINGS" in line]
+
+
+def test_a_name_in_brackets_keeps_them(fake_adb):
+    fake_adb.add("dumpsys bluetooth_manager", stdout=(
+        "Bonded devices:\n  XX:XX:XX:XX:12:34 [BR/EDR][ 0x240404 ] [TV] Samsung 7 Series\n"
+        "  00:11:22:33:44:55 [ DUAL ] [Car] Kit\n\n"))
+    assert _handler([]).paired_bluetooth() == ["[TV] Samsung 7 Series", "[Car] Kit"]

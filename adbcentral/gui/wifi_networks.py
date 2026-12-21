@@ -30,7 +30,9 @@ def password(ssid: str) -> str:
     must never be joined as an open one."""
     try:
         import keyring
-
+    except ImportError:  # (no vault: add() kept no password, the network is open)
+        return ""
+    try:
         return keyring.get_password(_vault_name(ssid), ssid) or ""
     except Exception as exc:
         raise RuntimeError(f"the password of {ssid} can't be read from Windows Credential "

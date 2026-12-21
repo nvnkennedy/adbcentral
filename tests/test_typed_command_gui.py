@@ -126,8 +126,8 @@ def test_the_device_tab_runs_adb_root_its_own_way_and_others_by_adb(qapp, tab, m
     assert _pump(qapp, lambda: any(line.startswith("[OK] adb -s FAKE123 devices:")
                                    for line in logs))
     tab.run_typed_on_pc(read("adb logcat", "FAKE123"))
-    assert logs[-1] == ("[WARNING] adb logcat: adb logcat runs on until stopped (adb logcat -d "
-                        "dumps it once): the Logcat page shows it")
+    assert logs[-1] == ("[WARNING] adb logcat: adb logcat's output is the Logcat page's (its "
+                        "history choices dump the buffer too)")
 
 
 def test_adb_typed_in_the_terminal_offers_to_run_it_on_the_pc(qapp, tab, monkeypatch):
@@ -191,12 +191,28 @@ def test_a_typed_reboot_is_asked_about_with_its_mode(qapp, tab, monkeypatch):
     assert reboots == [None, "bootloader", "recovery"] and runs == []
 
 
-def test_adb_shell_alone_runs_nothing_and_logcat_d_runs(qapp, tab, monkeypatch):
+def test_adb_shell_alone_runs_nothing(qapp, tab, monkeypatch):
     runs, logs = [], []
     tab.log.connect(logs.append)
     tab.handler.run_adb = lambda args, serial=None, safe=None: (
         runs.append(tuple(args)), OperationResult(True, "run_adb", value="a log line"))[1]
     tab.run_typed_on_pc(read("adb shell", "FAKE123"))
     assert runs == [] and logs[-1].startswith("[WARNING] adb shell: adb shell alone opens a shell")
-    tab.run_typed_on_pc(read("adb logcat -d", "FAKE123"))
-    assert _pump(qapp, lambda: runs == [("logcat", "-d")])
+
+
+def test_reboot_bootloader_by_its_other_name_is_asked_about_too(qapp, tab, monkeypatch):
+    reboots, runs = [], []
+    monkeypatch.setattr(tab, "reboot", lambda mode=None: reboots.append(mode))
+    tab.handler.run_adb = lambda args, serial=None, safe=None: runs.append(args)
+    tab.run_typed_on_pc(read("adb reboot-bootloader", "FAKE123"))
+    assert reboots == ["bootloader"] and runs == []
+
+
+def test_no_form_of_adb_logcat_floods_the_log(qapp, tab, monkeypatch):
+    runs, logs = [], []
+    tab.log.connect(logs.append)
+    tab.handler.run_adb = lambda args, serial=None, safe=None: runs.append(args)
+    for text in ("adb logcat", "adb logcat -d", "adb logcat -t 200"):
+        tab.run_typed_on_pc(read(text, "FAKE123"))
+    qapp.processEvents()
+    assert runs == [] and all("the Logcat page" in line for line in logs[-3:])

@@ -1116,7 +1116,8 @@ class _TerminalWidgetBase(QWidget):
 
         # follows while the terminal is at its newest line (one control for
         # it: "Follow output" before 1.8.0); Ctrl+End is the terminal's own
-        latest = LatestButton(None, shortcut=False)
+        # (2 lines, as the terminal's own follow check: one wheel notch up is reading)
+        latest = LatestButton(None, shortcut=False, slack=2)
         self.btn_latest = latest
 
         font_down = QPushButton("A−")
@@ -7001,8 +7002,8 @@ class DeviceTab(QWidget):
 
     # adb commands that run elsewhere than in a one-off adb call
     _NOT_HERE = {
-        "logcat": "adb logcat runs on until stopped (adb logcat -d dumps it once): the Logcat "
-                  "page shows it",
+        "logcat": "adb logcat's output is the Logcat page's (its history choices dump the "
+                  "buffer too)",
         "wait-for-device": "adb wait-for-device waits for the device: Reconnect does that",
     }
     _REBOOT_MODES = ("bootloader", "recovery", "sideload", "fastboot")
@@ -7026,12 +7027,13 @@ class DeviceTab(QWidget):
         if own and args == ("remount",):
             self._op("adb remount", lambda h: h.remount(safe=True))
             return
+        if own and args == ("reboot-bootloader",):  # (adb's other name for it)
+            args = ("reboot", "bootloader")
         if own and args[0] == "reboot" and (
                 len(args) == 1 or (len(args) == 2 and args[1] in self._REBOOT_MODES)):
             self.reboot(args[1] if len(args) == 2 else None)  # (asked about, risky ones warned)
             return
-        if typed.kind == "adb" and args[0] in self._NOT_HERE and not (
-                args[0] == "logcat" and "-d" in args[1:]):
+        if typed.kind == "adb" and args[0] in self._NOT_HERE:
             self.log.emit(f"[WARNING] {typed.typed.strip()}: {self._NOT_HERE[args[0]]}")
             return
         label = typed.runs()
@@ -8838,7 +8840,7 @@ class DeviceTab(QWidget):
         if not self.handler or self._reboot_in_progress:
             return
         label = mode or "system"
-        if mode in ("bootloader", "sideload"):
+        if mode in ("bootloader", "sideload", "fastboot"):
             warn = (
                 f"Reboot to {label.upper()}?\n\n"
                 f"On Android Automotive / IVI head units this is risky: many "

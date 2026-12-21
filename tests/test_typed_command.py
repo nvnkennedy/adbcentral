@@ -72,3 +72,16 @@ def test_adb_or_adb_shell_alone_says_what_is_missing():
 def test_a_quote_left_open_is_not_guessed_at():
     typed = read("adb shell echo 'hi", S)
     assert typed.note == "a quote is not closed"
+
+
+@pytest.mark.parametrize("text, command", [
+    ('adb shell "am broadcast -a X --es k \\"v w\\""', 'am broadcast -a X --es k "v w"'),
+    ('adb shell "echo \\"hi\\" > /sdcard/f"', 'echo "hi" > /sdcard/f'),
+    ("adb shell 'ls -l /sdcard'", "ls -l /sdcard")])
+def test_a_command_wrapped_whole_in_quotes_is_unwrapped(text, command):
+    assert read(text, S).command == command
+
+
+def test_adb_shell_alone_for_another_device_says_what_is_missing():
+    typed = read("adb -s OTHER shell", S)
+    assert typed.command == "" and "alone" in typed.note
