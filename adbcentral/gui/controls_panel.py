@@ -209,9 +209,10 @@ class _QuickTile(QWidget):
         return b
 
     def minimumSizeHint(self):
-        # badge + a short name + the pair; longer names elide instead of
-        # forcing the side panel to scroll sideways
-        return QSize(self._PAD * 2 + self._BADGE + 10 + 64 + 4 + 2 * _SEG_W + self._extra,
+        # badge + a short name + the pair (and Connect); longer names elide
+        # instead of forcing the side panel to scroll sideways (a name of 64 px
+        # beside Connect left 2 px of the side pane: a Mac's scroll bar needs more)
+        return QSize(self._PAD * 2 + self._BADGE + 10 + 52 + 4 + 2 * _SEG_W + self._extra,
                      _TILE_H)
 
     def sizeHint(self):

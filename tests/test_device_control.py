@@ -164,7 +164,9 @@ def test_controls_panel_fits_the_side_panel_without_horizontal_scroll(qapp):
         assert panel._ncols == 1
         viewport = panel._scroll.viewport().width()
         assert panel._scroll.horizontalScrollBar().maximum() == 0
-        assert panel._scroll.widget().minimumSizeHint().width() <= viewport
+        # room to spare: another platform's scroll bar and margins take a few
+        # pixels more (the Connect segments left 2 px here, too few on a Mac)
+        assert panel._scroll.widget().minimumSizeHint().width() + 10 <= viewport
         panel.resize(1100, 900)
         _pump(qapp)
         assert panel._ncols == 3
