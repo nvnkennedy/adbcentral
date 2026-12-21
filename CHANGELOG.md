@@ -49,6 +49,8 @@ All notable changes are recorded here. Versions follow
   a network "ADBCentral" with a password that was on the adb command line and in the log.
 - On an Android Automotive head unit, play / pause, next and previous go as the steering wheel
   sends them (`cmd car_service inject-key`), else as a key event, else to the media session.
+- `adbcentral root` and `adbcentral unroot` exit 1 (and `"ok": false` with `--json`) when adbd
+  did not come back as asked, with the warning on stderr.
 
 ### Fixed
 
