@@ -3,6 +3,55 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.8.0
+
+### Added
+
+- Device controls › Apps & web: shortcuts of your own. **Add** makes one (a name, and an app of
+  the device or a web address); right-click one to edit or remove it. They show for every device.
+- When a device has no app for an app tile (a head unit whose app store has a name of its own),
+  ADB Central asks once which app it is, from the device's apps, and keeps the answer for that
+  device model. Right-click a tile to choose again or forget the choice.
+- Quick settings › Wi-Fi › **Connect** joins a known network with one click. **Add a network…**
+  keeps its name in the settings and its password in Windows Credential Manager. The password
+  goes to the device on adb's input: it is never on a command line of this PC or in the log.
+  `ADBHandler.connect_wifi(ssid, password)` does the same from Python.
+- Quick settings › Bluetooth › **Connect** switches Bluetooth on and opens its page, where a
+  paired device connects with one tap (adb has no command that connects one). The result names
+  the paired devices.
+- **↓ Latest** in the log, Logcat and the terminals. A view follows its newest line while it
+  is at the bottom. Scrolled up, it stays put while lines keep coming, and the button shows how
+  many came. A click on it (or Ctrl+End) follows again. In the terminals it replaces "Follow
+  output".
+- The shield beside a Files page's device folder is a button: **adb root**, **adb unroot** and
+  **Make files writable…**. On a build that does not allow adb root (ro.debuggable is not 1)
+  that item is off and says so. After a restart of adbd the shield shows the new state.
+
+### Changed
+
+- The "Play Store" tile is **App store**. It opens the Play Store, else an app that opens
+  market:// links, else an app whose package name says it is an app store. It never opens a web
+  page.
+- Browser, YouTube, Spotify and Maps open their own app, else the web in the device's browser,
+  named by its package. Never in whatever app takes links.
+- A toast shows all of its text. It grows up to the window's height, and beyond that the text
+  scrolls inside it with its buttons in view. A saved file's name wraps instead of losing its
+  middle.
+- Hotspot On switches the device's own hotspot, as it is set up on the device. Before, it made
+  a network "ADBCentral" with a password that was on the adb command line and in the log.
+- On an Android Automotive head unit, play / pause, next and previous go as the steering wheel
+  sends them (`cmd car_service inject-key`), else as a key event, else to the media session.
+
+### Fixed
+
+- The app store tile, where the Play Store is missing, started an app whose name contains
+  "play" (a display or media player screen). The Maps tile could start another maker's
+  navigation app for the same reason.
+- Play / pause said the key was taken when another app's player changed by itself (a radio).
+  Only the app the key went to counts now; otherwise the result is "not confirmed".
+- `adb root` said OK when adbd had not come back as root within 20 s: it now says so as a
+  warning. A device over Wi-Fi is connected again while adbd restarts.
+
 ## 1.7.0
 
 ### Changed
