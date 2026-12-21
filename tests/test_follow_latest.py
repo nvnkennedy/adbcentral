@@ -164,3 +164,33 @@ def test_a_view_at_its_line_limit_keeps_following(qapp, shown):
     finally:
         panel.close()
         panel.deleteLater()
+
+
+def test_a_terminal_made_taller_follows_again(qapp):
+    """Scrolled up a little, then the window grows: the lines come back into
+    view, the offset clamps to the end, and the terminal follows again."""
+    from adbcentral.gui.device_tab import _AndroidShellWidget
+
+    from test_android_shell_lifecycle import _Handler
+
+    widget = _AndroidShellWidget(_Handler(), device_name="mock", info={"kind": "phone"},
+                                 autostart=False)
+    try:
+        term = widget.term
+        widget.resize(600, 300)
+        widget.show()
+        term._echo("line\n" * 40)
+        qapp.processEvents()
+        bar = term.verticalScrollBar()
+        bar.setValue(bar.maximum() - 6)
+        qapp.processEvents()
+        assert not widget.btn_latest.is_following()
+        widget.resize(600, 1400)  # (all of it fits now)
+        qapp.processEvents()
+        assert widget.btn_latest.is_following() and not widget.btn_latest.isEnabled()
+        term._echo("more\n" * 80)
+        qapp.processEvents()
+        assert bar.value() == bar.maximum() and widget.btn_latest.is_following()
+    finally:
+        widget.close()
+        widget.deleteLater()
