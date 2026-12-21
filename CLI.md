@@ -1268,7 +1268,9 @@ adbcentral -s SERIAL settings
 
 ### `adbcentral open`
 Open a URL or link with the app that handles it (a VIEW intent). The shortcuts
-`browser`, `youtube`, `maps`, `spotify` and `play-store` open those sites.
+`browser`, `youtube`, `maps` and `spotify` open those sites; `app-store` (or
+`play-store`) opens the device's app store, never a web page, and says so when
+the device has none.
 ```bash
 adbcentral -s SERIAL open https://maps.google.com
 adbcentral -s SERIAL open youtube

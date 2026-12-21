@@ -217,12 +217,16 @@ abort a run.
   on a black page, or near-black text on a white one. **View → Toggle dark / light theme** (or the theme button) switches
   between them; the **Themes** menu and **Settings → Appearance** pick one directly.
 - **Notifications** — every action shows in the status bar and a small toast;
-  errors show a red popup with a sound and a **Copy** button. The status bar
+  errors show a red popup with a sound and a **Copy** button. A toast shows all
+  of its text: beyond the window's height it scrolls inside the toast. The status bar
   is coloured by state: a green **Connected**, a red **Error** or amber
   **Warning** banner, and chips for the ADB server (click: its menu), the devices
   (click: the session tree) and the version (click: check for updates). The log panel
   (**View → Log**) filters
   Normal, Verbose, Warnings + Errors or Errors only.
+- **Latest** — the log, Logcat and the terminals follow their newest line. Scroll
+  up to read and they stay put while lines keep coming; **↓ Latest** (it shows how
+  many came meanwhile), Ctrl+End or scrolling back down follows again.
 - **Settings** — Appearance (terminal font, Android shell on a device terminal),
   Tools (adb / scrcpy paths), scrcpy (screen renderer, keep awake, screen off,
   audio), Logcat, Themes and Startup.
@@ -486,6 +490,12 @@ dev.touch_device()
 
 **GUI** — Device controls → **Media & volume** and **Quick settings** (Wi-Fi,
 Bluetooth, Mobile data, Airplane mode, Hotspot, each with On and Off).
+Wi-Fi's **Connect** joins a known network with one click (**Add a network…**
+keeps its name in the settings and its password in Windows Credential Manager;
+the password goes to the device on adb's input, never on a command line or into
+the log). Bluetooth's **Connect** switches it on and opens its page, where a
+paired device connects with one tap. The hotspot is the device's own, as set
+up on it.
 
 ```bash
 adbcentral -s SERIAL media play-pause   # previous | next | play-pause
@@ -497,6 +507,7 @@ adbcentral -s SERIAL hotspot on         # best-effort (see IVI tips)
 
 ```python
 dev.media("play-pause")
+dev.connect_wifi("Office", password)    # "connected to Office"
 dev.set_wifi(True)
 dev.set_bluetooth(False)
 dev.set_airplane(True)
@@ -506,8 +517,14 @@ dev.set_hotspot(True)
 ### Screen & app launchers
 
 **GUI** — Device controls → **Screen & power** and **Apps & web** (a URL or
-search box plus Browser, YouTube, Spotify, Maps, Play Store, Gallery, Calculator
-and Camera tiles).
+search box plus Browser, YouTube, Spotify, Maps, App store, Gallery, Calculator
+and Camera tiles, and shortcuts of your own: **Add**, then right-click one to
+edit or remove it). A tile opens the device's own app: the App store is Play,
+else another app store, and never a web page; YouTube, Spotify and Maps open
+their app, else the web in the device's browser. A device that has none (a head
+unit whose app store has a name of its own) is asked about once: you pick the app,
+ADB Central keeps it for that device model, and a right-click on the tile changes
+or forgets it.
 
 ```bash
 adbcentral -s SERIAL screen off         # on | off
@@ -1114,9 +1131,12 @@ whole API, and examples for Python, Delphi and C#.
 - `bootloader` / `sideload` reboots warn hard — many head units have no on-screen
   recovery UI and can get stuck.
 - Calculator / Camera / Play Store are often absent; launchers fall back and the
-  log says when nothing happened.
+  log says when nothing happened. The app tiles ask once which app to open.
 - Hotspot can't always be toggled purely over adb (uid permissions) — ADB Central
-  tries `cmd wifi`, then falls back to opening the tethering settings.
+  switches the device's own hotspot, else opens the tethering settings.
+- The shield beside a Files page's device folder shows whether adbd runs as root;
+  click it for **adb root**, **adb unroot** or **Make files writable…** (adb root is
+  off, and says so, on a build that does not allow it).
 - On Android Automotive the driver is a secondary user: **Clear data**, `grant`
   and `revoke` act on the driver's copy of an app, not on the hidden system
   user's.

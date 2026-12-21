@@ -175,6 +175,10 @@ class LogPanel(QGroupBox):
         docs.setProperty("role", "ghost")
         docs.setIcon(icon("help", "blue"))
         docs.clicked.connect(lambda: webbrowser.open(DOCS_URL))
+        from .follow_latest import LatestButton
+
+        self.latest = LatestButton(self.view)
+        row.addWidget(self.latest)
         row.addWidget(clear)
         row.addWidget(save)
         row.addWidget(docs)

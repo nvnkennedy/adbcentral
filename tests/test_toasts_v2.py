@@ -108,7 +108,7 @@ def test_the_saved_card_names_the_file_its_folder_and_size(qapp, host, themed, t
     assert note.objectName() == "notificationToast" and note.isVisible()
     assert note.title.text() == "Log saved"
     assert note.body.text() == os.path.basename(path)          # the name, whole, on one line
-    assert not note.body.wordWrap()
+    assert note.body.wordWrap()                                # (a long one wraps: 1.8.0)
     assert note.body.fontMetrics().horizontalAdvance(note.body.text()) <= note.body.width()
     assert _plain(note.body.toolTip()) == path                 # the full path in its tooltip
     assert note.detail.text() == f"in Desktop · {human_bytes(219_000)}"
@@ -117,14 +117,14 @@ def test_the_saved_card_names_the_file_its_folder_and_size(qapp, host, themed, t
     assert note.mark.property("level") == "ok"                 # the green check
     assert note.close_button.toolTip() == "Dismiss"
     # every line sits inside the card, in reading order
-    tops = [widget.geometry().top() for widget in (note.title, note.body, note.detail,
+    tops = [_in_toast(widget).top() for widget in (note.title, note.body, note.detail,
                                                    _button(note, "Open"))]
     assert tops == sorted(tops) and len(set(tops)) == 4
     for widget in [note.title, note.body, note.detail, note.close_button] + _buttons(note):
-        assert note.rect().contains(widget.geometry()), widget
+        assert note.rect().contains(_in_toast(widget)), widget
 
 
-def test_a_long_file_name_is_shortened_in_the_middle(qapp, host, themed, tmp_path):
+def test_a_long_file_name_wraps_whole(qapp, host, themed, tmp_path):
     from adbcentral.gui import fileutil
 
     themed("light")
@@ -134,11 +134,9 @@ def test_a_long_file_name_is_shortened_in_the_middle(qapp, host, themed, tmp_pat
     fileutil.saved_toast(host, path, "bugreport")
     qapp.processEvents()
     note = host._adbcentral_toasts[-1]
-    shown = note.body.text()
-    assert "…" in shown and shown != name
-    head, tail = shown.split("…")
-    assert name.startswith(head) and name.endswith(tail) and head and tail
-    assert note.body.fontMetrics().horizontalAdvance(shown) <= note.body.width()
+    shown = note.body.text()  # (all of it, wrapped: never cut since 1.8.0)
+    assert shown.replace(chr(0x200B), "") == name and "…" not in shown
+    assert note.body.heightForWidth(note.body.width()) <= note.body.height()
     assert _plain(note.body.toolTip()) == path      # markup characters in the path stay text
     assert note.detail.text() == "in a&b team · 10 B"
     widest = round(fileutil._NOTIFICATION_TEXT_MAX * fileutil._font_scale(note.title))
@@ -294,6 +292,14 @@ def test_no_toast_takes_the_keyboard_focus(qapp, host, themed, tmp_path):
 # --------------------------------------------------------------------------- #
 # the activity toast: title, detail, progress, Cancel
 # --------------------------------------------------------------------------- #
+def _in_toast(widget):
+    """*widget*'s rectangle in its toast (a toast's text is in a box of its
+    own, which scrolls when the text is taller than the window: 1.8.0)."""
+    from PySide6.QtCore import QPoint, QRect
+
+    return QRect(widget.mapTo(widget.window(), QPoint(0, 0)), widget.size())
+
+
 def test_the_activity_toast_has_a_bold_title_over_a_muted_detail_line(qapp, host, themed):
     from PySide6.QtGui import QFont
 
@@ -310,10 +316,10 @@ def test_the_activity_toast_has_a_bold_title_over_a_muted_detail_line(qapp, host
         c = theme.palette(name)
         assert toast.text.palette().color(toast.text.foregroundRole()).name() == c["text"]
         assert toast.detail.palette().color(toast.detail.foregroundRole()).name() == c["dim"]
-        assert toast.detail.geometry().top() >= toast.text.geometry().bottom()
+        assert _in_toast(toast.detail).top() >= _in_toast(toast.text).bottom()
         assert toast.mark.property("level") == "info"
         for label in (toast.text, toast.detail):
-            assert toast.rect().contains(label.geometry())
+            assert toast.rect().contains(_in_toast(label))
             assert label.heightForWidth(label.width()) <= label.height()
         # a message without one has no detail line
         toast = fileutil.activity_toast(host, "Wi-Fi on", level="ok")

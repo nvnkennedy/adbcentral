@@ -39,7 +39,8 @@ SCOPES = ("user", "host")
 
 # Kept in settings.json, but not settings: bookkeeping and remembered lists.
 NOT_SETTINGS = ("settings_version", "recent_network_hosts", "recent_remote_hosts",
-                "grid_sessions", "grid_shares")
+                "grid_sessions", "grid_shares", "app_tile_choices", "own_shortcuts",
+                "wifi_networks")
 
 # What :func:`apply_settings` with ``persist=False`` shows the window at once
 # without saving anything (a preview the host undoes by sending the saved

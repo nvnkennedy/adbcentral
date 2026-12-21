@@ -10,7 +10,15 @@ device is asked again:
    YouTube's own keys (k, Shift+N, Shift+P) when YouTube is in front and
    nothing is typed there, else the media key itself (``input keyevent``);
 2. else the media session that plays, or the last one that did:
-   ``cmd media_session dispatch``, as Android does it.
+   ``cmd media_session dispatch``, as Android does it.  On a car head unit
+   that reached nothing (the shell's key went to no user's session): the key
+   goes as the steering wheel sends it, ``cmd car_service inject-key``, else
+   as a key event, else by dispatch.  A way the device refused sent nothing,
+   so this is still one key.
+
+Only the app the key went to counts as having taken it: a radio that
+changed by itself meanwhile is no proof (it was, and play / pause said OK
+for a key that reached nothing).
 
 Never a second key: a player that reacts late took the first one, and a second
 undid it (play / pause twice) or went two tracks on.  A key the device took
@@ -116,8 +124,30 @@ def _state(text: str) -> str:
         number.group(0) if number else "", text.lower())
 
 
+def _plays(look: Playing, app: str) -> bool:
+    """Whether *app* plays: its session says so, or its own player sounds."""
+    state = (look.sessions.get(app) or ("",))[0]
+    return state == "playing" or look.own_player(app) == "started"
+
+
 def _took(action: str, before: Playing, now: Playing, target: str = "") -> bool:
-    """Whether *action* to *target* has shown an effect."""
+    """Whether *action* to *target* has shown an effect.  A key that went to
+    a session's app is taken only when that app changed."""
+    if target and target in before.sessions:
+        if action in ("next", "previous"):
+            then, after = before.sessions[target], now.sessions.get(target)
+            if after is not None and after[1:] != then[1:]:  # (what is on, its item)
+                return True
+            if action == "previous":  # (the same track from its start: back to its start)
+                was, position = before.positions.get(target), now.positions.get(target)
+                return (was is not None and position is not None and position < was
+                        and (position <= 1500 or position + 1500 < was))
+            return False
+        if action == "play":
+            return _plays(now, target)
+        if action == "pause":
+            return not _plays(now, target)
+        return _plays(now, target) != _plays(before, target)
     if action in ("next", "previous"):
         if now.sessions != before.sessions:
             return True
@@ -143,17 +173,31 @@ def _is_youtube(app: str, youtube) -> bool:
     return bool(app) and app in set(youtube or ())
 
 
-def press(ask, run, action: str, *, wait=time.sleep, clock=time.monotonic, youtube=()) -> str:
+def _ways(action: str, car: bool) -> list:
+    """The ways a key goes to a media session, in the order they are tried
+    (the first the device accepts is the one key)."""
+    dispatch = ["cmd", "media_session", "dispatch", action]
+    if not car:
+        return [dispatch]
+    code = str(KEYS[action])
+    return [["cmd", "car_service", "inject-key", code], ["input", "keyevent", code], dispatch]
+
+
+def press(ask, run, action: str, *, wait=time.sleep, clock=time.monotonic, youtube=(),
+          car: bool = False) -> str:
     """Do *action* (:data:`KEYS`) with ONE key; returns who took it, or
     ``"sent to <app>, not confirmed (…)"`` when no change was seen.
 
     *ask()* returns what :data:`ASK` prints, *run(words)* runs a device
     command and says whether it worked.  *youtube*: the apps ADB Central
-    opened YouTube in (a browser, its web app).  Raises
-    ADBError when nothing could take it, or the device refused the key."""
+    opened YouTube in (a browser, its web app).  *car*: an Android
+    Automotive head unit (see :func:`_ways`).  Raises ADBError when nothing
+    could take it, or the device refused the key."""
     said = ask()
     if "@@I" not in said:  # (a device that tells nothing: as Android does it)
-        if run(["cmd", "media_session", "dispatch", action]) or run(["input", "keyevent", str(KEYS[action])]):
+        ways = _ways(action, True) if car else [["cmd", "media_session", "dispatch", action],
+                                                 ["input", "keyevent", str(KEYS[action])]]
+        if any(run(words) for words in ways):
             return "not known"
         raise ADBError("the device refused the media key")
     before = Playing(said)
@@ -183,12 +227,13 @@ def press(ask, run, action: str, *, wait=time.sleep, clock=time.monotonic, youtu
                      else ["input", "keycombination", *map(str, keys)])
         else:
             words = ["input", "keyevent", str(KEYS[action])]
+        ways = [words]
     elif owner:
-        target, words = owner, ["cmd", "media_session", "dispatch", action]
+        target, ways = owner, _ways(action, car)
     else:
         raise ADBError("no app plays or has media controls now"
                        + (f" ({front} is in front)" if front else ""))
-    if not run(words):
+    if not any(run(words) for words in ways):  # (the first way the device accepts)
         raise ADBError(f"the device refused the key for {target}")
     until = clock() + SETTLE_S
     while True:

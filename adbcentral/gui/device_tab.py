@@ -1112,11 +1112,11 @@ class _TerminalWidgetBase(QWidget):
         save.setProperty("role", "ghost")
         save.clicked.connect(lambda: self.term._save_output())
 
-        latest = QPushButton("Follow output")
-        latest.setProperty("role", "ghost")
-        latest.setObjectName("latestFollowButton")
-        latest.setCheckable(True)
-        latest.setToolTip("Keep this terminal pinned to its latest output (click again to stop)")
+        from .follow_latest import LatestButton
+
+        # follows while the terminal is at its newest line (one control for
+        # it: "Follow output" before 1.8.0); Ctrl+End is the terminal's own
+        latest = LatestButton(None, shortcut=False)
         self.btn_latest = latest
 
         font_down = QPushButton("A−")
@@ -1163,7 +1163,6 @@ class _TerminalWidgetBase(QWidget):
             (paste, "paste", "blue"),
             (save, "save", "teal"),
             (clr, "eraser", "amber"),
-            (latest, "arrow-down", "accent"),
             (restart_shell, "refresh", "green"),
             (restart_adb, "server", "purple"),
         ):
@@ -1213,7 +1212,9 @@ class _TerminalWidgetBase(QWidget):
         self.term.font_size_changed.connect(lambda _size: self._sync_font_size())
         self.term.typed_nowhere.connect(self._typed_nowhere)
         self._btn_clear.clicked.connect(self.term.clear)
-        self.btn_latest.toggled.connect(self.term.set_follow_latest)
+        self.btn_latest.set_view(self.term)
+        self.btn_latest.following_changed.connect(self.term.set_following)
+        self.term.set_following(self.btn_latest.is_following())
         layout.addWidget(self.term, 1)
 
     def _sync_font_size(self):
@@ -6962,6 +6963,14 @@ class DeviceTab(QWidget):
         self._phone_recovery("resume_after_reconnect")
         self._files_recovery("returned", reload=True)
 
+    def _adbd_from_files(self, verb: str) -> None:
+        """adb root / adb unroot chosen in a Files page's shield: the same as
+        More → Root and mount (its pages read the new state when adbd is back)."""
+        if verb == "root":
+            self._adbd_action("root", lambda h: h.root(safe=True))
+        elif verb == "unroot":
+            self._adbd_action("unroot", lambda h: h.unroot(safe=True))
+
     def _adbd_action(self, verb: str, fn) -> None:
         """More → Root and mount → adb root / adb unroot."""
         if not self._adbd_can_restart():
@@ -6972,7 +6981,9 @@ class DeviceTab(QWidget):
         self._hold_terminals(f"{label} — adbd restarting")
 
         def done(value):
-            self.log.emit(f"[OK] {label}: {value}")
+            # (adbd may not have come back as asked: the engine says so)
+            tag = "[WARNING]" if str(value).startswith("adbd did not come back") else "[OK]"
+            self.log.emit(f"{tag} {label}: {value}")
             self._release_terminals()
 
         def failed(message):
@@ -7277,6 +7288,7 @@ class DeviceTab(QWidget):
         page.write_access_needed.connect(lambda request: self.make_files_writable(**request))
         page.new_tab_requested.connect(self.open_files_tab)
         page.reconnect_requested.connect(self._reconnect_from_files)
+        page.adbd_requested.connect(self._adbd_from_files)
         if self._recovery is None:
             self._recovery = DeviceRecovery(self.handler, self._files_pages, self.trace.emit, self)
             if self._tracked is None:
@@ -7646,6 +7658,9 @@ class DeviceTab(QWidget):
 
         details = dict(details)
         self._automotive = bool(details.get("automotive"))
+        controls = getattr(self, "controls", None)
+        if controls is not None and details.get("model"):
+            controls.set_device_model(details.get("model"))
         self._apply_phone_page()
         if not self._terminal_only:
             self.kind_changed.emit(icons.device_kind(

@@ -97,7 +97,17 @@ def _assert_nothing_clipped(label):
     assert needed.height() <= label.height(), (needed, label.geometry())
     assert label.height() >= label.heightForWidth(label.width())
     toast = label.window()
-    assert toast.rect().contains(label.geometry()), (toast.rect(), label.geometry())
+    # (a text in a box of its own: the box is in the toast, the text may scroll in it)
+    shown = getattr(label, "_box", label)
+    assert toast.rect().contains(shown.geometry()), (toast.rect(), shown.geometry())
+
+
+def _in_toast(widget):
+    """*widget*'s rectangle in its toast (a toast's text is in a box of its
+    own, which scrolls when the text is taller than the window: 1.8.0)."""
+    from PySide6.QtCore import QPoint, QRect
+
+    return QRect(widget.mapTo(widget.window(), QPoint(0, 0)), widget.size())
 
 
 def _natural_width(label) -> int:
@@ -294,8 +304,8 @@ def test_warning_with_an_action_is_laid_out_in_one_row(qapp, host, themed):
     assert action.isVisibleTo(toast)
     if not _assert_sized_to_text(toast, host):
         assert _lines(label) == 1
-    assert action.geometry().left() >= label.geometry().right()
-    assert abs(action.geometry().center().y() - label.geometry().center().y()) <= 2
+    assert action.geometry().left() >= _in_toast(label).right()
+    assert abs(action.geometry().center().y() - _in_toast(label).center().y()) <= 2
     assert toast.rect().contains(action.geometry())
     # a short warning is a single row: one line of text beside its button
     toast = _show_activity(qapp, host, "Device scan failed", level="warning",
@@ -303,7 +313,7 @@ def test_warning_with_an_action_is_laid_out_in_one_row(qapp, host, themed):
     assert not _assert_sized_to_text(toast, host)
     assert _lines(toast.text) == 1
     assert toast.height() < 2 * toast.text.fontMetrics().lineSpacing() + 30
-    assert abs(toast.action.geometry().center().y() - toast.text.geometry().center().y()) <= 2
+    assert abs(toast.action.geometry().center().y() - _in_toast(toast.text).center().y()) <= 2
 
 
 def test_unbreakable_text_wraps_instead_of_being_cut_off(qapp, host, themed):
@@ -1185,7 +1195,7 @@ def test_a_burst_of_updates_does_not_resize_the_toast_each_time(qapp, host):
         toast.removeEventFilter(counter)
 
 
-def test_a_long_saved_name_is_shortened_and_its_path_stays_valid_markup(qapp, host, themed):
+def test_a_long_saved_name_wraps_whole_and_its_path_stays_valid_markup(qapp, host, themed):
     from PySide6.QtCore import QRect, Qt
     from PySide6.QtWidgets import QLabel
 
@@ -1202,11 +1212,10 @@ def test_a_long_saved_name_is_shortened_and_its_path_stays_valid_markup(qapp, ho
     try:
         body = next(label for label in note.findChildren(QLabel)
                     if label.objectName() == "notificationToastBody")
-        # The name on one line, shortened in the middle; the whole path
+        # All of the name, wrapped (never cut: 1.8.0); the whole path
         # (markup characters and all) in its tooltip.
         plain = body.text()
-        head, _, tail = plain.partition("…")
-        assert tail and name.startswith(head) and name.endswith(tail)
+        assert plain.replace(ZWSP, "") == name and "…" not in plain
         assert fileutil._plain_text(body.toolTip()) == path
         flags = int(Qt.AlignLeft | Qt.TextWordWrap)
         needed = body.fontMetrics().boundingRect(QRect(0, 0, body.width(), _BIG), flags, plain)
@@ -1234,7 +1243,8 @@ def test_a_stack_trace_keeps_the_error_toast_and_its_buttons_on_screen(qapp, hos
     assert work.contains(error.geometry())
     bottom = error.action.mapToGlobal(QPoint(0, error.action.height())).y()
     assert bottom <= work.bottom() + 1
-    assert "shortened" in error.text.text() and error.message == message
+    # all of it (1.8.0: never cut), scrolling inside the toast
+    assert error.text.text().replace(ZWSP, "") == message and error.message == message
     _assert_nothing_clipped(error.text)
     copy = next(b for b in error.findChildren(QPushButton) if b.text() == "Copy")
     copy.click()
@@ -1242,7 +1252,7 @@ def test_a_stack_trace_keeps_the_error_toast_and_its_buttons_on_screen(qapp, hos
     toast = _show_activity(qapp, host, "logcat: " + dump, level="warning",
                            action_text="Show log", action=lambda: None)
     assert work.contains(toast.geometry())
-    assert "shortened" in toast.text.text() and toast.message == "logcat: " + dump
+    assert toast.text.text().replace(ZWSP, "") == toast.message == "logcat: " + dump
     _assert_nothing_clipped(toast.text)
 
 

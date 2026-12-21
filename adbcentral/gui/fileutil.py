@@ -227,7 +227,7 @@ def notification_toast(parent, title: str, message: str, *, action_text: str = "
     body.setTextFormat(Qt.RichText if rich else Qt.PlainText)
     body.setWordWrap(True)
     _clean_copy_menu(body, lambda: _plain_text(message) if rich else message)
-    toast.column.insertWidget(1, body)
+    toast.column.insertWidget(1, _scroll_box(body))
     if action_text and action is not None:
         # Run the callback before closing the tool window: on Windows a close
         # may synchronously deactivate the parent, which used to make "Show
@@ -240,10 +240,10 @@ def notification_toast(parent, title: str, message: str, *, action_text: str = "
 
 
 def saved_toast(parent, path: str, what: str = "file"):
-    """The "<What> saved" card: a green check, the file's name on one line
-    (shortened in the middle when long, the full path in its tooltip and its
-    Copy), "in <folder> · <size>", and Open, Show in folder (the file selected
-    in Explorer) and Copy path. Like every notification it goes after a while,
+    """The "<What> saved" card: a green check, the file's name (all of it: a
+    long one wraps; the full path in its tooltip and its Copy), "in <folder>
+    · <size>", and Open, Show in folder (the file selected in Explorer) and
+    Copy path. Like every notification it goes after a while,
     a thin line counting down, and stands still while pointed at."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QLabel
@@ -270,6 +270,7 @@ def saved_toast(parent, path: str, what: str = "file"):
     body = QLabel(name)
     body.setObjectName("notificationToastBody")
     body.setTextFormat(Qt.PlainText)
+    body.setWordWrap(True)
     # Rich text, escaped: a path is never taken for markup ("<b>" in a name).
     body.setToolTip(f"<nobr>{html.escape(path)}</nobr>")
     _clean_copy_menu(body, lambda: path)
@@ -277,7 +278,7 @@ def saved_toast(parent, path: str, what: str = "file"):
     detail.setObjectName("notificationToastDetail")
     detail.setTextFormat(Qt.PlainText)
     detail.setWordWrap(True)
-    toast.column.insertWidget(1, body)
+    toast.column.insertWidget(1, _scroll_box(body))
     toast.column.insertWidget(2, detail)
     toast.body, toast.detail = body, detail
     toast.buttons.addWidget(_toast_button("Open", _then_close(toast, lambda: open_path(path)),
@@ -287,7 +288,7 @@ def saved_toast(parent, path: str, what: str = "file"):
     toast.buttons.addWidget(_toast_button("Copy path", copy_path))
     toast.buttons.addStretch(1)
     _show_note(toast, host, _SAVED_DURATION_MS, "ok",
-               lambda: _fit_note(toast, host, body=body, elide=name))
+               lambda: _fit_note(toast, host, body=body, message=name))
     return toast
 
 
@@ -475,14 +476,12 @@ def _note_limit(toast, host, floor: int):
     return chrome, max(40, min(limit, work.width() - chrome))
 
 
-def _fit_note(toast, host, *, body, message: str = "", rich: bool = False, elide=None) -> None:
+def _fit_note(toast, host, *, body, message: str = "", rich: bool = False) -> None:
     """Size a notification card in one step: its text column as wide as its
     widest line (title, body, detail, button row), at least
     ``_NOTIFICATION_TEXT_MIN``, at most the allowed width. A word-wrapped
-    *body* (*message*) wraps only past that width; with *elide* (a file
-    name) the body is one line, shortened in the middle to fit."""
-    from PySide6.QtCore import Qt
-
+    *body* (*message*) wraps only past that width, all of it (a file name
+    too); beyond the window's height it scrolls (see :func:`_fit_boxes`)."""
     scale = _font_scale(toast.title)
     buttons = toast.buttons.sizeHint().width() if toast.buttons.count() > 1 else 0
     floor = max(buttons, round(_NOTIFICATION_TEXT_MIN * scale))
@@ -490,14 +489,10 @@ def _fit_note(toast, host, *, body, message: str = "", rich: bool = False, elide
     labels = [label for label in (toast.title, body, getattr(toast, "detail", None))
               if label is not None]
     for label in labels:
-        label.setMinimumWidth(0)
-        label.setMaximumWidth(_QWIDGETSIZE_MAX)
+        label.setMinimumSize(0, 0)
+        label.setMaximumSize(_QWIDGETSIZE_MAX, _QWIDGETSIZE_MAX)
     width = min(limit, floor)
     for label in labels:
-        if label is body and elide is not None:
-            wanted = label.fontMetrics().horizontalAdvance(elide) + _label_extra(label)
-            width = max(width, min(limit, wanted))
-            continue
         room = limit - _label_extra(label)
         metrics = label.fontMetrics()
         if label is body and rich:
@@ -509,14 +504,10 @@ def _fit_note(toast, host, *, body, message: str = "", rich: bool = False, elide
             text = message if label is body else _strip_breaks(label.text())
             label.setText(_breakable(text, metrics, room))
             width = max(width, _one_line_width(label, limit))
-    if elide is not None:
-        from .qtutil import elided
-
-        body.setText(elided(body.fontMetrics(), elide, Qt.ElideMiddle,
-                            width - _label_extra(body)))
     for label in labels:
-        label.setFixedWidth(width)
-    _fit_toast(toast, chrome + width)
+        if label is not body:
+            label.setFixedWidth(width)
+    _fit_boxes(toast, [body], width, chrome, _toast_room(host))
 
 
 _TOAST_FRAME = []  # the toast window class, made on first use (Qt loads lazily)
@@ -615,7 +606,6 @@ _NOTIFICATION_TEXT_MIN = 250  # ... and at least (its buttons may need more)
 _SAVED_DURATION_MS = 7000  # a "<What> saved" card goes after this (paused while pointed at)
 _PROGRESS_MIN = 240        # an activity toast's text column with a progress bar
 _PROGRESS_IDLE_MS = 30000  # a progress under 100% stays up this long without an update
-_DETAIL_LINES = 3          # an activity toast's muted detail line wraps to at most this
 _TOAST_RADIUS = 10         # the cards' corner radius (theme.py's toast rules use the same)
 _COUNTDOWN_PX = 3          # the countdown line along a notification card's bottom edge
 _BADGE = 28                # the round level icon at a toast's left, and its ×
@@ -628,10 +618,10 @@ _ACTIVITY_BOTTOM = 40      # gap above the window's bottom edge
 _TOAST_GAP = 8             # between the activity toast and an error toast below it
 _SCREEN_MARGIN = 8         # toasts keep this far inside the screen's work area
 _QWIDGETSIZE_MAX = (1 << 24) - 1
-# Longer messages are shortened on screen; the log (and the error toast's Copy
-# button) keep all of them. A stack trace built a toast taller than the screen.
-_ACTIVITY_LINES = 8
-_ERROR_LINES = 14
+# A toast never cuts its text: it grows to all of it, up to the window's height
+# (a stack trace built a toast taller than the screen), and its text scrolls
+# inside it beyond that (_scroll_box).  At least this many lines show.
+_LEAST_LINES = 3
 # A warning stays readable this long before an info/OK message may replace it
 # ("download failed" was gone the moment "Tools ready" followed).
 _WARNING_HOLD_S = 2.5
@@ -769,34 +759,56 @@ def _clean_copy_menu(label, full_text) -> None:
     label.customContextMenuRequested.connect(show)
 
 
-def _shortened(text: str, metrics, width: int, max_lines: int, note: str) -> str:
-    """*text* cut to at most *max_lines* wrapped lines at *width*: the part that
-    fits, "…", and *note* on a line of its own. Unchanged when it fits."""
-    from PySide6.QtCore import QRect, Qt
+def _scroll_box(label):
+    """*label* in a box of its own, which scrolls when the text is taller than
+    its toast may be (see :func:`_fit_boxes`): a toast never cuts its text."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QFrame, QScrollArea
 
-    flags = int(Qt.AlignLeft | Qt.TextWordWrap)
-    width = max(1, int(width))
+    box = QScrollArea()
+    box.setObjectName("toastTextBox")
+    box.setFrameShape(QFrame.NoFrame)
+    box.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    box.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    box.setWidgetResizable(False)
+    box.setWidget(label)
+    box.viewport().setAutoFillBackground(False)
+    label.setAutoFillBackground(False)
+    label._box = box
+    return box
 
-    def height(candidate):
-        return metrics.boundingRect(QRect(0, 0, width, 1 << 24), flags, candidate).height()
 
-    limit = height("\n".join(["X"] * max(1, int(max_lines))))
-    if height(text) <= limit:
-        return text
+def _toast_room(host) -> int:
+    """How tall a toast may be: the window's height (on its screen)."""
+    anchor, work = _toast_area(host)
+    return max(1, min(anchor.height(), work.height()))
 
-    def cut(count):
-        return text[:count].rstrip(" \t\r\n" + _ZWSP) + "…\n" + note
 
-    low, high = 0, len(text)
-    while low < high:  # the longest start of the text that still fits
-        middle = (low + high + 1) // 2
-        if height(cut(middle)) <= limit:
-            low = middle
-        else:
-            high = middle - 1
-    while 0 < low < len(text) and not _may_break(text[low - 1], text[low]):
-        low -= 1  # never end inside a character (an accent, a conjunct)
-    return cut(low)
+def _fit_boxes(toast, labels, width: int, chrome: int, room: int, min_height: int = 0) -> None:
+    """Each of *labels* (each in its :func:`_scroll_box`) *width* wide with all
+    of its lines, and the toast sized around them; when that is taller than
+    *room*, the tallest one scrolls inside its box instead."""
+    from PySide6.QtCore import Qt
+
+    shown = [label for label in labels if label is not None]
+    for label in shown:
+        label.setFixedWidth(width)
+        need = label.heightForWidth(width)
+        need = max(need if need > 0 else 0, label.sizeHint().height())
+        label.setFixedHeight(need)
+        label._box.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        label._box.setFixedSize(width, need)
+    _fit_toast(toast, chrome + width, min_height=min_height)
+    excess = toast.height() - room
+    if excess <= 0 or not shown:
+        return
+    label = max(shown, key=lambda each: each.height())
+    least = _LEAST_LINES * label.fontMetrics().lineSpacing()
+    box = label._box
+    box.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+    bar = box.verticalScrollBar().sizeHint().width()
+    box.setFixedSize(width + bar, max(min(least, label.height()), label.height() - excess))
+    _fit_toast(toast, chrome + width + bar)
 
 
 def _fit_toast(toast, width=None, min_height: int = 0) -> None:
@@ -1023,7 +1035,7 @@ def _build_activity(host):
     for label in (toast.text, toast.detail):
         label.setTextFormat(Qt.PlainText)
         label.setWordWrap(True)
-        column.addWidget(label)
+        column.addWidget(_scroll_box(label))
     progress = QHBoxLayout()  # its margins are set as it shows (see _show_progress_row)
     progress.setSpacing(8)
     toast.bar = QProgressBar()
@@ -1059,7 +1071,7 @@ def _build_activity(host):
         toast.hide()
 
     row.addWidget(_close_button(dismiss), 0, Qt.AlignTop)
-    for widget in (toast.detail, toast.action, toast.cancel):
+    for widget in (toast.detail._box, toast.action, toast.cancel):
         widget.setVisible(False)
     _show_progress_row(toast, False)
     toast.level, toast.shown_at, toast.updated_at = None, 0.0, float("-inf")
@@ -1175,7 +1187,7 @@ def activity_toast(parent, message: str, *, level: str = "info", action_text: st
     if not unchanged:
         _set_level(toast.mark, level)
         toast.message, toast.detail_text = message, detail
-        toast.detail.setVisible(bool(detail))
+        toast.detail._box.setVisible(bool(detail))
         _show_progress_row(toast, percent is not None)
         toast.action.setText(action_text)
         toast.action.setVisible(has_action)
@@ -1300,8 +1312,9 @@ def copy_to_clipboard(parent, text: str, what: str = "") -> None:
 def _fit_activity(toast, host, message: str, keep=None) -> None:
     """Give the activity toast's text column its one-line width (the message
     and the detail line wrap only past the widest allowed width; a progress
-    bar wants ``_PROGRESS_MIN``), then size the whole toast around it. With
-    *keep* (the current size, during a burst of updates) it only grows."""
+    bar wants ``_PROGRESS_MIN``), then size the whole toast around it, with
+    all of the text (see :func:`_fit_boxes`).  With *keep* (the current size,
+    during a burst of updates) it only grows."""
     toast.ensurePolished()
     label, detail, layout = toast.text, toast.detail, toast.layout()
     _invalidate(layout)
@@ -1318,22 +1331,18 @@ def _fit_activity(toast, host, message: str, keep=None) -> None:
     limit = max(40, min(limit, work.width() - chrome))
     metrics = label.fontMetrics()
     room = limit - _label_extra(label)
-    shown = _breakable(message, metrics, room)
-    lines = max(1, min(_ACTIVITY_LINES, (work.height() - 40) // max(1, metrics.lineSpacing())))
-    shown = _shortened(shown, metrics, room, lines, "(shortened — the log has all of it)")
-    label.setText(shown)
+    label.setText(_breakable(message, metrics, room))
     # QLabel measures every width below its minimum at the minimum, so the
     # previous message's fixed width has to go before measuring this one.
-    label.setMinimumWidth(0)
-    label.setMaximumWidth(_QWIDGETSIZE_MAX)
+    for each in (label, detail):
+        each.setMinimumSize(0, 0)
+        each.setMaximumSize(_QWIDGETSIZE_MAX, _QWIDGETSIZE_MAX)
     width = _one_line_width(label, limit)
-    if not detail.isHidden():
+    shown = detail if not detail._box.isHidden() else None
+    if shown is not None:
         detail_metrics = detail.fontMetrics()
         detail_room = limit - _label_extra(detail)
-        detail.setText(_shortened(_breakable(toast.detail_text, detail_metrics, detail_room),
-                                  detail_metrics, detail_room, _DETAIL_LINES, "(shortened)"))
-        detail.setMinimumWidth(0)
-        detail.setMaximumWidth(_QWIDGETSIZE_MAX)
+        detail.setText(_breakable(toast.detail_text, detail_metrics, detail_room))
         width = max(width, _one_line_width(detail, limit))
     if not toast.bar.isHidden():
         toast.percent.setFixedWidth(toast.percent.fontMetrics().horizontalAdvance("100%")
@@ -1343,10 +1352,7 @@ def _fit_activity(toast, host, message: str, keep=None) -> None:
     if keep is not None:
         width = max(width, min(limit, keep.width() - chrome))
         min_height = keep.height()
-    label.setFixedWidth(width)
-    if not detail.isHidden():
-        detail.setFixedWidth(width)
-    _fit_toast(toast, chrome + width, min_height=min_height)
+    _fit_boxes(toast, [label, shown], width, chrome, _toast_room(host), min_height)
 
 
 _LAST_ERROR_SOUND = [float("-inf")]
@@ -1389,8 +1395,8 @@ def error_toast(parent, message: str, *, title: str = "Error", action_text: str 
     Errors arriving while it is up update it in place and count them, so a
     burst of failures is one popup and one sound, not a pile of both: the
     sound plays only when the toast appears, not for errors that update it.
-    A very long message (a stack trace) is shortened on screen; Copy and the
-    log have all of it.
+    A very long message (a stack trace) is all there: it scrolls inside the
+    toast beyond the window's height; Copy and the log have it too.
     """
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
@@ -1423,7 +1429,7 @@ def error_toast(parent, message: str, *, title: str = "Error", action_text: str 
         toast.text.setWordWrap(True)
         toast.text.setTextInteractionFlags(Qt.TextSelectableByMouse)
         _clean_copy_menu(toast.text, lambda: toast.message)
-        column.addWidget(toast.text)
+        column.addWidget(_scroll_box(toast.text))
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 6, 0, 0)
         buttons.setSpacing(6)
@@ -1453,8 +1459,8 @@ def error_toast(parent, message: str, *, title: str = "Error", action_text: str 
     toast.action.setVisible(bool(action_text and action is not None))
     toast.ensurePolished()
     for label in (toast.title, toast.text):  # measured afresh, not at the last width
-        label.setMinimumWidth(0)
-        label.setMaximumWidth(_QWIDGETSIZE_MAX)
+        label.setMinimumSize(0, 0)
+        label.setMaximumSize(_QWIDGETSIZE_MAX, _QWIDGETSIZE_MAX)
     _invalidate(toast.layout())
     anchor, work = _toast_area(host)
     scale = _font_scale(toast.text)
@@ -1470,19 +1476,9 @@ def error_toast(parent, message: str, *, title: str = "Error", action_text: str 
     width = chrome + column_width
     text_width = column_width - _label_extra(toast.text)
     toast.title.setFixedWidth(column_width)
-    toast.text.setFixedWidth(column_width)
-    metrics = toast.text.fontMetrics()
-    broken = _breakable(message, metrics, text_width)
-    lines = _ERROR_LINES
-    for _attempt in range(4):
-        toast.text.setText(_shortened(broken, metrics, text_width, lines,
-                                      "(shortened — Copy or Show log has all of it)"))
-        _fit_toast(toast, width)
-        if toast.height() <= work.height() or lines == 1:
-            break
-        # Still taller than the screen: fewer lines, so the buttons stay on it.
-        excess = toast.height() - work.height()
-        lines = max(1, lines - (excess + metrics.lineSpacing() - 1) // metrics.lineSpacing())
+    toast.text.setText(_breakable(message, toast.text.fontMetrics(), text_width))
+    # All of it: beyond the window's height the text scrolls, the buttons stay
+    _fit_boxes(toast, [toast.text], column_width, chrome, _toast_room(host))
     _arrange_toasts(host, showing=toast)
     toast.show()
     toast.raise_()

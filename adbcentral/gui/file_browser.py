@@ -2379,6 +2379,9 @@ class FileBrowser(QWidget):
     listed = Signal()
     retry_requested = Signal()
     reconnect_requested = Signal()
+    # "root" or "unroot": chosen in the shield's menu; the device tab restarts
+    # adbd (and the pages list again once it is back)
+    adbd_requested = Signal(str)
 
     # How long a device folder may take to list, all of its adb calls together
     LIST_LIMIT_S = 15.0
@@ -2610,11 +2613,18 @@ class FileBrowser(QWidget):
         self._hint_button.setFocusPolicy(Qt.TabFocus)
 
         rtop.add(self.btn_device_folders, 0, "icon")
-        # root and verity, as a shield: its tooltip says both
+        # root and verity, as a shield: its tooltip says both, and a click on
+        # it offers adb root / adb unroot (see _fill_device_state_menu)
         self.device_state = QToolButton()
         self.device_state.setObjectName("iconButton")
-        self.device_state.setFocusPolicy(Qt.NoFocus)
+        self.device_state.setFocusPolicy(Qt.TabFocus)
         self.device_state.setFixedSize(self.ICON_BUTTON, self.ICON_BUTTON)
+        self.device_state.setPopupMode(QToolButton.InstantPopup)
+        state_menu = QMenu(self.device_state)
+        state_menu.setToolTipsVisible(True)
+        state_menu.aboutToShow.connect(lambda m=state_menu: self._fill_device_state_menu(m))
+        self.device_state.setMenu(state_menu)
+        self._device_info = {}
         self.device_state.hide()  # shown once the device has said (set_device_state)
         rtop.add(rtitle, 0)
         rtop.add(self.device_state, 0, "icon")
@@ -3331,24 +3341,55 @@ class FileBrowser(QWidget):
         except RuntimeError:
             pass
 
+    NO_ADB_ROOT = "This build does not allow adb root (ro.debuggable is not 1)"
+
     def set_device_state(self, info: dict) -> None:
         """Show whether adbd runs as root and dm-verity is on (a shield in the
         pane's header: green while the device is as shipped, amber once
-        either is changed)."""
+        either is changed).  A click on it offers adb root / adb unroot."""
         if self._closing or info.get("uid") is None:
+            self._device_info = {}
             self.device_state.hide()
             return
+        self._device_info = dict(info)
         root, verity = bool(info.get("root")), info.get("verity") or ""
         verity_text = {"": "", "enforcing": "verity enabled"}.get(verity, f"verity {verity}")
         lines = ["adbd runs as root" if root else "adbd does not run as root (shell user)",
                  f"{verity_text} (ro.boot.veritymode: {verity})" if verity
                  else "verity: the device does not say"]
+        if not root and info.get("debuggable") is False:
+            lines.append(self.NO_ADB_ROOT)
+        lines.append("Click for adb root, adb unroot and Make files writable")
         self.device_state.setIcon(
             icon("shield", "amber" if root or verity == "disabled" else "green"))
         self.device_state.setToolTip("\n".join(lines))
         self.device_state.setAccessibleName(
             ", ".join(part for part in ("root" if root else "not root", verity_text) if part))
         self.device_state.show()
+
+    def _fill_device_state_menu(self, menu) -> None:
+        """The shield's menu, as the device last said: the way adbd runs now
+        is ticked; adb root is off where the build refuses it, and says so."""
+        menu.clear()
+        info = self._device_info
+        root = bool(info.get("root"))
+        refused = not root and info.get("debuggable") is False
+        for verb, current in (("root", root), ("unroot", not root)):
+            action = menu.addAction(f"adb {verb}")
+            action.setCheckable(True)
+            action.setChecked(current)
+            action.setEnabled(bool(info) and not current and not (verb == "root" and refused))
+            action.triggered.connect(lambda _checked=False, v=verb: self.adbd_requested.emit(v))
+        action = menu.actions()[0]
+        action.setToolTip("Restart adbd as root: the terminals, Logcat and this page follow it")
+        if refused:
+            note = menu.addAction(self.NO_ADB_ROOT)
+            note.setEnabled(False)
+        menu.addSeparator()
+        writable = menu.addAction(
+            "Make files writable…",
+            lambda: self.write_access_needed.emit({"path": self.remote_cwd}))
+        writable.setToolTip("Choose adb root, disable-verity and remount; reboots when needed")
 
     def _restart_pending_remote(self, gen: int) -> bool:
         """True when this result must be dropped (stale, or superseded by a pending refresh)."""

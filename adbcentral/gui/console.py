@@ -1053,6 +1053,11 @@ class AnsiConsole(QPlainTextEdit):
         if self._follow_latest:
             self.scroll_to_latest()
 
+    def set_following(self, following: bool):
+        """The terminal is at its newest line (its Latest button follows it):
+        it comes back there after it was hidden or resized.  No jump."""
+        self._follow_latest = bool(following)
+
     def _pin_to_latest_if_following(self):
         if self._follow_latest:
             self.verticalScrollBar().setValue(self.verticalScrollBar().maximum())

@@ -359,6 +359,9 @@ def _toast_rules(c: dict) -> str:
         " border-radius: 2px; }",
         f"QLabel#errorToastTitle {{ color: {c['text']}; font-size: 12pt; font-weight: 600; }}",
         f"QLabel#errorToastText {{ color: {c['text']}; font-size: 10.5pt; }}",
+        # (a toast's text scrolls inside it beyond the window's height)
+        "QScrollArea#toastTextBox, QScrollArea#toastTextBox > QWidget"
+        " { background: transparent; border: none; }",
     ]
     return "\n    ".join(rules)
 

@@ -135,7 +135,17 @@ DEFAULTS = {
     "deploy_user": "",
     "deploy_remember": True,
     "mute_popups_with_log": True,
+    # What an app tile of the Device controls opens on a device model whose
+    # app for it was not found: [{"model", "tile", "app"}] (gui/app_tiles.py)
+    "app_tile_choices": [],
+    # The user's own tiles in Apps & web: [{"name", "app"} or {"name", "url"}]
+    "own_shortcuts": [],
+    # Known Wi-Fi networks (their names; each password is in the OS vault)
+    "wifi_networks": [],
 }
+
+# Lists of records ({...}) whose default is an empty list.
+_RECORD_LISTS = frozenset(("app_tile_choices", "own_shortcuts"))
 
 # Serialises every read-modify-write so concurrent set()/save() calls (UI
 # thread, workers, debounced writes) never lose each other's updates *in this
@@ -263,7 +273,8 @@ def _coerce(key: str, value):
                 return default
         elif isinstance(default, list):
             if isinstance(value, list):
-                kind = dict if default and isinstance(default[0], dict) else str
+                records = key in _RECORD_LISTS or (default and isinstance(default[0], dict))
+                kind = dict if records else str
                 return _copy_value([x for x in value if isinstance(x, kind)])
         else:  # pragma: no cover - every default is one of the types above
             return value
