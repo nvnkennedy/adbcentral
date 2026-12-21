@@ -126,8 +126,8 @@ def test_the_device_tab_runs_adb_root_its_own_way_and_others_by_adb(qapp, tab, m
     assert _pump(qapp, lambda: any(line.startswith("[OK] adb -s FAKE123 devices:")
                                    for line in logs))
     tab.run_typed_on_pc(read("adb logcat", "FAKE123"))
-    assert logs[-1] == ("[WARNING] adb logcat: adb logcat runs on until stopped: the Logcat "
-                        "page shows it")
+    assert logs[-1] == ("[WARNING] adb logcat: adb logcat runs on until stopped (adb logcat -d "
+                        "dumps it once): the Logcat page shows it")
 
 
 def test_adb_typed_in_the_terminal_offers_to_run_it_on_the_pc(qapp, tab, monkeypatch):
@@ -180,3 +180,23 @@ def test_run_on_all_devices_runs_adb_commands_as_adb(qapp, monkeypatch):
         assert len(lines) == 2 and all(line.startswith("[OK]") for line in lines)
     assert sorted(shells) == [("A", "getprop x"), ("B", "getprop x")]
     assert sorted(adbs) == [("A", ("root",)), ("B", ("root",))]
+
+
+def test_a_typed_reboot_is_asked_about_with_its_mode(qapp, tab, monkeypatch):
+    reboots, runs = [], []
+    monkeypatch.setattr(tab, "reboot", lambda mode=None: reboots.append(mode))
+    tab.handler.run_adb = lambda args, serial=None, safe=None: runs.append(args)
+    for text in ("adb reboot", "adb reboot bootloader", "adb reboot recovery"):
+        tab.run_typed_on_pc(read(text, "FAKE123"))
+    assert reboots == [None, "bootloader", "recovery"] and runs == []
+
+
+def test_adb_shell_alone_runs_nothing_and_logcat_d_runs(qapp, tab, monkeypatch):
+    runs, logs = [], []
+    tab.log.connect(logs.append)
+    tab.handler.run_adb = lambda args, serial=None, safe=None: (
+        runs.append(tuple(args)), OperationResult(True, "run_adb", value="a log line"))[1]
+    tab.run_typed_on_pc(read("adb shell", "FAKE123"))
+    assert runs == [] and logs[-1].startswith("[WARNING] adb shell: adb shell alone opens a shell")
+    tab.run_typed_on_pc(read("adb logcat -d", "FAKE123"))
+    assert _pump(qapp, lambda: runs == [("logcat", "-d")])

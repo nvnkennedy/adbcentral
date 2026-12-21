@@ -108,3 +108,59 @@ def test_the_terminal_has_latest_instead_of_follow_output(qapp):
     finally:
         widget.close()
         widget.deleteLater()
+
+
+def test_a_new_filter_or_clear_follows_again_and_counts_nothing(qapp):
+    """Lines drawn again for a filter are no new lines (traps another
+    reader found: +N counted the redraw, and a view left at its bottom
+    stayed paused)."""
+    from adbcentral.gui.log_panel import LogPanel
+
+    panel = LogPanel()
+    panel.resize(400, 120)
+    panel.show()
+    try:
+        for i in range(200):
+            panel.append(f"[INFO] line {i}")
+        qapp.processEvents()
+        panel.view.verticalScrollBar().setValue(0)
+        panel.append("[WARNING] a new one")
+        qapp.processEvents()
+        assert panel.latest.text() == f"{LABEL} (+1)"
+        panel.level_box.setCurrentIndex(panel.level_box.count() - 1)  # (another filter)
+        qapp.processEvents()
+        assert _following(panel.latest) and panel.latest.new_lines() == 0
+        panel.view.verticalScrollBar().setValue(0)
+        panel._clear()
+        qapp.processEvents()
+        assert _following(panel.latest)
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
+@pytest.mark.parametrize("shown", [True, False])
+def test_a_view_at_its_line_limit_keeps_following(qapp, shown):
+    """The top lines go as new ones come: the view follows on, shown or
+    behind another tab."""
+    from adbcentral.gui.log_panel import LogPanel
+
+    panel = LogPanel()
+    panel.view.setMaximumBlockCount(40)
+    panel.resize(400, 120)
+    if shown:
+        panel.show()
+    try:
+        for i in range(300):
+            panel.append(f"[INFO] line {i}")
+            if i % 50 == 0:
+                qapp.processEvents()
+        qapp.processEvents()
+        panel.show()
+        qapp.processEvents()
+        bar = panel.view.verticalScrollBar()
+        assert _following(panel.latest) and bar.value() == bar.maximum()
+        assert panel.view.toPlainText().rstrip().endswith("line 299")
+    finally:
+        panel.close()
+        panel.deleteLater()

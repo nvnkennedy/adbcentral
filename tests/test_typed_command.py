@@ -40,6 +40,15 @@ def test_a_word_the_device_has_too_stays_a_shell_command():
         assert typed.kind == "shell" and typed.command == text
 
 
+@pytest.mark.parametrize("text, command", [
+    ("adb shell setprop p 'a b'", "setprop p 'a b'"),
+    ("adb shell am start -d 'https://x/?a=1&b=2'", "am start -d 'https://x/?a=1&b=2'"),
+    ('adb shell "am start -d \'https://x/?a=1&b=2\'"', "am start -d 'https://x/?a=1&b=2'"),
+    ('adb shell echo "hi" there', 'echo "hi" there')])
+def test_the_commands_own_quotes_stay(text, command):
+    assert read(text, S).command == command
+
+
 def test_the_typed_serial_wins():
     typed = read("adb -s OTHER shell ls /sdcard", S)
     assert (typed.kind, typed.serial, typed.command) == ("shell", "OTHER", "ls /sdcard")

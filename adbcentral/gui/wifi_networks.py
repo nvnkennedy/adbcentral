@@ -25,14 +25,16 @@ def known() -> list:
 
 
 def password(ssid: str) -> str:
-    """The network's password from the vault ("" for an open network, or
-    when the vault can't be read)."""
+    """The network's password from the vault ("" for an open network: none
+    kept).  Raises RuntimeError when the vault can't be read: a WPA2 network
+    must never be joined as an open one."""
     try:
         import keyring
 
         return keyring.get_password(_vault_name(ssid), ssid) or ""
-    except Exception:
-        return ""
+    except Exception as exc:
+        raise RuntimeError(f"the password of {ssid} can't be read from Windows Credential "
+                           f"Manager ({type(exc).__name__})") from None
 
 
 def add(ssid: str, secret: str = "") -> None:
