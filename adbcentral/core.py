@@ -1943,7 +1943,18 @@ class ADBHandler:
     ADBD_RESTART_WAIT_S = 20.0
 
     def _adbd_restart(self, verb: str, already: str, cancel=None):
-        text = self._checked_adb([verb], ("cannot run as root", "error"), cancel=cancel)
+        try:
+            text = self._checked_adb([verb], ("cannot run as root", "error"), cancel=cancel)
+        except ADBCommandError as exc:
+            # Over Wi-Fi the connection ends with the old adbd, and adb waits
+            # for a device that does not come back by itself: "restarting adbd
+            # as root", then "timeout expired while waiting for device", exit 1.
+            # adbd restarted all the same: the wait below connects it again.
+            said = self._combined_output(exc.result) if exc.result is not None else ""
+            low = said.lower()
+            if "restarting adbd" not in low or "cannot run as root" in low:
+                raise
+            text = said
         if already not in text.lower():
             if not self._wait_for_adbd(root=verb == "root", timeout=self.ADBD_RESTART_WAIT_S,
                                        cancel=cancel):
@@ -1966,7 +1977,7 @@ class ADBHandler:
         stop = adbproc.cancel_check(cancel)
         target = self.serial or ""
         network = bool(target) and is_network_serial(target) and not is_mdns_serial(target)
-        reconnect_at = time.monotonic() + 2.0
+        reconnect_at = time.monotonic()  # (adb itself waited already, for seconds)
         while True:
             try:
                 res = self._run(self._shell_args("id", "-u"), timeout=5, check=False, cancel=cancel)
