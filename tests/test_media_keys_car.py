@@ -86,7 +86,7 @@ def test_not_a_car_dispatches_to_the_session_as_before():
 
 
 def test_a_key_that_reached_nothing_is_not_taken_for_the_radios_change():
-    """The bench's case: "even though play pause shows success, it was not"."""
+    """A head unit's case: play / pause said OK, and nothing had changed."""
     car = _Car({APP: ["PLAYING", "a video"], RADIO: ["PAUSED", "a song"]}, reaches=(),
                radio_changes=True)
     said = car.press("play-pause")
