@@ -2141,8 +2141,12 @@ class ADBHandler:
     )
 
     def _remount_once(self, tries: int = 3, cancel=None):
-        """``adb remount`` -> ``(output, reboot_needed)``; raises when refused."""
+        """``adb remount`` -> ``(output, reboot_needed)``; raises when refused.
+        A remount that restarted adbd is tried again; a device over Wi-Fi is
+        connected again first (its connection ended with the old adbd)."""
         stop = adbproc.cancel_check(cancel)
+        target = self.serial or ""
+        network = bool(target) and is_network_serial(target) and not is_mdns_serial(target)
         for attempt in range(tries):
             res = self._run(["remount"], timeout=60, check=False, cancel=cancel)
             text = self._combined_output(res)
@@ -2153,6 +2157,13 @@ class ADBHandler:
                 self._pause(1.5, stop)
                 if stop is not None and stop():
                     raise ADBCancelledError("adb remount was cancelled")
+                if network:
+                    try:
+                        self._adb_connect(target, 5, cancel=cancel)
+                    except ADBCancelledError:
+                        raise
+                    except ADBError:
+                        pass  # (not listening yet: the next try says so)
         succeeded = "remount succeeded" in low
         reboot_needed = not succeeded and bool(self._REBOOT_REQUEST_RE.search(text))
         refused = not res.ok or any(marker in low for marker in self._REMOUNT_REFUSALS)

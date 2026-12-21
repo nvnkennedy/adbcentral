@@ -77,3 +77,27 @@ def test_a_device_that_does_not_come_back_is_said(wifi, monkeypatch):
     said = ADBHandler(ADBConfig(serial=SERIAL)).root()
     assert said == "adbd did not come back as root within 0.6 s"
     assert wifi.connects >= 1
+
+
+def test_a_remount_that_restarts_adbd_over_wifi_connects_again(fake_adb, monkeypatch):
+    """adb remount may restart adbd too: the retry finds the device again."""
+    device = _WifiDevice()
+    device.uid = 0
+    remounts = []
+
+    def answer(argv):
+        words = [str(w) for w in argv[1:]]
+        if "shell" not in words and words[-1:] == ["remount"]:
+            remounts.append(device.connected)
+            if not device.connected:
+                return 1, b"", f"error: device '{SERIAL}' not found\n".encode()
+            if len(remounts) == 1:  # (the first one restarts adbd)
+                device.connected = False
+                return 1, b"", b"error: closed\n"
+            return 0, b"remount succeeded\n", b""
+        return device.answer(argv)
+
+    monkeypatch.setattr(fake_adb, "_answer", answer)
+    said = ADBHandler(ADBConfig(serial=SERIAL)).remount()
+    assert "remount succeeded" in said
+    assert device.connects >= 1 and remounts[-1] is True
