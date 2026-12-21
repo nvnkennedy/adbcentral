@@ -633,6 +633,69 @@ def _discover_worker(adb_path):
     return FunctionThread(work)
 
 
+class _RunOnAllDialog(QDialog):
+    """The command for every connected device, and what runs on each: a
+    device command ("getprop …", "adb shell getprop …") or an adb command
+    ("adb root", "root"), see typed_command."""
+
+    def __init__(self, count: int, parent=None):
+        super().__init__(parent)
+        from . import dialog_parts
+
+        self.setWindowTitle("Run on all devices")
+        self.setMinimumWidth(560)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+        lay.addWidget(dialog_parts.header(
+            "Run on all devices",
+            f"One command on all {count} connected device(s) at once. Each device's command "
+            f"stops after {_BroadcastThread.TIMEOUT_S:g} s, so commands that keep running "
+            "(logcat, ping, top) are not for this.", "terminal", "teal"))
+        self.command = QLineEdit("getprop ro.build.version.release")
+        self.command.setPlaceholderText("getprop ro.build.version.release, adb shell …, adb root")
+        lay.addWidget(self.command)
+        self.runs = QLabel()
+        self.runs.setObjectName("mutedHint")
+        self.runs.setWordWrap(True)
+        lay.addWidget(self.runs)
+        foot = QHBoxLayout()
+        box, self.ok, _cancel = dialog_parts.buttons(foot, "Run")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addLayout(foot)
+        self.command.textChanged.connect(self._show_runs)
+        self._show_runs()
+        dialog_parts.keep_text_whole(self)
+
+    def _show_runs(self) -> None:
+        from ..typed_command import read
+
+        typed = read(self.command.text(), "")
+        if not self.command.text().strip():
+            self.runs.setText("")
+            self.ok.setEnabled(False)
+            return
+        named = typed.serial != ""  # (adb -s ONE … names one device)
+        said = f"Runs on each device: {typed.runs()}"
+        if named:
+            said = (f"This names one device (-s {typed.serial}): run it in that device's "
+                    "terminal, or leave out -s")
+        elif typed.note:
+            said += f"\n{typed.note[:1].upper()}{typed.note[1:]}."
+        self.runs.setText(said)
+        self.ok.setEnabled(not named and not (typed.kind == "adb" and not typed.args)
+                           and not (typed.kind == "shell" and not typed.command))
+
+
+def _ask_run_on_all(parent, count: int) -> str:
+    """The command to run on all devices, as typed; "" when cancelled.  (Tests replace it.)"""
+    dialog = _RunOnAllDialog(count, parent)
+    try:
+        return dialog.command.text().strip() if dialog.exec() == QDialog.Accepted else ""
+    finally:
+        dialog.deleteLater()
+
+
 class _BroadcastThread(QThread):
     """Run one adb shell command on EVERY connected device at once, off the UI
     thread: each device's result is reported as soon as it is in, then
@@ -662,12 +725,25 @@ class _BroadcastThread(QThread):
         self._called_off.set()
 
     def _run_one(self, serial) -> str:
-        """The log line for *serial*'s result (a worker thread: no Qt here)."""
+        """The log line for *serial*'s result (a worker thread: no Qt here).
+        The command is read as typed (typed_command): "adb shell X" runs X,
+        "adb root" or "root" runs as adb -s SERIAL root."""
         from ..core import ADBHandler
         from ..config import ADBConfig
+        from ..typed_command import read
         try:
             h = ADBHandler(ADBConfig(serial=serial, adb_path=self.adb_path), safe=True)
-            outcome = h.shell(self.command, timeout=self.TIMEOUT_S, cancel=self._called_off,
+            typed = read(self.command, serial)
+            if typed.kind == "adb":
+                said = h.run_adb(typed.args, timeout=self.TIMEOUT_S, cancel=self._called_off,
+                                 safe=True)
+                if isinstance(said, OperationResult):
+                    if not said.success:
+                        return f"[ERROR] {serial}: {said.error}"
+                    said = said.value
+                head = (str(said).strip() or "(no output)").splitlines()[0][:200]
+                return f"[OK] {serial}: OK · {head}"
+            outcome = h.shell(typed.command, timeout=self.TIMEOUT_S, cancel=self._called_off,
                               safe=True)
             if isinstance(outcome, OperationResult):
                 if not outcome.success:
@@ -4075,13 +4151,8 @@ class MainWindow(QMainWindow):
                                     "No connected devices. Plug in / connect "
                                     "some first.")
             return
-        cmd, ok = QInputDialog.getText(
-            self, "Run on all devices",
-            f"adb shell command to run on all {len(online)} connected device(s) at once.\n"
-            f"Each device's command stops after {_BroadcastThread.TIMEOUT_S:g} s, so commands "
-            "that keep running (logcat, ping, top) are not supported:",
-            text="getprop ro.build.version.release")
-        if not ok or not cmd.strip():
+        cmd = _ask_run_on_all(self, len(online))
+        if not cmd:
             return
         if getattr(self, "_bcast", None) and self._bcast.isRunning():
             self._log("[WARNING] a broadcast is already running.")

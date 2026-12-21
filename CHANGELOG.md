@@ -23,6 +23,14 @@ All notable changes are recorded here. Versions follow
   is at the bottom. Scrolled up, it stays put while lines keep coming, and the button shows how
   many came. A click on it (or Ctrl+End) follows again. In the terminals it replaces "Follow
   output".
+- A device command can be typed either way: "adb root" or "root", "adb devices" or "devices",
+  "adb shell cmd wifi status" or "cmd wifi status". This holds in the Quick commands, in Run on
+  all devices and in the Android terminal. A command for the device runs in its shell; one of
+  adb's own runs as `adb -s SERIAL …` on this PC (adb root, adb unroot, adb remount and adb
+  reboot go the device tab's own ways). Nothing runs as `adb shell devices`, and a serial you
+  type (`adb -s OTHER …`) wins. Where a command is entered, "Runs: adb -s SERIAL …" shows the
+  exact line. "adb …" typed at the device's prompt still goes to the device, and a toast offers
+  to run it on this PC. Kept commands stay as you typed them.
 - The shield beside a Files page's device folder is a button: **adb root**, **adb unroot** and
   **Make files writable…**. On a build that does not allow adb root (ro.debuggable is not 1)
   that item is off and says so. After a restart of adbd the shield shows the new state.
@@ -49,8 +57,12 @@ All notable changes are recorded here. Versions follow
   navigation app for the same reason.
 - Play / pause said the key was taken when another app's player changed by itself (a radio).
   Only the app the key went to counts now; otherwise the result is "not confirmed".
-- `adb root` said OK when adbd had not come back as root within 20 s: it now says so as a
-  warning. A device over Wi-Fi is connected again while adbd restarts.
+- adb root and adb unroot over Wi-Fi failed. The connection ends with the old adbd, and adb
+  waits for a device that does not come back by itself: it says "restarting adbd as root", then
+  "timeout expired while waiting for device", and exits 1. That exit was taken as a refusal.
+  ADB Central now connects the device again and checks that adbd runs as asked. A remount that
+  restarts adbd over Wi-Fi does the same. `adb root` said OK when adbd had not come back as root
+  within 20 s: it now says so as a warning.
 
 ## 1.7.0
 

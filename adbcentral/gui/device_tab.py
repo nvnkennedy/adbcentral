@@ -3968,6 +3968,10 @@ class _AndroidShellWidget(_TerminalWidgetBase):
     without shell_v2 (Android 6 and older) gives every adb shell a terminal:
     over pipes its first prompt shows that, and it is handled as one."""
     disconnected = Signal()
+    # a typed_command.Typed to run on this PC ("adb root" or "root" among the
+    # quick commands); one that was typed at the device prompt (a hint offers it)
+    pc_command = Signal(object)
+    adb_typed = Signal(object)
 
     # Printed by the hidden setup line ("again": by the plainer one that
     # follows when a shell could not run the first), with the terminal's name
@@ -4156,6 +4160,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         from .quick_commands import QuickRow
 
         self.quick_row = QuickRow()
+        self.quick_row.serial = self._serial_text()  # (its dialog says what runs)
         self.quick_row.run.connect(self.run_quick_command)
         self.quick_row.wanted_changed.connect(self._place_quick_row)
         self.quick_row.hide()  # until its room is known
@@ -4194,7 +4199,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
             row.setToolTip("The row shows where the terminal is high enough for it")
         row.toggled.connect(lambda on: quick_commands.save({quick_commands.SHOWN_KEY: on}))
         menu.addAction(icons.icon("edit", "blue"), "Edit the quick commands…",
-                       lambda: quick_commands.edit(self))
+                       lambda: quick_commands.edit(self, serial=self._serial_text()))
 
     def _place_quick_row(self) -> None:
         """Show the Quick row where the terminal stays high enough under it."""
@@ -4214,11 +4219,27 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         super().resizeEvent(event)
         self._place_quick_row()
 
+    def _serial_text(self) -> str:
+        return str(getattr(self.handler, "serial", "") or "")
+
     def run_quick_command(self, command: str) -> bool:
         """Run *command* in the shell, as typed at its prompt; a message says
-        why not while there is none."""
+        why not while there is none.  "adb shell X" runs X; an adb command
+        ("adb root", "root") or one for another device (adb -s OTHER) goes to
+        the device tab, which runs it on this PC (see typed_command)."""
         from . import fileutil
+        from ..typed_command import read
 
+        typed = read(command, self._serial_text())
+        if typed.kind == "adb" or typed.serial != self._serial_text():
+            self.pc_command.emit(typed)
+            return True
+        if not typed.command:
+            fileutil.activity_toast(self.window(), "Nothing to run",
+                                    detail=f"{typed.note[:1].upper()}{typed.note[1:]}",
+                                    level="warning")
+            return False
+        command = typed.command
         live = self.session is not None and self.session.running
         if live and self.term.run_line(command, self._waits_for_a_command()):
             return True
@@ -5112,6 +5133,7 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         if not data:
             return
         self._lines_sent += 1
+        self._note_adb_typed(data)
         if self._pty and (not self._prompt_seen or self._early_lines):
             # Before its first prompt the terminal would echo the line in the
             # middle of the shell's start (or it went with the hidden first
@@ -5123,6 +5145,16 @@ class _AndroidShellWidget(_TerminalWidgetBase):
         if self._pty:
             data = self._terminal_input(data)
         self._write(data)
+
+    def _note_adb_typed(self, data: bytes) -> None:
+        """A line typed at the device prompt that starts with "adb": the
+        device has no adb (it says so), so the device tab offers to run it on
+        this PC.  The line goes to the device as typed: typing is never held."""
+        from ..typed_command import names_adb, read
+
+        text = data.decode("utf-8", "replace").strip()
+        if names_adb(text):
+            self.adb_typed.emit(read(text, self._serial_text()))
 
     def _terminal_input(self, data: bytes, *, sized=True) -> bytes:
         """A submitted line, as the device terminal gets it.  *sized*: it may
@@ -5373,6 +5405,8 @@ class ShellPanel(QWidget):
     """Container holding persistent sub-tabs for Android Shell, PowerShell, and CMD."""
     log = Signal(str)
     adbd_restart_requested = Signal(str)
+    pc_command = Signal(object)  # (see _AndroidShellWidget)
+    adb_typed = Signal(object)
     trace = Signal(str)  # details for the log panel only
     access_refused = Signal(str)
     disconnected = Signal()
@@ -5401,6 +5435,8 @@ class ShellPanel(QWidget):
         self.android_widget.trace.connect(self.trace)
         self.android_widget.disconnected.connect(self.disconnected)
         self.android_widget.access_refused.connect(self.access_refused)
+        self.android_widget.pc_command.connect(self.pc_command)
+        self.android_widget.adb_typed.connect(self.adb_typed)
         self.subtabs.addTab(self.android_widget, "Android shell")
 
         serial = getattr(handler, "serial", None)
@@ -6963,6 +6999,61 @@ class DeviceTab(QWidget):
         self._phone_recovery("resume_after_reconnect")
         self._files_recovery("returned", reload=True)
 
+    # adb commands that run elsewhere than in a one-off adb call
+    _NOT_HERE = {
+        "shell": "adb shell alone opens a shell: the Android terminal is one",
+        "logcat": "adb logcat runs on until stopped: the Logcat page shows it",
+        "wait-for-device": "adb wait-for-device waits for the device: Reconnect does that",
+    }
+
+    def run_typed_on_pc(self, typed) -> None:
+        """A command typed for this device that adb runs on this PC (see
+        typed_command): adb root / unroot / remount / reboot go the tab's own
+        ways (the terminals wait for adbd and follow it, a reboot is asked
+        about); another one runs as ``adb -s SERIAL …``, its output in the log."""
+        if not self.handler or self._session_closed:
+            return
+        own = typed.serial == (getattr(self.handler, "serial", "") or "")
+        args = tuple(typed.args) if typed.kind == "adb" else ("shell", typed.command)
+        if typed.kind == "adb" and not args:
+            self.log.emit(f"[WARNING] {typed.typed.strip()}: {typed.note}")
+            return
+        if own and args in (("root",), ("unroot",)):
+            self._adbd_from_files(args[0])
+            return
+        if own and args == ("remount",):
+            self._op("adb remount", lambda h: h.remount(safe=True))
+            return
+        if own and args == ("reboot",):
+            self.reboot()
+            return
+        if typed.kind == "adb" and args[0] in self._NOT_HERE and (
+                args[0] != "shell" or len(args) == 1):
+            self.log.emit(f"[WARNING] {typed.typed.strip()}: {self._NOT_HERE[args[0]]}")
+            return
+        label = typed.runs()
+        self.log.emit(f"[INFO] {label}…")
+        target = typed.serial
+        self._run_action(label, lambda h=self.handler: h.run_adb(args, serial=target, safe=True),
+                         lambda value: self.log.emit(f"[OK] {label}: {str(value).strip()}"))
+
+    def _on_adb_typed(self, typed) -> None:
+        """"adb …" typed at the device prompt: the device has no adb, so a
+        toast offers to run it on this PC (or the command alone, for adb shell)."""
+        line = typed.typed.strip()
+        if typed.kind == "shell" and typed.command and typed.serial == getattr(
+                self.handler, "serial", None):
+            fileutil.activity_toast(
+                self.window(), f"'{line}' is for this PC: this terminal is the device's shell",
+                detail=f"Type '{typed.command}' alone here", level="warning",
+                action_text="Run it here",
+                action=lambda c=typed.command: self.shell.android_widget.run_quick_command(c))
+            return
+        fileutil.activity_toast(
+            self.window(), f"'{line}' runs on this PC, not in the device's shell",
+            detail=f"Runs: {typed.runs()}", level="warning",
+            action_text="Run on this PC", action=lambda t=typed: self.run_typed_on_pc(t))
+
     def _adbd_from_files(self, verb: str) -> None:
         """adb root / adb unroot chosen in a Files page's shield: the same as
         More → Root and mount (its pages read the new state when adbd is back)."""
@@ -7175,6 +7266,8 @@ class DeviceTab(QWidget):
         self.shell.adb_reboot_requested.connect(self._on_local_adb_reboot)
         self.shell.adbd_restart_requested.connect(self._on_local_adbd_restart)
         self.shell.access_refused.connect(self._on_access_refused)
+        self.shell.pc_command.connect(self.run_typed_on_pc)
+        self.shell.adb_typed.connect(self._on_adb_typed)
         for terminal in (
             self.shell.android_widget.term,
             self.shell.ps_widget.term,

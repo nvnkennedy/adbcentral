@@ -1252,6 +1252,27 @@ class ADBHandler:
             safe=safe,
         )
 
+    def run_adb(self, args, *, serial: Optional[str] = None, timeout: float = 30.0,
+                cancel=None, safe: Optional[bool] = None):
+        """Run ``adb -s SERIAL ARGS…`` on this PC: a command typed for the
+        device that adb itself runs ("adb root", "devices", see
+        :mod:`adbcentral.typed_command`).  *serial*: another device than this
+        handler's.  Returns adb's output ("ok" for none); raises
+        ADBCommandError when adb exits non-zero."""
+
+        def _do():
+            words = [str(word) for word in args]
+            if not words:
+                raise ValueError("no adb command")
+            target = serial or self.serial
+            res = self._run_global((["-s", target] if target else []) + words, timeout=timeout,
+                                   check=False, cancel=cancel)
+            if not res.ok:
+                raise self._command_error(" ".join(words), res)
+            return self._combined_output(res) or "ok"
+
+        return self._guard("run_adb", _do, safe=safe)
+
     # ------------------------------------------------------------------ #
     # Connect / disconnect
     # ------------------------------------------------------------------ #

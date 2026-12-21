@@ -1134,6 +1134,9 @@ whole API, and examples for Python, Delphi and C#.
   log says when nothing happened. The app tiles ask once which app to open.
 - Hotspot can't always be toggled purely over adb (uid permissions) — ADB Central
   switches the device's own hotspot, else opens the tethering settings.
+- Type a device command either way: "adb root" or "root", "adb shell cmd wifi status" or
+  "cmd wifi status" (Quick commands, Run on all devices, the Android terminal). "Runs:" shows
+  the exact line; adb's own commands run on this PC, never as `adb shell devices`.
 - The shield beside a Files page's device folder shows whether adbd runs as root;
   click it for **adb root**, **adb unroot** or **Make files writable…** (adb root is
   off, and says so, on a build that does not allow it).
