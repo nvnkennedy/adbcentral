@@ -1478,6 +1478,7 @@ class ADBHandler:
         self._touch = None
         self._screencap_ids = {}
         self._cap_method = None
+        self._car_known = None  # (whether it is a car: asked again, see _is_car)
 
     def _wait_for_device(self, timeout: float, cancel=None) -> CommandResult:
         args = ["wait-for-device"]
@@ -1999,6 +2000,7 @@ class ADBHandler:
         target = self.serial or ""
         network = bool(target) and is_network_serial(target) and not is_mdns_serial(target)
         reconnect_at = time.monotonic()  # (adb itself waited already, for seconds)
+        dropped = False  # (an old connection adb still held was dropped once)
         while True:
             try:
                 res = self._run(self._shell_args("id", "-u"), timeout=5, check=False, cancel=cancel)
@@ -2013,7 +2015,14 @@ class ADBHandler:
             elif network and time.monotonic() >= reconnect_at:
                 reconnect_at = time.monotonic() + 2.0
                 try:
-                    self._adb_connect(target, 5, cancel=cancel)
+                    made = self._adb_connect(target, 5, cancel=cancel)
+                    if made == "already" and not dropped:
+                        # adb still holds the old connection, offline: "already
+                        # connected" and nothing done.  Dropped once, made anew.
+                        dropped = True
+                        self._run_global(["disconnect", target], timeout=5, check=False,
+                                         cancel=cancel)
+                        self._adb_connect(target, 5, cancel=cancel)
                 except ADBCancelledError:
                     raise
                 except ADBError:

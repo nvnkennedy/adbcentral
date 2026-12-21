@@ -689,3 +689,14 @@ def test_self_update_check(run, monkeypatch):
     assert rc == 0 and "2.1.0 is available" in out
     rc, out, _ = run(["--json", "self-update", "--check"])
     assert json.loads(out)["update_available"] is True
+
+
+@pytest.mark.parametrize("verb", ["root", "unroot"])
+def test_adbd_that_did_not_come_back_is_a_failure(run, verb):
+    late = f"adbd did not come back {'as root' if verb == 'root' else 'without root'} within 20 s"
+    rc, out, err = run(["-s", "SER1", verb], FakeDev(**{verb: late}))
+    assert rc == 1 and f"WARNING: {late}" in err
+    rc, out, err = run(["--json", "-s", "SER1", verb], FakeDev(**{verb: late}))
+    assert rc == 1 and '"ok": false' in out
+    rc, out, _err = run(["-s", "SER1", verb], FakeDev(**{verb: "restarting adbd as root"}))
+    assert rc == 0 and "restarting adbd" in out

@@ -101,3 +101,34 @@ def test_a_remount_that_restarts_adbd_over_wifi_connects_again(fake_adb, monkeyp
     said = ADBHandler(ADBConfig(serial=SERIAL)).remount()
     assert "remount succeeded" in said
     assert device.connects >= 1 and remounts[-1] is True
+
+
+def test_a_connection_adb_still_holds_as_offline_is_dropped_and_made_again(fake_adb, monkeypatch):
+    """adb keeps the old Wi-Fi connection as offline: "adb connect" says
+    "already connected" and does nothing; ADB Central disconnects it once."""
+    device = _WifiDevice()
+    disconnects = []
+
+    def answer(argv):
+        words = [str(w) for w in argv[1:]]
+        if words[:1] == ["disconnect"]:
+            disconnects.append(words)
+            device.stale = False
+            return 0, f"disconnected {SERIAL}\n".encode(), b""
+        if words[:1] == ["connect"] and getattr(device, "stale", True):
+            device.connects += 1
+            return 0, f"already connected to {SERIAL}\n".encode(), b""
+        return device.answer(argv)
+
+    monkeypatch.setattr(fake_adb, "_answer", answer)
+    said = ADBHandler(ADBConfig(serial=SERIAL)).root()
+    assert "did not come back" not in said and device.uid == 0 and device.connected
+    assert len(disconnects) == 1
+
+
+def test_a_handler_moved_to_another_device_asks_again_whether_it_is_a_car(fake_adb):
+    fake_adb.add("has-feature", stdout="true\n")
+    device = ADBHandler(ADBConfig(serial="CAR1"))
+    assert device._is_car() is True
+    device._reset_device_caches()
+    assert getattr(device, "_car_known", None) is None

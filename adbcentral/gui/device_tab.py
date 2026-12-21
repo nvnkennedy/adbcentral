@@ -7007,6 +7007,8 @@ class DeviceTab(QWidget):
         "wait-for-device": "adb wait-for-device waits for the device: Reconnect does that",
     }
     _REBOOT_MODES = ("bootloader", "recovery", "sideload", "fastboot")
+    _UNTIMED = frozenset(("install", "install-multiple", "install-multi-package", "push", "pull",
+                          "sync", "bugreport", "sideload", "backup", "restore"))
 
     def run_typed_on_pc(self, typed) -> None:
         """A command typed for this device that adb runs on this PC (see
@@ -7039,8 +7041,12 @@ class DeviceTab(QWidget):
         label = typed.runs()
         self.log.emit(f"[INFO] {label}…")
         target = typed.serial
-        self._run_action(label, lambda h=self.handler: h.run_adb(args, serial=target, safe=True),
-                         lambda value: self.log.emit(f"[OK] {label}: {str(value).strip()}"))
+        # (an app's install, a copy, a sideloaded update take as long as they take:
+        # cut short, an update was left half done)
+        limit = None if args[0] in self._UNTIMED else 30.0
+        self._run_action(
+            label, lambda h=self.handler: h.run_adb(args, serial=target, timeout=limit, safe=True),
+            lambda value: self.log.emit(f"[OK] {label}: {str(value).strip()}"))
 
     def _on_adb_typed(self, typed) -> None:
         """"adb …" typed at the device prompt: the device has no adb, so a

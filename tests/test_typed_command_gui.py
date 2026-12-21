@@ -115,7 +115,7 @@ def test_the_device_tab_runs_adb_root_its_own_way_and_others_by_adb(qapp, tab, m
     restarts, runs, logs = [], [], []
     monkeypatch.setattr(tab, "_adbd_from_files", restarts.append)
     tab.log.connect(logs.append)
-    tab.handler.run_adb = lambda args, serial=None, safe=None: (
+    tab.handler.run_adb = lambda args, serial=None, timeout=30.0, safe=None: (
         runs.append((tuple(args), serial)),
         OperationResult(True, "run_adb", value="List of devices attached\nFAKE123\tdevice"))[1]
     tab.run_typed_on_pc(read("adb root", "FAKE123"))
@@ -216,3 +216,13 @@ def test_no_form_of_adb_logcat_floods_the_log(qapp, tab, monkeypatch):
         tab.run_typed_on_pc(read(text, "FAKE123"))
     qapp.processEvents()
     assert runs == [] and all("the Logcat page" in line for line in logs[-3:])
+
+
+@pytest.mark.parametrize("text, limit", [("adb install big.apk", None), ("push a /sdcard/", None),
+                                         ("adb sideload ota.zip", None), ("devices", 30.0)])
+def test_long_adb_commands_are_not_cut_off(qapp, tab, text, limit):
+    timeouts = []
+    tab.handler.run_adb = lambda args, serial=None, timeout=30.0, safe=None: (
+        timeouts.append(timeout), OperationResult(True, "run_adb", value="ok"))[1]
+    tab.run_typed_on_pc(read(text, "FAKE123"))
+    assert _pump(qapp, lambda: timeouts == [limit])
