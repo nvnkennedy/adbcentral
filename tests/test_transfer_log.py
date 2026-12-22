@@ -366,7 +366,7 @@ def test_measure_remote_reads_files_exactly_and_folders_as_estimates():
     assert result == {"/sdcard/a.mp4": (1234, True), "/sdcard/DCIM/.": (8192, False)}
     command = handler.commands[0]
     assert "/sdcard/DCIM" in command and "/sdcard/DCIM/." not in command  # merge stripped
-    assert "stat -c %s" in command and "du -sk" in command
+    assert "stat -L -c %s" in command and "du -sk" in command
 
 
 def test_measure_remote_quotes_names_with_spaces():

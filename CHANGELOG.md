@@ -24,6 +24,13 @@ All notable changes are recorded here. Versions follow
   whole 4 KB blocks: a folder of small files read much larger than it is) until the copy
   started. Its size is the sum of its files' sizes, as Windows Explorer adds a folder up. Where
   the device cannot list its files' sizes, the size keeps its "~" and its tooltip says why.
+  Links count as what they point to, as `adb pull` copies them.
+
+### Not yet tried on a head unit
+
+The measuring has tests against simulated devices and a real shell, and was not yet seen
+working on a real head unit: `find -L … -exec stat -L -c %s {} +` on its toybox or busybox,
+and the "~" fallback to `du` where that does not answer.
 
 ## 1.8.0
 

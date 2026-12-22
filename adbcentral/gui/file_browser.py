@@ -3539,8 +3539,11 @@ class FileBrowser(QWidget):
         it_size.setData(Qt.UserRole, raw_size)
         it_size.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
         if not is_dir and isinstance(raw_size, int) and sz_str == _human_size(raw_size):
-            # the exact bytes of a size shown in 1024s (a phone counts in 1000s)
-            it_size.setToolTip(size_tip(raw_size))
+            # the exact bytes of a size shown in 1024s (a phone counts in 1000s);
+            # ls -l gives a link the length of the path it holds
+            it_size.setToolTip(
+                f"The link itself: {exact_bytes(raw_size)}, not the file it points to"
+                if perms.startswith("l") else size_tip(raw_size))
         it_date = _FileItem(mtime)
         it_date.setData(Qt.UserRole, date_key)
 
@@ -4226,12 +4229,13 @@ class FileBrowser(QWidget):
             found = (sizes or {}).get(path)
             if not found:
                 continue
+            # (measured while queued: the copy's own figures win, see TransferItem)
             if local:
                 size, files = found
-                self.transfers.set_size(item_id, size, exact=True, files=files)
+                self.transfers.set_size(item_id, size, exact=True, files=files, measured=True)
             else:
                 size, exact = found
-                self.transfers.set_size(item_id, size, exact=exact)
+                self.transfers.set_size(item_id, size, exact=exact, measured=True)
         self.transfer_panel.refresh()
 
     def _retry_refused(self, jobs, ids) -> None:

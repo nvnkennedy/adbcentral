@@ -336,13 +336,14 @@ def _rm_cmd(paths) -> str:
 
 def _sizes_cmd(path: str) -> str:
     """The size of every file *path* holds, one number per line: the file's
-    own, or each file under a folder (a link to a folder is followed, as adb
-    follows it).  Prints nothing for a missing path.  The PC adds them up:
-    mksh's arithmetic is 32-bit, and a few GB would overflow it."""
+    own, or each file under a folder.  Links count as what they point to, as
+    adb pull copies a link to a file as the file and goes into a link to a
+    folder.  Prints nothing for a missing path.  The PC adds them up: mksh's
+    arithmetic is 32-bit, and a few GB would overflow it."""
     q = shlex.quote(path)
     inside = shlex.quote(path.rstrip("/") + "/")
-    return (f"if [ -d {q} ]; then find {inside} -type f -exec stat -c %s {{}} + 2>/dev/null; "
-            f"elif [ -e {q} ]; then stat -L -c %s -- {q} 2>/dev/null; fi")
+    return (f"if [ -d {q} ]; then find -L {inside} -type f -exec stat -L -c %s {{}} + "
+            f"2>/dev/null; elif [ -e {q} ]; then stat -L -c %s -- {q} 2>/dev/null; fi")
 
 
 def _push_target_size_cmd(remote: str, name: str) -> str:
@@ -354,7 +355,7 @@ def _push_target_size_cmd(remote: str, name: str) -> str:
 
 def _sum_sizes(stdout) -> Optional[int]:
     """The total of the sizes a size command printed, or None when it printed none."""
-    numbers = [int(ln) for ln in _output_lines(stdout) if ln.strip().isdigit()]
+    numbers = [int(ln) for ln in _output_lines(stdout) if ln.strip().isdecimal()]
     return sum(numbers) if numbers else None
 
 

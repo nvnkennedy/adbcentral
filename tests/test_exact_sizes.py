@@ -92,7 +92,7 @@ def test_a_device_folder_measures_the_sum_of_its_files_sizes():
     result = measure_remote(device, ["/sdcard/DCIM/.", "/sdcard/empty"])
     assert result == {"/sdcard/DCIM/.": (3_000_004_106, True), "/sdcard/empty": (0, True)}
     command = device.commands[0]
-    assert "find " in command and "-type f" in command and "stat -c %s" in command
+    assert "find -L " in command and "-type f" in command and "stat -L -c %s" in command
 
 
 def test_a_device_without_find_or_stat_gives_the_disk_space_as_an_estimate():
@@ -135,3 +135,75 @@ def test_every_measuring_command_defines_what_it_calls(paths):
         name = tl._MEASURE_FUNCTION.split("(", 1)[0]
         assert command.startswith(tl._MEASURE_FUNCTION)
         assert command.count(f"; {name} ") <= tl._MEASURE_CHUNK
+
+
+def test_a_sign_that_is_no_digit_never_ends_the_measuring():
+    """"²" passes str.isdigit(), and int() then raised."""
+    from adbcentral import remotefs
+
+    device = _Shell("@@0 S\n10\n\u00b2\n@@0 E\n@@1 F 7\n")
+    assert measure_remote(device, ["/sdcard/a", "/sdcard/b.txt"]) == {"/sdcard/b.txt": (7, True)}
+    assert remotefs._sum_sizes("5\n\u00b2\n7\n") == 12
+
+
+def test_the_measuring_follows_links_as_adb_pull_does():
+    """adb pull copies a link to a file as the file, and goes into a link to a
+    folder: the sizes count the same (a link's own length is not a size)."""
+    from adbcentral import remotefs
+
+    folder, _, rest = tl._MEASURE_FUNCTION.partition("elif")
+    assert "find -L " in folder and "stat -L -c %s" in folder
+    assert 'stat -L -c %s "$2"' in rest  # a path that is a link to a file
+    assert "find -L " in remotefs._sizes_cmd("/sdcard/DCIM")
+    assert "stat -L -c %s" in remotefs._sizes_cmd("/sdcard/DCIM").partition("elif")[0]
+
+
+def _sh_with_links(tmp_path):
+    """A POSIX sh whose find -L, stat -L -c and du work as a device's do, and
+    a folder with links in it; else None."""
+    import shutil
+    import subprocess
+
+    sh = shutil.which("sh") or shutil.which("bash")
+    if sh is None:
+        return None
+    (tmp_path / "outside.bin").write_bytes(b"o" * 2000)
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "c.bin").write_bytes(b"c" * 300)
+    (tmp_path / "album").mkdir()
+    (tmp_path / "album" / "a.bin").write_bytes(b"a" * 100)
+    try:
+        (tmp_path / "album" / "to_file").symlink_to(tmp_path / "outside.bin")
+        (tmp_path / "album" / "to_folder").symlink_to(tmp_path / "other", target_is_directory=True)
+        (tmp_path / "file_link").symlink_to(tmp_path / "outside.bin")
+    except (OSError, NotImplementedError):
+        return None
+    try:
+        tried = subprocess.run([sh, "-c", f'cd "{tmp_path.as_posix()}" && test -L file_link && '
+                                          "find -L album/ -type f -exec stat -L -c %s {} + "
+                                          "&& du -sk album | cut -f1"],
+                               capture_output=True, text=True)
+    except OSError:
+        return None
+    return sh if tried.returncode == 0 and len(tried.stdout.split()) == 4 else None
+
+
+def test_links_count_as_what_they_point_to_in_a_real_shell(tmp_path):
+    import subprocess
+
+    from adbcentral import remotefs
+
+    sh = _sh_with_links(tmp_path)
+    if sh is None:
+        pytest.skip("needs a POSIX sh with find -L, stat -L -c and du, and symbolic links")
+
+    def run(command):
+        return subprocess.run([sh, "-c", f'cd "{tmp_path.as_posix()}" || exit; ' + command],
+                              capture_output=True, text=True).stdout
+
+    result = measure_remote(types.SimpleNamespace(
+        shell=lambda command, **_kw: types.SimpleNamespace(stdout=run(command))),
+        ["album", "file_link"])
+    assert result == {"album": (100 + 2000 + 300, True), "file_link": (2000, True)}
+    assert remotefs._sum_sizes(run(remotefs._sizes_cmd("album"))) == 2400
+    assert remotefs._sum_sizes(run(remotefs._sizes_cmd("file_link"))) == 2000

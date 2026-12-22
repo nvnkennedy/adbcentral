@@ -136,3 +136,58 @@ def test_the_copys_lines_say_the_exact_bytes(qapp):
     assert fb.FileBrowser._copied_note(page, two) == " (3 files, 2.0 KB · 2,048 bytes)"
     assert fb.FileBrowser._batch_summary(page) == (
         "[OK] Pulled 2 items, 478.0 MB · 501,234,567 bytes")
+
+
+# --------------------------------------------------------------------------- #
+# the measurement before a copy gives way to the copy's own figures
+# --------------------------------------------------------------------------- #
+def _measured(log, item_id, size, *, local=False):
+    """What the Files page does with a measurement made before the copy."""
+    from adbcentral.gui import file_browser as fb
+
+    page = types.SimpleNamespace(transfers=log,
+                                 transfer_panel=types.SimpleNamespace(refresh=lambda: None))
+    found = (size, 1) if local else (size, True)
+    fb.FileBrowser._apply_sizes(page, [("src", item_id)], {"src": found}, local=local)
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_a_late_measurement_never_replaces_the_copys_result(qapp, local):
+    log = TransferLog(clock=Clock())
+    [item_id] = log.add([("src", "dst", "push" if local else "pull")])
+    log.start(item_id)
+    log.moved(item_id, 1000, 5000)
+    log.set_size(item_id, 5000, exact=True, files=3)  # the copy's result
+    log.finish(item_id, DONE)
+    _measured(log, item_id, 3000, local=local)  # measured before, answered after
+    item = log.get(item_id)
+    assert (item.size, item.transferred) == (5000, 5000)
+
+
+def test_the_copys_own_total_wins_over_the_measurement(qapp):
+    """Measured while queued, the folder grew before the copy: the copy's
+    total counts, and the row does not stop at 99 %."""
+    log = TransferLog(clock=Clock())
+    [item_id] = log.add([("src", "dst", "pull")])
+    _measured(log, item_id, 3000)
+    log.start(item_id)
+    log.moved(item_id, 4000, 5000)
+    item = log.get(item_id)
+    assert (item.size, item.transferred, item.percent) == (5000, 4000, 80)
+    _measured(log, item_id, 3000)  # a second answer changes nothing
+    assert log.get(item_id).size == 5000
+
+
+def test_a_device_links_size_cell_says_it_is_the_links_own(qapp):
+    from adbcentral.gui import file_browser as fb
+
+    table = fb._FileTableWidget(is_remote=True)
+    try:
+        table.setRowCount(1)
+        fb.FileBrowser._set_row(table, 0, ("vendor", 23, fb._human_size(23), "File Link", "",
+                                           "lrwxrwxrwx", "root", False), 0.0, "")
+        tip = table.item(0, 1).toolTip()
+        assert tip != size_tip(23) and "link" in tip and "23 bytes" in tip
+    finally:
+        table.deleteLater()
+        qapp.processEvents()

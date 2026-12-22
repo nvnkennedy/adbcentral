@@ -85,6 +85,9 @@ class TransferItem:
     status: str = QUEUED
     size: Optional[int] = None  # bytes; None until measured
     size_exact: bool = True  # False while the size is a `du` estimate
+    # The size is the measurement made when it was queued: the copy's own
+    # total and its result replace it, and it never replaces theirs.
+    measured: bool = False
     files: Optional[int] = None  # files inside a folder, when known
     percent: int = 0
     transferred: int = 0  # bytes counted as moved so far
@@ -318,7 +321,7 @@ class TransferLog:
             return
         if done and item.size == 0:
             item.size = None  # (a /proc file says 0 and holds something all the same)
-        if total and (item.size is None or not item.size_exact):
+        if total and (item.size is None or not item.size_exact or item.measured):
             self.set_size(item_id, total)
         item.counted = True
         most = item.size if item.size and item.size_exact else None
@@ -328,8 +331,10 @@ class TransferLog:
         self._sample()
         self._touch(item)
 
-    def set_size(self, item_id: int, size, *, exact: bool = True, files=None) -> None:
-        """Record *item_id*'s size (``None`` leaves it unknown)."""
+    def set_size(self, item_id: int, size, *, exact: bool = True, files=None,
+                 measured: bool = False) -> None:
+        """Record *item_id*'s size (``None`` leaves it unknown); *measured*: it
+        is the measurement made when it was queued (see TransferItem.measured)."""
         item = self._items.get(item_id)
         if item is None or size is None:
             return
@@ -337,10 +342,13 @@ class TransferLog:
         if not size and item.status == RUNNING and item.transferred:
             return  # (bytes came already: it is not empty)
         was_unknown = item.size is None
+        # A measurement answers late: the copy's own figure stands.
+        if measured and not was_unknown and not item.measured:
+            return
         # A worker's exact figure is never replaced by a later estimate.
         if not exact and item.size is not None and item.size_exact:
             return
-        item.size, item.size_exact = size, bool(exact)
+        item.size, item.size_exact, item.measured = size, bool(exact), measured
         if files is not None:
             item.files = int(files)
         if item.status == RUNNING:
@@ -372,7 +380,7 @@ class TransferLog:
             except (TypeError, ValueError):
                 pass
         if size is not None:
-            item.size, item.size_exact = max(0, int(size)), True
+            item.size, item.size_exact, item.measured = max(0, int(size)), True, False
         if status == DONE:
             item.percent = 100
             self._set_transferred(item, item.size or 0)
@@ -592,13 +600,15 @@ _MEASURE_LINE_RE = re.compile(r"^@@(\d+) ([DEFNS])(?: (\d+))?\s*$")
 # ``@@INDEX S``, the size of each file under it (one number a line, summed on
 # the PC: mksh's arithmetic is 32-bit) and ``@@INDEX E``.  ``du -sk`` counts
 # the disk blocks the folder takes instead (4 KB for a file of 10 bytes), so it
-# is only the estimate ``@@INDEX D <KiB>`` where find or ``stat -c`` can't
-# answer.  "$2/" follows a link to a folder, as adb pull does.
+# is only the estimate ``@@INDEX D <KiB>`` where find or ``stat -L -c`` can't
+# answer.  Links count as what they point to (-L), as adb pull copies a link
+# to a file as the file and goes into a link to a folder.
 _MEASURE_FUNCTION = (
     'adbc_size() { if [ -d "$2" ]; then echo "@@$1 S"; '
-    'stat -c %s "$2/" >/dev/null 2>&1 && find "$2/" -type f -exec stat -c %s {} + 2>/dev/null'
+    'stat -L -c %s "$2/" >/dev/null 2>&1 && '
+    'find -L "$2/" -type f -exec stat -L -c %s {} + 2>/dev/null'
     ' && echo "@@$1 E" || echo "@@$1 D $(du -sk "$2" 2>/dev/null | cut -f1)"; '
-    'elif [ -e "$2" ]; then echo "@@$1 F $(stat -c %s "$2" 2>/dev/null)"; '
+    'elif [ -e "$2" ]; then echo "@@$1 F $(stat -L -c %s "$2" 2>/dev/null)"; '
     'else echo "@@$1 N"; fi; }'
 )
 
@@ -659,7 +669,7 @@ def measure_remote(handler, paths: Sequence[str], *, timeout: float = 120.0
         folder, total, clean = None, 0, True  # the folder whose files are being added up
         for line in text.splitlines():
             line = line.strip()
-            if folder is not None and line.isdigit():
+            if folder is not None and line.isdecimal():
                 total += int(line)
                 continue
             match = _MEASURE_LINE_RE.match(line)
