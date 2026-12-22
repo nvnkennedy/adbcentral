@@ -54,6 +54,7 @@ from .transfer_log import (CANCELLED, DONE, FAILED, TransferLog, _strip_merge, m
                            human_bytes, measure_remote, transfer_name)
 from .transfer_panel import TransferPanel
 from ..copy_reasons import STOPS_ALL, is_here, plain_reason, reason_kind, refused_files
+from ..results import exact_bytes, size_tip
 from ..exceptions import ADBError, device_problem
 from ..remotefs import (  # device file helpers, shared with the engine and CLI
     # _ls_cmd/_rm_cmd/_parse_ls_listing are re-exported: the tests reach them
@@ -3042,6 +3043,8 @@ class FileBrowser(QWidget):
             if size:
                 text += f" ({_human_size(size)})"
         label.setText(text)
+        if selected and size:
+            label.setToolTip(f"{text}\nSelected files: {size_tip(size)}")
 
     # ---- Navigation: Local PC ----
     def _on_drives(self, drives):
@@ -3535,6 +3538,9 @@ class FileBrowser(QWidget):
         it_size = _FileItem(sz_str)
         it_size.setData(Qt.UserRole, raw_size)
         it_size.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        if not is_dir and isinstance(raw_size, int) and sz_str == _human_size(raw_size):
+            # the exact bytes of a size shown in 1024s (a phone counts in 1000s)
+            it_size.setToolTip(size_tip(raw_size))
         it_date = _FileItem(mtime)
         it_date.setData(Qt.UserRole, date_key)
 
@@ -3804,7 +3810,7 @@ class FileBrowser(QWidget):
             why = reasons.pop() if len(reasons) == 1 else ""
             return (f"[WARNING] {stats.past} {stats.done} of {stats.total} items - "
                     f"{stats.failed} failed" + (f": {why}" if why else " (see the log)"))
-        size = (f", {human_bytes(stats.bytes_total)}"
+        size = (f", {human_bytes(stats.bytes_total)} · {exact_bytes(stats.bytes_total)}"
                 if stats.bytes_total and not stats.bytes_estimated else "")
         eject, self._to_eject = self._to_eject, ""
         return (f"[OK] {stats.past} {items}{size}"
@@ -3977,13 +3983,16 @@ class FileBrowser(QWidget):
 
     @staticmethod
     def _copied_text(stats) -> str:
-        """ "1.2 GB of 2.9 GB", or "12.0 MB copied, size not known"."""
+        """ "1.2 GB of 2.9 GB · 3,113,851,289 bytes", "1.2 GB of ~2.9 GB" (a
+        folder's estimate), or "12.0 MB copied, size not known"."""
         if stats.unknown:
             return f"{human_bytes(stats.bytes_done)} copied, size not known"
         if stats.bytes_total is None:
             return ""
-        about = "~" if stats.bytes_estimated else ""
-        return f"{human_bytes(stats.bytes_done)} of {about}{human_bytes(stats.bytes_total)}"
+        if stats.bytes_estimated:
+            return f"{human_bytes(stats.bytes_done)} of ~{human_bytes(stats.bytes_total)}"
+        return (f"{human_bytes(stats.bytes_done)} of {human_bytes(stats.bytes_total)}"
+                f" · {exact_bytes(stats.bytes_total)}")
 
     def _on_transfer_moved(self, t, done, total) -> None:
         """Bytes were copied: the only sign of life while the size of it all
@@ -4118,12 +4127,13 @@ class FileBrowser(QWidget):
                 after[1](None if cancelled else message)
 
     def _copied_note(self, item_id) -> str:
-        """ " (40 files, 8.0 MB)": what a finished copy moved, as far as known."""
+        """ " (40 files, 8.0 MB · 8,388,608 bytes)": what a finished copy moved,
+        as far as known."""
         item = self.transfers.get(item_id)
         if item is None or item.size is None or not item.size_exact:
             return ""
         files = f"{item.files:,} files, " if item.files and item.files > 1 else ""
-        return f" ({files}{human_bytes(item.size)})"
+        return f" ({files}{human_bytes(item.size)} · {exact_bytes(item.size)})"
 
     def _say_copy_failed(self, t, why: str, message: str) -> None:
         """One plain line for a copy that failed, adb's own words in the log.
@@ -4206,7 +4216,7 @@ class FileBrowser(QWidget):
         if pulls and self.handler is not None:
             handler = self.handler
             pull_paths = [path for path, _ in pulls]
-            # no adb slot, like the transfers themselves: `du` on a big folder
+            # no adb slot, like the transfers themselves: measuring a big folder
             # can take a while and must not hold up this tab's listings
             self._job(lambda: measure_remote(handler, pull_paths),
                       lambda sizes: self._apply_sizes(pulls, sizes, local=False))

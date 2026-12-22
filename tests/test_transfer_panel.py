@@ -52,7 +52,8 @@ def test_summary_describes_an_active_batch_by_bytes():
                           bytes_done=1024 ** 3, by_size=True, speed=18 * 1024 ** 2, eta=92,
                           directions=("push",))
     assert summary_text(stats) == (
-        "Pushing 24 of 57 · 1.0 GB of 3.0 GB · 18.0 MB/s · about 1:32 left"
+        "Pushing 24 of 57 · 1.0 GB of 3.0 GB · 3,221,225,472 bytes · 18.0 MB/s · "
+        "about 1:32 left"
     )
 
 

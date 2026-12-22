@@ -98,7 +98,7 @@ def test_the_saved_card_names_the_file_its_folder_and_size(qapp, host, themed, t
     """It used to show "Saved log", the name as an underlined link, then the
     whole path repeating the name, a plain-text Open and a ×."""
     from adbcentral.gui import fileutil
-    from adbcentral.results import human_bytes
+    from adbcentral.results import human_bytes, size_tip
 
     themed("dark")
     path = _saved_file(tmp_path)
@@ -112,6 +112,7 @@ def test_the_saved_card_names_the_file_its_folder_and_size(qapp, host, themed, t
     assert note.body.fontMetrics().horizontalAdvance(note.body.text()) <= note.body.width()
     assert _plain(note.body.toolTip()) == path                 # the full path in its tooltip
     assert note.detail.text() == f"in Desktop · {human_bytes(219_000)}"
+    assert note.detail.toolTip() == size_tip(219_000)          # and its exact bytes
     assert [button.text() for button in _buttons(note)] == ["Open", "Show in folder", "Copy path"]
     assert _button(note, "Open").property("role") == "ok"      # the primary one
     assert note.mark.property("level") == "ok"                 # the green check

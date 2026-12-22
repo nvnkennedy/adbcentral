@@ -3,6 +3,28 @@
 All notable changes are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 1.9.0
+
+### Changed
+
+- A size reads as before, counted in 1024s as Windows Explorer and `ls -lh` count it
+  (1 MB = 1,048,576 bytes). A phone or a web page counts in 1000s: a file of 501,234,567 bytes
+  is "501 MB" there and 478.0 MB here. The exact bytes are always at hand:
+  - in the tooltip of every size in the Files page's lists (device and PC), in the Transfers
+    panel and on a "saved" card, with how it is counted;
+  - in the tooltip of a pane's line "2 selected (1.4 MB)", for the selected files;
+  - in a copy's lines: "1.2 GB of 2.9 GB · 3,113,851,289 bytes" while it runs, and
+    "(478.0 MB · 501,234,567 bytes)" when it is done, also in the Transfers panel's report;
+  - in `adbcentral push` and `adbcentral pull`: "Pulled a -> b  (478.0 MB · 501,234,567 bytes
+    in 58.00s, 8.2 MB/s)".
+
+### Fixed
+
+- A device folder queued for a copy showed the space it takes on the device's disk (`du`,
+  whole 4 KB blocks: a folder of small files read much larger than it is) until the copy
+  started. Its size is the sum of its files' sizes, as Windows Explorer adds a folder up. Where
+  the device cannot list its files' sizes, the size keeps its "~" and its tooltip says why.
+
 ## 1.8.0
 
 ### Added

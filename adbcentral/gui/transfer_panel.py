@@ -26,6 +26,7 @@ from .transfer_log import (
     ACTIVE, CANCELLED, DIRECTION_LABELS, DONE, FAILED, QUEUED, RUNNING,
     TransferStats, human_bytes, human_duration, human_speed,
 )
+from ..results import exact_bytes, size_tip
 
 COLUMNS = ("Status", "Name", "Direction", "Size", "Progress", "Speed", "Time", "Details")
 (COL_STATUS, COL_NAME, COL_DIRECTION, COL_SIZE, COL_PROGRESS, COL_SPEED, COL_TIME,
@@ -55,9 +56,15 @@ FILTERS = (
 )
 
 
+# Why a folder's size reads "~": the device could not list its files' sizes
+# (see transfer_log.measure_remote).
+_ESTIMATE_WHY = ("on the device's disk (du), as the device did not list the sizes of its "
+                 "files. The copy gives the exact size.")
+
+
 def summary_text(stats: TransferStats) -> str:
-    """The one line under the overall bar, e.g.
-    ``Pushing 24 of 57 · 1.2 GB of 2.9 GB · 18.4 MB/s · about 1:32 left``."""
+    """The one line under the overall bar, e.g. ``Pushing 24 of 57 · 1.2 GB of
+    2.9 GB · 3,113,851,289 bytes · 18.4 MB/s · about 1:32 left``."""
     if not stats.total:
         return ""
     parts = []
@@ -70,6 +77,8 @@ def summary_text(stats: TransferStats) -> str:
     if stats.bytes_total is not None:
         total = ("~" if stats.bytes_estimated else "") + human_bytes(stats.bytes_total)
         parts.append(f"{human_bytes(stats.bytes_done)} of {total}")
+        if not stats.bytes_estimated:
+            parts.append(exact_bytes(stats.bytes_total))
     elif stats.unknown:
         parts.append(f"{human_bytes(stats.bytes_done)} copied, size not known")
     elif stats.active and stats.measuring:
@@ -85,6 +94,17 @@ def summary_text(stats: TransferStats) -> str:
     if stats.cancelled:
         parts.append(f"{stats.cancelled} cancelled")
     return " · ".join(parts)
+
+
+def summary_tip(stats: TransferStats) -> str:
+    """The tooltip of the line under the bar: the batch's size in all, in
+    bytes, or "About ..." and why it is not exact; "" while it is not known."""
+    if stats.bytes_total is None:
+        return ""
+    if stats.bytes_estimated:
+        return (f"About {human_bytes(stats.bytes_total)} in all: a folder counts the space it "
+                f"takes {_ESTIMATE_WHY}")
+    return f"In all: {size_tip(stats.bytes_total)}"
 
 
 # --------------------------------------------------------------------------- #
@@ -153,6 +173,10 @@ class TransferTableModel(QAbstractTableModel):
                 return QColor(colours["dim"])
             return None
         if role == Qt.ToolTipRole:
+            if column == COL_SIZE and item.size is not None:
+                if item.size_exact:
+                    return size_tip(item.size)
+                return f"About {human_bytes(item.size)}: the space the folder takes {_ESTIMATE_WHY}"
             return self._tooltip(item)
         return None
 
@@ -200,8 +224,11 @@ class TransferTableModel(QAbstractTableModel):
                  f"{DIRECTION_LABELS.get(item.direction, item.direction)} · "
                  f"{_STATUS_TEXT.get(item.status, item.status)}"]
         if item.size is not None:
-            lines.append(("About " if not item.size_exact else "") + human_bytes(item.size)
-                         + (f" in {item.files} files" if item.files and item.files > 1 else ""))
+            size = (f"{human_bytes(item.size)} · {exact_bytes(item.size)}" if item.size_exact
+                    else f"About {human_bytes(item.size)}")
+            if item.files and item.files > 1:
+                size += f" in {item.files} files"
+            lines.append(size)
         if item.why:
             lines.append(f"Why: {item.why}")
         if item.error:
@@ -526,6 +553,7 @@ class TransferPanel(QFrame):
         self.overall.setValue(int(round(stats.fraction * 1000)))
         self.overall.setEnabled(stats.total > 0)
         self.summary.setText(summary_text(stats))
+        self.summary.setToolTip(summary_tip(stats))
         retry = len(self._log.retryable())
         self.btn_retry.setText(f"Retry {retry} failed" if retry != 1 else "Retry 1 failed")
         self.btn_retry.setVisible(retry > 0 and not stats.active)

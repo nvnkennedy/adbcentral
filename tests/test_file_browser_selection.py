@@ -371,6 +371,25 @@ def test_the_status_line_counts_entries_and_the_selection(browser, qapp):
     assert "5 selected" in browser.remote_status.text()
 
 
+def test_the_sizes_and_the_selections_total_have_their_exact_bytes(browser, qapp):
+    """A size counts in 1024s (as Explorer and ls -lh do); the exact bytes are
+    in the size cell's tooltip and in the status line's."""
+    from adbcentral.results import size_tip
+
+    table = browser.remote_table
+    for pane in (browser.remote_table, browser.local_table):
+        assert pane.item(_row_of(pane, "song.mp3"), 1).toolTip() == size_tip(5000)
+        assert pane.item(_row_of(pane, "DCIM"), 1).toolTip() == ""
+    _select(table, "build.prop")  # 2048 bytes
+    qapp.processEvents()
+    tip = browser.remote_status.toolTip()
+    assert tip == ("2 folders, 3 files   ·   1 selected (2.0 KB)\n"
+                   "Selected files: " + size_tip(2048))
+    _select(table, "DCIM")  # nothing to add up
+    qapp.processEvents()
+    assert browser.remote_status.toolTip() == browser.remote_status.text()
+
+
 def test_an_empty_folder_says_so_and_loading_does_not(browser):
     table = browser.remote_table
     browser._populate(table, [], parent_row=True)
