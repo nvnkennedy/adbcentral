@@ -23,7 +23,7 @@ from collections import Counter, deque
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from ..results import exact_bytes, human_bytes  # the one size format, shared with the CLI
+from ..results import exact_bytes, human_bytes, size_with_bytes  # (shared with the CLI)
 
 QUEUED = "queued"
 RUNNING = "running"
@@ -513,9 +513,11 @@ class TransferLog:
             )
             if stats.bytes_total is not None:
                 total = (f"~{human_bytes(stats.bytes_total)}" if stats.bytes_estimated else
-                         f"{human_bytes(stats.bytes_total)} · {exact_bytes(stats.bytes_total)}")
+                         size_with_bytes(stats.bytes_total))
+                small = not stats.bytes_estimated and stats.bytes_total < 1024
+                done = (exact_bytes if small else human_bytes)(stats.bytes_done)  # (alike)
                 lines.append(
-                    f"Transferred {human_bytes(stats.bytes_done)} of {total}"
+                    f"Transferred {done} of {total}"
                     f" in {human_duration(stats.elapsed)}"
                     + (f" ({human_speed(stats.speed)})" if stats.speed else "")
                 )
@@ -524,7 +526,7 @@ class TransferLog:
             if item.size is None:
                 size = "size unknown"
             elif item.size_exact:
-                size = f"{human_bytes(item.size)} · {exact_bytes(item.size)}"
+                size = size_with_bytes(item.size)
             else:
                 size = "~" + human_bytes(item.size)
             took = item.elapsed(now)

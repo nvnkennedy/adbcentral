@@ -9,12 +9,12 @@ All notable changes are recorded here. Versions follow
 
 - A size reads as before, counted in 1024s as Windows Explorer and `ls -lh` count it
   (1 MB = 1,048,576 bytes). A phone or a web page counts in 1000s: a file of 501,234,567 bytes
-  is "501 MB" there and 478.0 MB here. The exact bytes are always at hand:
+  is "501 MB" there and 478.0 MB here. The Size column's header says how it is counted, and
+  from 1 KB up the exact bytes are at hand (under 1 KB, "15 B" already is exact):
   - in the tooltip of every size in the Files page's lists (device and PC), in the Transfers
-    panel and on a "saved" card, with how it is counted;
-  - in the tooltip of a pane's line "2 selected (1.4 MB)", for the selected files;
-  - in a copy's lines: "1.2 GB of 2.9 GB · 3,113,851,289 bytes" while it runs, and
-    "(478.0 MB · 501,234,567 bytes)" when it is done, also in the Transfers panel's report;
+    panel, on a "saved" card and of a pane's line "2 selected (1.4 MB)";
+  - in the lines of a finished copy: "(478.0 MB · 501,234,567 bytes)", "(15 bytes)", also in
+    the Transfers panel's report and the tooltip of its line "1.2 GB of 2.9 GB";
   - in `adbcentral push` and `adbcentral pull`: "Pulled a -> b  (478.0 MB · 501,234,567 bytes
     in 58.00s, 8.2 MB/s)".
 

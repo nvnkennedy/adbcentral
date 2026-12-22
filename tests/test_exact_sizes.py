@@ -13,7 +13,8 @@ import adbcentral.cli as cli
 from adbcentral.config import ADBConfig
 from adbcentral.gui import transfer_log as tl
 from adbcentral.gui.transfer_log import DONE, TransferLog, measure_remote
-from adbcentral.results import SIZE_COUNTING, TransferResult, exact_bytes, size_tip
+from adbcentral.results import (SIZE_COUNTING, TransferResult, exact_bytes, size_tip,
+                                size_with_bytes)
 
 INSTALLER = 501_234_567  # 478.0 MB counted in 1024s, "501 MB" on a phone
 
@@ -27,13 +28,23 @@ def test_exact_bytes_separates_thousands():
     assert exact_bytes(None) == ""
 
 
-def test_the_size_tip_says_the_bytes_the_rounded_size_and_the_counting():
+def test_a_size_tooltip_is_only_the_exact_bytes_and_only_from_1_kb():
+    """The counting is said once, on the Size column's header; under 1 KB the
+    cell's "15 B" already is exact."""
     assert SIZE_COUNTING == "1 MB = 1,048,576 bytes, as Windows Explorer and ls -lh count"
-    assert size_tip(INSTALLER) == (
-        "501,234,567 bytes = 478.0 MB "
-        "(1 MB = 1,048,576 bytes, as Windows Explorer and ls -lh count)")
-    assert size_tip(1) == f"1 byte = 1 B ({SIZE_COUNTING})"
+    assert size_tip(INSTALLER) == "501,234,567 bytes"
+    assert size_tip(1024) == "1,024 bytes"
+    assert size_tip(1023) == size_tip(15) == size_tip(0) == ""
     assert size_tip(None) == ""
+
+
+def test_a_size_with_its_bytes_says_only_the_bytes_under_1_kb():
+    assert size_with_bytes(INSTALLER) == "478.0 MB · 501,234,567 bytes"
+    assert size_with_bytes(3000) == "2.9 KB · 3,000 bytes"
+    assert size_with_bytes(1024) == "1.0 KB · 1,024 bytes"
+    assert size_with_bytes(15) == "15 bytes"
+    assert size_with_bytes(1) == "1 byte"
+    assert size_with_bytes(None) == ""
 
 
 def test_a_transfer_result_says_its_exact_bytes():
@@ -44,7 +55,8 @@ def test_a_transfer_result_says_its_exact_bytes():
     folder = TransferResult("C:/photos", "/sdcard/DCIM", "push", 2048, 0.5, files=3)
     assert str(folder) == ("Pushed C:/photos -> /sdcard/DCIM  "
                            "(3 files, 2.0 KB · 2,048 bytes in 0.50s, 4.0 KB/s)")
-    assert "1 byte in" in str(TransferResult("a", "b", "push", 1, 1.0))
+    assert str(TransferResult("a", "b", "push", 15, 0.1)) == (
+        "Pushed a -> b  (15 bytes in 0.10s, 150 B/s)")  # the speed as the size is written
 
 
 class _Dev:
@@ -115,6 +127,17 @@ def test_a_report_says_the_exact_bytes_of_what_was_copied():
     report = log.report()
     assert "Transferred 478.0 MB of 478.0 MB · 501,234,567 bytes" in report
     assert "478.0 MB · 501,234,567 bytes" in report.splitlines()[-1]
+
+
+def test_a_report_of_a_small_file_says_its_bytes_once():
+    log = TransferLog(clock=lambda: 100.0)
+    [item_id] = log.add([("/sdcard/a.txt", "C:/dl/a.txt", "pull")])
+    log.set_size(item_id, 15)
+    log.start(item_id)
+    log.finish(item_id, DONE, duration=0.1)
+    report = log.report()
+    assert "Transferred 15 bytes of 15 bytes" in report
+    assert " 15 bytes " in report.splitlines()[-1] and "15 B" not in report
 
 
 def test_an_estimate_in_a_report_keeps_its_tilde_and_no_exact_bytes():

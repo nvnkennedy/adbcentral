@@ -26,7 +26,7 @@ from .transfer_log import (
     ACTIVE, CANCELLED, DIRECTION_LABELS, DONE, FAILED, QUEUED, RUNNING,
     TransferStats, human_bytes, human_duration, human_speed,
 )
-from ..results import exact_bytes, size_tip
+from ..results import SIZE_COUNTING, size_tip, size_with_bytes
 
 COLUMNS = ("Status", "Name", "Direction", "Size", "Progress", "Speed", "Time", "Details")
 (COL_STATUS, COL_NAME, COL_DIRECTION, COL_SIZE, COL_PROGRESS, COL_SPEED, COL_TIME,
@@ -64,7 +64,8 @@ _ESTIMATE_WHY = ("on the device's disk (du), as the device did not list the size
 
 def summary_text(stats: TransferStats) -> str:
     """The one line under the overall bar, e.g. ``Pushing 24 of 57 · 1.2 GB of
-    2.9 GB · 3,113,851,289 bytes · 18.4 MB/s · about 1:32 left``."""
+    2.9 GB · 18.4 MB/s · about 1:32 left`` (the exact bytes are in its tooltip:
+    a number that changes while it is read says nothing)."""
     if not stats.total:
         return ""
     parts = []
@@ -77,8 +78,6 @@ def summary_text(stats: TransferStats) -> str:
     if stats.bytes_total is not None:
         total = ("~" if stats.bytes_estimated else "") + human_bytes(stats.bytes_total)
         parts.append(f"{human_bytes(stats.bytes_done)} of {total}")
-        if not stats.bytes_estimated:
-            parts.append(exact_bytes(stats.bytes_total))
     elif stats.unknown:
         parts.append(f"{human_bytes(stats.bytes_done)} copied, size not known")
     elif stats.active and stats.measuring:
@@ -98,13 +97,15 @@ def summary_text(stats: TransferStats) -> str:
 
 def summary_tip(stats: TransferStats) -> str:
     """The tooltip of the line under the bar: the batch's size in all, in
-    bytes, or "About ..." and why it is not exact; "" while it is not known."""
+    bytes, or "About ..." and why it is not exact; "" while it is not known
+    and under 1 KB (the line's own size is exact there)."""
     if stats.bytes_total is None:
         return ""
     if stats.bytes_estimated:
         return (f"About {human_bytes(stats.bytes_total)} in all: a folder counts the space it "
                 f"takes {_ESTIMATE_WHY}")
-    return f"In all: {size_tip(stats.bytes_total)}"
+    tip = size_tip(stats.bytes_total)
+    return f"In all: {tip}" if tip else ""
 
 
 # --------------------------------------------------------------------------- #
@@ -133,6 +134,8 @@ class TransferTableModel(QAbstractTableModel):
             return COLUMNS[section]
         if orientation == Qt.Horizontal and role == Qt.TextAlignmentRole and section in _NUMERIC:
             return _RIGHT
+        if orientation == Qt.Horizontal and role == Qt.ToolTipRole and section == COL_SIZE:
+            return SIZE_COUNTING
         return None
 
     def item_at(self, row: int):
@@ -174,9 +177,11 @@ class TransferTableModel(QAbstractTableModel):
             return None
         if role == Qt.ToolTipRole:
             if column == COL_SIZE and item.size is not None:
-                if item.size_exact:
+                if not item.size_exact:
+                    return (f"About {human_bytes(item.size)}: the space the folder takes "
+                            f"{_ESTIMATE_WHY}")
+                if item.size >= 1024:  # (under 1 KB the cell's size is exact)
                     return size_tip(item.size)
-                return f"About {human_bytes(item.size)}: the space the folder takes {_ESTIMATE_WHY}"
             return self._tooltip(item)
         return None
 
@@ -224,7 +229,7 @@ class TransferTableModel(QAbstractTableModel):
                  f"{DIRECTION_LABELS.get(item.direction, item.direction)} · "
                  f"{_STATUS_TEXT.get(item.status, item.status)}"]
         if item.size is not None:
-            size = (f"{human_bytes(item.size)} · {exact_bytes(item.size)}" if item.size_exact
+            size = (size_with_bytes(item.size) if item.size_exact
                     else f"About {human_bytes(item.size)}")
             if item.files and item.files > 1:
                 size += f" in {item.files} files"
