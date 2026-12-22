@@ -359,11 +359,12 @@ def _push_target_size_cmd(remote: str, name: str) -> str:
             f"stat -L -c %s -- \"$d\" 2>/dev/null")
 
 
-def _sum_sizes(stdout) -> Optional[int]:
+def _sum_sizes(stdout, *, partial_ok: bool = False) -> Optional[int]:
     """The total of the sizes a size command printed, or None when it printed
-    none, or not all of them (:data:`_SIZES_PARTIAL`)."""
+    none, or not all of them (:data:`_SIZES_PARTIAL`) - unless *partial_ok*:
+    what was counted (a copy's progress needs no total)."""
     lines = [ln.strip() for ln in _output_lines(stdout)]
-    if _SIZES_PARTIAL in lines:
+    if _SIZES_PARTIAL in lines and not partial_ok:
         return None
     numbers = [int(ln) for ln in lines if ln.isdecimal()]
     return sum(numbers) if numbers else None

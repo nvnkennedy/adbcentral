@@ -321,9 +321,9 @@ class TransferLog:
             return
         if done and item.size == 0:
             item.size = None  # (a /proc file says 0 and holds something all the same)
-        if item.measured and item.size is not None and done > item.size:
-            # it grew after it was measured: that size is none of it now
-            item.size, item.measured = None, False
+        # (a measured size stays when *done* passes it: until the copy's own
+        # total, *done* is adb's own I/O count, which may be a little more than
+        # the file holds; the percent stops at 99 meanwhile)
         rebased = False
         if total and (item.size is None or not item.size_exact or item.measured):
             rebased = item.size != total

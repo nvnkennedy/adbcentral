@@ -237,8 +237,8 @@ def test_links_count_as_what_they_point_to_in_a_real_shell(tmp_path):
 # --------------------------------------------------------------------------- #
 def test_a_measurement_made_when_queued_never_holds_the_copy_back():
     """The folder grew after it was measured, and the copy's own total is not
-    known (yet): the bytes count on, and the percent follows the total that
-    comes, not the 99 % the old size gave."""
+    known (yet): the bytes count on, the measured size stays (at 99 %), and
+    the percent follows the total that comes, not the 99 % the old size gave."""
     t = [0.0]
     log = TransferLog(clock=lambda: t[0])
     [item_id] = log.add([("/sdcard/f", "C:/x", "pull")])
@@ -249,10 +249,55 @@ def test_a_measurement_made_when_queued_never_holds_the_copy_back():
         log.moved(item_id, done, None)
     item = log.get(item_id)
     assert item.transferred == 4500  # not held at 3000
-    assert item.size is None  # the size it was measured at is no size of it any more
+    assert (item.size, item.percent) == (3000, 99)
     t[0] += 1
     log.moved(item_id, 4800, 5000)
     assert (item.size, item.transferred, item.percent) == (5000, 4800, 96)
+
+
+def test_a_few_bytes_over_the_measurement_keep_the_batch_counted_by_bytes():
+    """Before the copy's own total, *done* is adb's own I/O count, which may
+    be a little more than the file holds: 10 bytes over made the size unknown,
+    and the batch's bar jumped from bytes to counting items."""
+    t = [0.0]
+    log = TransferLog(clock=lambda: t[0])
+    one, two = log.add([("/sdcard/a", "C:/x", "pull"), ("/sdcard/b", "C:/x", "pull")])
+    log.set_size(one, 3000, exact=True, measured=True)
+    log.set_size(two, 9500, exact=True, measured=True)
+    log.start(one)
+    t[0] += 1
+    log.moved(one, 2900, None)
+    before = log.stats().fraction
+    t[0] += 1
+    log.moved(one, 3010, None)
+    stats = log.stats()
+    assert log.get(one).size == 3000 and log.get(one).percent == 99
+    assert stats.by_size and not stats.unknown and stats.bytes_total == 12500
+    assert before <= stats.fraction < 0.25  # (3010 of 12500, not one item of two)
+
+
+def test_a_pushs_progress_counts_what_find_reached(fake_adb, monkeypatch, tmp_path):
+    """Pushed into a folder with a link loop or a folder find may not read:
+    the numbers it did print are the copy's progress (only a total needs all
+    of them), or a healthy push looked stalled and was ended."""
+    import adbcentral.core as core
+    from adbcentral import ADBHandler
+    from adbcentral import remotefs
+
+    local = tmp_path / "maps"
+    local.mkdir()
+    (local / "a.bin").write_bytes(b"a" * 1000)
+
+    def answer(argv):
+        script = argv[-1] if "shell" in argv else ""
+        reply = "@@new\n" if "@@merge" in script else f"4000\n{remotefs._SIZES_PARTIAL}\n"
+        return 0, reply.encode(), b""
+
+    monkeypatch.setattr(fake_adb, "_answer", answer)
+    watch = core._TransferWatch(ADBHandler(ADBConfig(serial="x")), "push", str(local),
+                                "/sdcard/maps")
+    assert watch._target == "/sdcard/maps"
+    assert watch._moved() == 4000
 
 
 def test_a_measurement_still_gives_a_share_while_it_holds():
