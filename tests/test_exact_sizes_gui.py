@@ -89,6 +89,7 @@ def test_a_transfer_rows_size_cell_has_its_exact_bytes_or_says_about(panel):
     assert model.headerData(COL_SIZE, Qt.Horizontal, Qt.ToolTipRole) == SIZE_COUNTING
     about = model.data(model.index(1, COL_SIZE), Qt.ToolTipRole)
     assert about.startswith("About 8.0 KB: ") and "du" in about  # and why it is not exact
+    assert "could not add up its files' sizes" in about  # (no find, a loop, a closed folder)
     assert "8,192 bytes" not in about
 
 

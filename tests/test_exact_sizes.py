@@ -230,3 +230,97 @@ def test_links_count_as_what_they_point_to_in_a_real_shell(tmp_path):
     assert result == {"album": (100 + 2000 + 300, True), "file_link": (2000, True)}
     assert remotefs._sum_sizes(run(remotefs._sizes_cmd("album"))) == 2400
     assert remotefs._sum_sizes(run(remotefs._sizes_cmd("file_link"))) == 2000
+
+
+# --------------------------------------------------------------------------- #
+# a measurement that is no limit, and sums that are not whole
+# --------------------------------------------------------------------------- #
+def test_a_measurement_made_when_queued_never_holds_the_copy_back():
+    """The folder grew after it was measured, and the copy's own total is not
+    known (yet): the bytes count on, and the percent follows the total that
+    comes, not the 99 % the old size gave."""
+    t = [0.0]
+    log = TransferLog(clock=lambda: t[0])
+    [item_id] = log.add([("/sdcard/f", "C:/x", "pull")])
+    log.set_size(item_id, 3000, exact=True, measured=True)
+    log.start(item_id)
+    for done in (1000, 3000, 4000, 4500):
+        t[0] += 1
+        log.moved(item_id, done, None)
+    item = log.get(item_id)
+    assert item.transferred == 4500  # not held at 3000
+    assert item.size is None  # the size it was measured at is no size of it any more
+    t[0] += 1
+    log.moved(item_id, 4800, 5000)
+    assert (item.size, item.transferred, item.percent) == (5000, 4800, 96)
+
+
+def test_a_measurement_still_gives_a_share_while_it_holds():
+    log = TransferLog(clock=lambda: 0.0)
+    [item_id] = log.add([("/sdcard/f", "C:/x", "pull")])
+    log.set_size(item_id, 4000, exact=True, measured=True)
+    log.start(item_id)
+    log.moved(item_id, 1000, None)
+    item = log.get(item_id)
+    assert (item.size, item.transferred, item.percent) == (4000, 1000, 25)
+
+
+def test_a_folder_whose_files_can_not_all_be_added_up_falls_back_to_du_with_links():
+    folder = tl._MEASURE_FUNCTION.partition("elif")[0]
+    assert 'du -skL "$2"' in folder and 'du -sk "$2"' in folder  # (-L, else without)
+
+
+def test_a_partial_sum_is_no_total(fake_adb, monkeypatch, tmp_path):
+    """find stopped (a link loop, a folder it may not read): what it counted
+    is not the copy's total, and adb's listing would miss the same."""
+    import adbcentral.core as core
+    from adbcentral import ADBHandler
+    from adbcentral import remotefs
+
+    command = remotefs._sizes_cmd("/sdcard/DCIM")
+    assert "|| echo " + remotefs._SIZES_PARTIAL in command
+    assert remotefs._sum_sizes(f"100\n200\n{remotefs._SIZES_PARTIAL}\n") is None
+    assert remotefs._sum_sizes("100\n200\n") == 300
+
+    answers = {}
+
+    def answer(argv):
+        if "shell" in argv:
+            return 0, answers["shell"].encode(), b""
+        return 0, b"000081b0 00000064 655a0000 a.bin\n", b""  # adb ls: one file of 100
+
+    monkeypatch.setattr(fake_adb, "_answer", answer)
+    handler = ADBHandler(ADBConfig(serial="x"))
+
+    def total():
+        return core._TransferWatch(handler, "pull", str(tmp_path / "x"), "/sdcard/DCIM")._total()
+
+    answers["shell"] = f"100\n200\n{remotefs._SIZES_PARTIAL}\n"
+    assert total() is None
+    answers["shell"] = f"{remotefs._SIZES_PARTIAL}\n"  # no find there: adb ls answers
+    assert total() == 100
+    answers["shell"] = "100\n200\n"
+    assert total() == 300
+
+
+def test_a_link_loop_gives_an_estimate_in_a_real_shell(tmp_path):
+    import subprocess
+
+    from adbcentral import remotefs
+
+    sh = _sh_with_links(tmp_path)
+    if sh is None:
+        pytest.skip("needs a POSIX sh with find -L, stat -L -c and du, and symbolic links")
+    (tmp_path / "loop").mkdir()
+    (tmp_path / "loop" / "a.bin").write_bytes(b"a" * 10)
+    (tmp_path / "loop" / "back").symlink_to(tmp_path / "loop", target_is_directory=True)
+
+    def run(command):
+        return subprocess.run([sh, "-c", f'cd "{tmp_path.as_posix()}" || exit; ' + command],
+                              capture_output=True, text=True).stdout
+
+    result = measure_remote(types.SimpleNamespace(
+        shell=lambda command, **_kw: types.SimpleNamespace(stdout=run(command))), ["loop"])
+    size, exact = result["loop"]
+    assert exact is False and size % 1024 == 0
+    assert remotefs._sum_sizes(run(remotefs._sizes_cmd("loop"))) is None

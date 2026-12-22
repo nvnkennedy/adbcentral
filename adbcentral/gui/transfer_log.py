@@ -321,13 +321,21 @@ class TransferLog:
             return
         if done and item.size == 0:
             item.size = None  # (a /proc file says 0 and holds something all the same)
+        if item.measured and item.size is not None and done > item.size:
+            # it grew after it was measured: that size is none of it now
+            item.size, item.measured = None, False
+        rebased = False
         if total and (item.size is None or not item.size_exact or item.measured):
+            rebased = item.size != total
             self.set_size(item_id, total)
         item.counted = True
-        most = item.size if item.size and item.size_exact else None
+        # (only the copy's own total is a limit: a measurement may be too small)
+        most = item.size if item.size and item.size_exact and not item.measured else None
         self._set_transferred(item, min(done, most) if most else done)
         if item.size:
-            item.percent = max(item.percent, min(99, item.transferred * 100 // item.size))
+            share = min(99, item.transferred * 100 // item.size)
+            # a share of another size: the percent of the old one says nothing
+            item.percent = share if rebased else max(item.percent, share)
         self._sample()
         self._touch(item)
 
@@ -603,13 +611,15 @@ _MEASURE_LINE_RE = re.compile(r"^@@(\d+) ([DEFNS])(?: (\d+))?\s*$")
 # the PC: mksh's arithmetic is 32-bit) and ``@@INDEX E``.  ``du -sk`` counts
 # the disk blocks the folder takes instead (4 KB for a file of 10 bytes), so it
 # is only the estimate ``@@INDEX D <KiB>`` where find or ``stat -L -c`` can't
-# answer.  Links count as what they point to (-L), as adb pull copies a link
+# answer, or stops (a link loop, a folder it may not read); with -L where du
+# takes it.  Links count as what they point to (-L), as adb pull copies a link
 # to a file as the file and goes into a link to a folder.
 _MEASURE_FUNCTION = (
     'adbc_size() { if [ -d "$2" ]; then echo "@@$1 S"; '
     'stat -L -c %s "$2/" >/dev/null 2>&1 && '
     'find -L "$2/" -type f -exec stat -L -c %s {} + 2>/dev/null'
-    ' && echo "@@$1 E" || echo "@@$1 D $(du -sk "$2" 2>/dev/null | cut -f1)"; '
+    ' && echo "@@$1 E" || { d=$(du -skL "$2" 2>/dev/null | cut -f1); '
+    '[ -n "$d" ] || d=$(du -sk "$2" 2>/dev/null | cut -f1); echo "@@$1 D $d"; }; '
     'elif [ -e "$2" ]; then echo "@@$1 F $(stat -L -c %s "$2" 2>/dev/null)"; '
     'else echo "@@$1 N"; fi; }'
 )

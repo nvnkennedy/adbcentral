@@ -334,16 +334,22 @@ def _rm_cmd(paths) -> str:
     return "rm -rf " + " ".join(shlex.quote(p) for p in paths)
 
 
+# What _sizes_cmd prints when find could not go through the whole folder.
+_SIZES_PARTIAL = "@@PARTIAL"
+
+
 def _sizes_cmd(path: str) -> str:
     """The size of every file *path* holds, one number per line: the file's
     own, or each file under a folder.  Links count as what they point to, as
     adb pull copies a link to a file as the file and goes into a link to a
-    folder.  Prints nothing for a missing path.  The PC adds them up: mksh's
-    arithmetic is 32-bit, and a few GB would overflow it."""
+    folder.  Prints nothing for a missing path, and :data:`_SIZES_PARTIAL`
+    when find stopped (a link loop, a folder it may not read, no find).  The
+    PC adds them up: mksh's arithmetic is 32-bit, and a few GB would overflow it."""
     q = shlex.quote(path)
     inside = shlex.quote(path.rstrip("/") + "/")
     return (f"if [ -d {q} ]; then find -L {inside} -type f -exec stat -L -c %s {{}} + "
-            f"2>/dev/null; elif [ -e {q} ]; then stat -L -c %s -- {q} 2>/dev/null; fi")
+            f"2>/dev/null || echo {_SIZES_PARTIAL}; "
+            f"elif [ -e {q} ]; then stat -L -c %s -- {q} 2>/dev/null; fi")
 
 
 def _push_target_size_cmd(remote: str, name: str) -> str:
@@ -354,9 +360,19 @@ def _push_target_size_cmd(remote: str, name: str) -> str:
 
 
 def _sum_sizes(stdout) -> Optional[int]:
-    """The total of the sizes a size command printed, or None when it printed none."""
-    numbers = [int(ln) for ln in _output_lines(stdout) if ln.strip().isdecimal()]
+    """The total of the sizes a size command printed, or None when it printed
+    none, or not all of them (:data:`_SIZES_PARTIAL`)."""
+    lines = [ln.strip() for ln in _output_lines(stdout)]
+    if _SIZES_PARTIAL in lines:
+        return None
+    numbers = [int(ln) for ln in lines if ln.isdecimal()]
     return sum(numbers) if numbers else None
+
+
+def _sizes_partial(stdout) -> bool:
+    """A size command counted some files and could not count the others."""
+    lines = [ln.strip() for ln in _output_lines(stdout)]
+    return _SIZES_PARTIAL in lines and any(ln.isdecimal() for ln in lines)
 
 
 def _link_dirs_cmd(paths) -> str:

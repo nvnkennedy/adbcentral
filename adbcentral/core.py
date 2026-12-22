@@ -570,7 +570,11 @@ class _TransferWatch:
         from . import remotefs
 
         if self._pull:
-            found = self._device_bytes(remotefs._sizes_cmd(self._remote))
+            res = self._handler._run(["shell", remotefs._sizes_cmd(self._remote)], timeout=30,
+                                     check=False)
+            if remotefs._sizes_partial(res.stdout):
+                return None  # (adb's listing would miss what find could not reach)
+            found = remotefs._sum_sizes(res.stdout)
             return self._listed_total() if found is None else found
         return sum(size for size, _mtime in _local_files(self._local).values())
 

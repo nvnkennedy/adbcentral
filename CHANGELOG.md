@@ -30,7 +30,9 @@ All notable changes are recorded here. Versions follow
 
 The measuring has tests against simulated devices and a real shell, and was not yet seen
 working on a real head unit: `find -L … -exec stat -L -c %s {} +` on its toybox or busybox,
-and the "~" fallback to `du` where that does not answer.
+and the "~" fallback to `du -skL` (or `du -sk`) where that does not answer. BusyBox's
+`find -L` has no check for a link loop: such a folder is measured until the time limit
+(120 s) and then shows no size until the copy gives it.
 
 ## 1.8.0
 

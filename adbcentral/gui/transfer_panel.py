@@ -56,10 +56,11 @@ FILTERS = (
 )
 
 
-# Why a folder's size reads "~": the device could not list its files' sizes
-# (see transfer_log.measure_remote).
-_ESTIMATE_WHY = ("on the device's disk (du), as the device did not list the sizes of its "
-                 "files. The copy gives the exact size.")
+# Why a folder's size reads "~": the device could not add its files' sizes up -
+# no find or stat there, a link loop, a folder it may not read (see
+# transfer_log.measure_remote).
+_ESTIMATE_WHY = ("on the device's disk (du), as the device could not add up its files' "
+                 "sizes. The copy gives the exact size.")
 
 
 def summary_text(stats: TransferStats) -> str:
